@@ -972,6 +972,20 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
         )
         db.commit()
 
+    # Autobiographical episodes are indexed from persisted conversation sources.
+    server.save_conversation_turn(
+        "creator",
+        "J'ai observé un cristal bleu dans le jardin.",
+        "Tu as observé un cristal bleu dans le jardin.",
+        source="conversation",
+    )
+    server.save_conversation_turn(
+        "another-user",
+        "Souvenir strictement privé.",
+        "Réponse privée.",
+        source="conversation",
+    )
+
     backend_dir = Path(__file__).resolve().parents[1]
     child_env = os.environ.copy()
     child_env["CHAPPIE_STORAGE_BACKEND"] = "sqlite"
@@ -1049,4 +1063,14 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
     assert all(
         row.get("statement") != "Hypothèse privée"
         for row in causal_hypotheses
+    )
+    autobiographical_events = child_snapshot.get("autobiographical_events", [])
+    assert any(
+        row.get("content") == "J'ai observé un cristal bleu dans le jardin."
+        and row.get("actor") == "user"
+        for row in autobiographical_events
+    )
+    assert all(
+        row.get("content") != "Souvenir strictement privé."
+        for row in autobiographical_events
     )

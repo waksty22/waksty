@@ -151,7 +151,7 @@ from cognition.cycle import (
     cognitive_cycle_storage_enabled,
     record_completed_cognitive_cycle,
 )
-from cognition.cycle import init_cognitive_cycle_tables, cognitive_cycle_storage_enabled
+from cognition.cycle import init_cognitive_cycle_tables
 from cognition.development import (
     init_development_tables,
     record_affective_snapshot,

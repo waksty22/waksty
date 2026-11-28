@@ -7,6 +7,7 @@ import pytest
 
 from cognition.cycle import (
     CYCLE_STAGES,
+    cognitive_cycle_storage_enabled,
     advance_cognitive_cycle,
     begin_cognitive_cycle,
     fail_cognitive_cycle,
@@ -212,3 +213,12 @@ def test_cycle_rejects_non_positive_or_non_integer_run_ids(invalid_run_id):
     with pytest.raises(ValueError, match="positive integer"):
         fail_cognitive_cycle(db, "creator", invalid_run_id, "invalid identifier")
     assert get_cognitive_cycle(db, "creator", run["id"])["current_stage"] == ""
+
+
+@pytest.mark.parametrize("value", [None, "", "0", "true", "yes", " 1", "1 "])
+def test_cognitive_cycle_storage_requires_exact_opt_in(value):
+    assert cognitive_cycle_storage_enabled(value) is False
+
+
+def test_cognitive_cycle_storage_accepts_explicit_opt_in():
+    assert cognitive_cycle_storage_enabled("1") is True

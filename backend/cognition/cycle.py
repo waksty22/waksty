@@ -34,6 +34,11 @@ def _required_text(value: Any, label: str, maximum: int) -> str:
     return value
 
 
+def cognitive_cycle_storage_enabled(value: str | None) -> bool:
+    """Require an explicit opt-in before creating cognitive-cycle tables."""
+    return value == "1"
+
+
 def _required_run_id(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ValueError("run_id must be a positive integer.")

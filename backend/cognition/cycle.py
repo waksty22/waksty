@@ -251,3 +251,20 @@ def get_cognitive_cycle(db, user_id: str, run_id: int) -> dict[str, Any] | None:
         item["evidence"] = json.loads(item.pop("evidence_json"))
         result["events"].append(item)
     return result
+
+
+def record_completed_cognitive_cycle(
+    db, user_id: str, idempotency_key: str,
+    evidence_by_stage: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Persist all seven stages after their real operations have succeeded.
+
+    Callers must supply one evidence object per stage. This helper records
+    orchestration evidence; it does not execute any cognitive operation.
+    """
+    if not isinstance(evidence_by_stage, dict) or tuple(evidence_by_stage) != CYCLE_STAGES:
+        raise ValueError("Evidence must cover all cognitive-cycle stages in order.")
+    run = begin_cognitive_cycle(db, user_id, idempotency_key)
+    for stage in CYCLE_STAGES:
+        run = advance_cognitive_cycle(db, user_id, run["id"], stage, evidence_by_stage[stage])
+    return run

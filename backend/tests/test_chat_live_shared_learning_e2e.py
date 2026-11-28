@@ -1081,7 +1081,7 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
     affective_history = child_snapshot.get("affective_history", [])
     assert any(
         row.get("event_label") == "fixture affective"
-        and json.loads(row.get("state_json", "{}")).get("curiosity") == 72.0
+        and row.get("state", {}).get("curiosity") == 72.0
         for row in affective_history
     )
     assert all(row.get("event_label") != "affect privé" for row in affective_history)

@@ -146,6 +146,7 @@ from cognition.reasoning import (
     run_metacognitive_audit,
 )
 from cognition.maintenance import apply_passive_maintenance
+from cognition.cycle import init_cognitive_cycle_tables, cognitive_cycle_storage_enabled
 from cognition.development import (
     init_development_tables,
     record_affective_snapshot,
@@ -1094,6 +1095,10 @@ def init_db() -> None:
         init_autobiographical_tables(db)
         init_cognition_tables(db)
         init_development_tables(db)
+        # Keep the new cycle schema dormant unless explicitly enabled; this
+        # avoids an implicit production schema change on ordinary startups.
+        if cognitive_cycle_storage_enabled(os.getenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE")):
+            init_cognitive_cycle_tables(db)
 
     if fresh_turso_bootstrap_pending or existing_schema_adoption_pending:
         marker_key = (

@@ -233,7 +233,8 @@ def test_completed_cycle_requires_all_stage_evidence_in_order():
     }
     run = record_completed_cognitive_cycle(db, "creator", "chat:completed", evidence)
     assert run["status"] == "completed"
-    assert [event["stage"] for event in get_cognitive_cycle(db, "creator", run["id"])["events"]] == list(CYCLE_STAGES)
+    events = get_cognitive_cycle(db, "creator", run["id"])["events"]
+    assert [event["stage"] for event in events] == list(CYCLE_STAGES)
 
 
 def test_completed_cycle_rejects_missing_or_reordered_stage_evidence():
@@ -243,7 +244,10 @@ def test_completed_cycle_rejects_missing_or_reordered_stage_evidence():
         for stage in CYCLE_STAGES
     }
     with pytest.raises(ValueError, match="all cognitive-cycle stages"):
-        record_completed_cognitive_cycle(db, "creator", "chat:missing", {"perception": evidence["perception"]})
+        record_completed_cognitive_cycle(
+            db, "creator", "chat:missing",
+            {"perception": evidence["perception"]},
+        )
     reordered = dict(reversed(list(evidence.items())))
     with pytest.raises(ValueError, match="all cognitive-cycle stages"):
         record_completed_cognitive_cycle(db, "creator", "chat:reordered", reordered)

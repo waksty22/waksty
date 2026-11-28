@@ -979,12 +979,16 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
         "Tu as observé un cristal bleu dans le jardin.",
         source="conversation",
     )
-    server.save_conversation_turn(
-        "another-user",
-        "Souvenir strictement privé.",
-        "Réponse privée.",
-        source="conversation",
-    )
+    # The deployed application is intentionally single-owner: a second
+    # identity must be rejected before any autobiographical source is written.
+    with pytest.raises(server.HTTPException) as rejected_private_turn:
+        server.save_conversation_turn(
+            "another-user",
+            "Souvenir strictement privé.",
+            "Réponse privée.",
+            source="conversation",
+        )
+    assert rejected_private_turn.value.status_code == 403
 
     backend_dir = Path(__file__).resolve().parents[1]
     child_env = os.environ.copy()

@@ -1,0 +1,191 @@
+"""Durable, evidence-gated state for Chappie's cognitive-cycle orchestrator.
+
+This module deliberately records orchestration state only. It does not claim
+that a cognitive stage ran: callers must advance a stage only after its real
+operation has succeeded and provide a non-empty evidence envelope.
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+CYCLE_VERSION = "1"
+CYCLE_STAGES = (
+    "perception",
+    "memory",
+    "learning",
+    "reasoning",
+    "decision",
+    "action",
+    "consolidation",
+)
+MAX_USER_ID_LENGTH = 256
+MAX_KEY_LENGTH = 160
+MAX_EVIDENCE_CHARS = 8000
+
+
+def _required_text(value: Any, label: str, maximum: int) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{label} must be text.")
+    value = value.strip()
+    if not value or len(value) > maximum:
+        raise ValueError(f"{label} is empty or too long.")
+    return value
+
+
+def _json_object(value: Any) -> str:
+    if not isinstance(value, dict) or not value:
+        raise ValueError("A non-empty evidence object is required.")
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    if len(encoded) > MAX_EVIDENCE_CHARS:
+        raise ValueError("Evidence object is too large.")
+    return encoded
+
+
+def init_cognitive_cycle_tables(db) -> None:
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS cognitive_cycle_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            cycle_version TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('running','failed','completed')),
+            current_stage TEXT NOT NULL DEFAULT '',
+            failure_stage TEXT NOT NULL DEFAULT '',
+            failure_reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id, idempotency_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_cognitive_cycle_user
+            ON cognitive_cycle_runs(user_id, id DESC);
+        CREATE TABLE IF NOT EXISTS cognitive_cycle_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id INTEGER NOT NULL REFERENCES cognitive_cycle_runs(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            evidence_json TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(run_id, stage)
+        );
+        CREATE INDEX IF NOT EXISTS idx_cognitive_cycle_events_run
+            ON cognitive_cycle_events(run_id, id ASC);
+    """)
+
+
+def begin_cognitive_cycle(db, user_id: str, idempotency_key: str) -> dict[str, Any]:
+    user_id = _required_text(user_id, "user_id", MAX_USER_ID_LENGTH)
+    key = _required_text(idempotency_key, "idempotency_key", MAX_KEY_LENGTH)
+    db.execute(
+        """INSERT OR IGNORE INTO cognitive_cycle_runs
+        (user_id, idempotency_key, cycle_version, status)
+        VALUES (?, ?, ?, 'running')""",
+        (user_id, key, CYCLE_VERSION),
+    )
+    row = db.execute(
+        """SELECT * FROM cognitive_cycle_runs
+        WHERE user_id=? AND idempotency_key=?""",
+        (user_id, key),
+    ).fetchone()
+    if row is None:
+        raise RuntimeError("Cognitive cycle could not be created or loaded.")
+    return dict(row)
+
+
+def advance_cognitive_cycle(
+    db,
+    user_id: str,
+    run_id: int,
+    stage: str,
+    evidence: dict[str, Any],
+) -> dict[str, Any]:
+    user_id = _required_text(user_id, "user_id", MAX_USER_ID_LENGTH)
+    if stage not in CYCLE_STAGES:
+        raise ValueError("Unknown cognitive-cycle stage.")
+    evidence_json = _json_object(evidence)
+    row = db.execute(
+        "SELECT * FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
+        (int(run_id), user_id),
+    ).fetchone()
+    if row is None:
+        raise ValueError("Cognitive cycle not found.")
+    if row["status"] != "running":
+        raise ValueError("Only a running cognitive cycle can advance.")
+    current = row["current_stage"]
+    expected_index = 0 if not current else CYCLE_STAGES.index(current) + 1
+    if expected_index >= len(CYCLE_STAGES) or CYCLE_STAGES[expected_index] != stage:
+        # A retry of the exact same persisted stage is idempotent only when
+        # its evidence is byte-for-byte identical.
+        existing = db.execute(
+            "SELECT evidence_json FROM cognitive_cycle_events WHERE run_id=? AND stage=?",
+            (int(run_id), stage),
+        ).fetchone()
+        if existing is not None and existing["evidence_json"] == evidence_json and current == stage:
+            return dict(row)
+        raise ValueError("Cognitive-cycle stages must advance exactly once and in order.")
+    cursor = db.execute(
+        """UPDATE cognitive_cycle_runs SET current_stage=?, updated_at=CURRENT_TIMESTAMP
+        WHERE id=? AND user_id=? AND status='running' AND current_stage=?""",
+        (stage, int(run_id), user_id, current),
+    )
+    if cursor.rowcount != 1:
+        raise ValueError("Cognitive cycle changed concurrently; reload before advancing.")
+    db.execute(
+        """INSERT INTO cognitive_cycle_events(run_id,user_id,stage,evidence_json)
+        VALUES(?,?,?,?)""",
+        (int(run_id), user_id, stage, evidence_json),
+    )
+    if stage == CYCLE_STAGES[-1]:
+        db.execute(
+            """UPDATE cognitive_cycle_runs SET status='completed',
+            updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?
+            AND status='running' AND current_stage=?""",
+            (int(run_id), user_id, stage),
+        )
+    updated = db.execute(
+        "SELECT * FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
+        (int(run_id), user_id),
+    ).fetchone()
+    return dict(updated)
+
+
+def fail_cognitive_cycle(
+    db, user_id: str, run_id: int, reason: str
+) -> dict[str, Any]:
+    user_id = _required_text(user_id, "user_id", MAX_USER_ID_LENGTH)
+    reason = _required_text(reason, "reason", 1000)
+    cursor = db.execute(
+        """UPDATE cognitive_cycle_runs SET status='failed',
+        failure_stage=current_stage, failure_reason=?, updated_at=CURRENT_TIMESTAMP
+        WHERE id=? AND user_id=? AND status='running'""",
+        (reason, int(run_id), user_id),
+    )
+    if cursor.rowcount != 1:
+        raise ValueError("Only an active cycle owned by this user can fail.")
+    return dict(db.execute(
+        "SELECT * FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
+        (int(run_id), user_id),
+    ).fetchone())
+
+
+def get_cognitive_cycle(db, user_id: str, run_id: int) -> dict[str, Any] | None:
+    user_id = _required_text(user_id, "user_id", MAX_USER_ID_LENGTH)
+    row = db.execute(
+        "SELECT * FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
+        (int(run_id), user_id),
+    ).fetchone()
+    if row is None:
+        return None
+    result = dict(row)
+    events = db.execute(
+        """SELECT stage,evidence_json,created_at FROM cognitive_cycle_events
+        WHERE run_id=? AND user_id=? ORDER BY id ASC""",
+        (int(run_id), user_id),
+    ).fetchall()
+    result["events"] = []
+    for event in events:
+        item = dict(event)
+        item["evidence"] = json.loads(item.pop("evidence_json"))
+        result["events"].append(item)
+    return result

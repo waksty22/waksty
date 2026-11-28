@@ -1,0 +1,94 @@
+"""Tests for durable, evidence-gated cognitive-cycle state."""
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from cognition.cycle import (
+    CYCLE_STAGES,
+    advance_cognitive_cycle,
+    begin_cognitive_cycle,
+    fail_cognitive_cycle,
+    get_cognitive_cycle,
+    init_cognitive_cycle_tables,
+)
+
+
+def _db():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    init_cognitive_cycle_tables(db)
+    return db
+
+
+def test_cycle_requires_ordered_stages_and_evidence():
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "chat:turn-1")
+    with pytest.raises(ValueError):
+        advance_cognitive_cycle(db, "creator", run["id"], "memory", {"source": "x"})
+    with pytest.raises(ValueError):
+        advance_cognitive_cycle(db, "creator", run["id"], "perception", {})
+    run = advance_cognitive_cycle(
+        db, "creator", run["id"], "perception",
+        {"operation": "frame_received", "record_id": 12},
+    )
+    assert run["current_stage"] == "perception"
+    assert run["status"] == "running"
+
+
+def test_cycle_retry_is_idempotent_but_conflicting_evidence_is_rejected():
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "turn-2")
+    evidence = {"operation": "memory_retrieval", "count": 2}
+    first = advance_cognitive_cycle(db, "creator", run["id"], "perception",
+                                    {"operation": "observation_saved", "id": 4})
+    second = advance_cognitive_cycle(db, "creator", run["id"], "memory", evidence)
+    retry = advance_cognitive_cycle(db, "creator", run["id"], "memory", evidence)
+    assert retry["current_stage"] == second["current_stage"] == "memory"
+    assert len(get_cognitive_cycle(db, "creator", run["id"])["events"]) == 2
+    with pytest.raises(ValueError):
+        advance_cognitive_cycle(
+            db, "creator", run["id"], "memory",
+            {"operation": "different_result"},
+        )
+
+
+def test_cycle_completes_only_after_all_seven_stages():
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "turn-3")
+    for stage in CYCLE_STAGES:
+        run = advance_cognitive_cycle(
+            db, "creator", run["id"], stage,
+            {"operation": f"{stage}_completed", "evidence_id": stage},
+        )
+    assert run["status"] == "completed"
+    with pytest.raises(ValueError):
+        advance_cognitive_cycle(
+            db, "creator", run["id"], "consolidation",
+            {"operation": "duplicate"},
+        )
+
+
+def test_failed_cycle_preserves_failure_stage_and_is_user_scoped():
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "turn-4")
+    run = advance_cognitive_cycle(
+        db, "creator", run["id"], "perception",
+        {"operation": "observation_saved"},
+    )
+    failed = fail_cognitive_cycle(db, "creator", run["id"], "memory store unavailable")
+    assert failed["status"] == "failed"
+    assert failed["failure_stage"] == "perception"
+    assert get_cognitive_cycle(db, "another-user", run["id"]) is None
+    with pytest.raises(ValueError):
+        fail_cognitive_cycle(db, "another-user", run["id"], "wrong owner")
+
+
+def test_cycle_start_is_idempotent_per_user_and_key():
+    db = _db()
+    first = begin_cognitive_cycle(db, "creator", "same-turn")
+    second = begin_cognitive_cycle(db, "creator", "same-turn")
+    other = begin_cognitive_cycle(db, "another-user", "same-turn")
+    assert first["id"] == second["id"]
+    assert other["id"] != first["id"]

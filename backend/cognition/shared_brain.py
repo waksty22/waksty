@@ -51,7 +51,8 @@ TABLES = {
 
 def _decode_json_fields(item: dict[str, Any]) -> dict[str, Any]:
     for key in ("metadata_json", "properties_json", "options_json",
-                "evidence_json", "tags", "details", "findings", "recommendations"):
+                "evidence_json", "state_json", "tags", "details", "findings",
+                "recommendations"):
         if key not in item or not isinstance(item[key], str):
             continue
         try:

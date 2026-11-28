@@ -7,6 +7,7 @@ operation has succeeded and provide a non-empty evidence envelope.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 CYCLE_VERSION = "1"
@@ -44,11 +45,11 @@ def _json_object(value: Any) -> str:
                 raise ValueError("Evidence object keys must be strings.")
             for nested in item.values():
                 validate(nested)
-        elif isinstance(item, (list, tuple)):
+        elif isinstance(item, list):
             for nested in item:
                 validate(nested)
         elif isinstance(item, float):
-            if not __import__("math").isfinite(item):
+            if not math.isfinite(item):
                 raise ValueError("Evidence numbers must be finite.")
         elif item is None or isinstance(item, (str, int, bool)):
             return

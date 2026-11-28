@@ -7,7 +7,6 @@ operation has succeeded and provide a non-empty evidence envelope.
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 CYCLE_VERSION = "1"
@@ -124,30 +123,41 @@ def advance_cognitive_cycle(
         if existing is not None and existing["evidence_json"] == evidence_json and current == stage:
             return dict(row)
         raise ValueError("Cognitive-cycle stages must advance exactly once and in order.")
-    cursor = db.execute(
-        """UPDATE cognitive_cycle_runs SET current_stage=?, updated_at=CURRENT_TIMESTAMP
-        WHERE id=? AND user_id=? AND status='running' AND current_stage=?""",
-        (stage, int(run_id), user_id, current),
-    )
-    if cursor.rowcount != 1:
-        raise ValueError("Cognitive cycle changed concurrently; reload before advancing.")
-    db.execute(
-        """INSERT INTO cognitive_cycle_events(run_id,user_id,stage,evidence_json)
-        VALUES(?,?,?,?)""",
-        (int(run_id), user_id, stage, evidence_json),
-    )
-    if stage == CYCLE_STAGES[-1]:
-        db.execute(
-            """UPDATE cognitive_cycle_runs SET status='completed',
-            updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?
-            AND status='running' AND current_stage=?""",
-            (int(run_id), user_id, stage),
+    # Keep the stage cursor, evidence event, and terminal status in one
+    # transaction even when the caller uses an autocommit connection.
+    db.execute("SAVEPOINT cognitive_cycle_advance")
+    try:
+        cursor = db.execute(
+            """UPDATE cognitive_cycle_runs SET current_stage=?, updated_at=CURRENT_TIMESTAMP
+            WHERE id=? AND user_id=? AND status='running' AND current_stage=?""",
+            (stage, int(run_id), user_id, current),
         )
-    updated = db.execute(
-        "SELECT * FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
-        (int(run_id), user_id),
-    ).fetchone()
-    return dict(updated)
+        if cursor.rowcount != 1:
+            raise ValueError("Cognitive cycle changed concurrently; reload before advancing.")
+        db.execute(
+            """INSERT INTO cognitive_cycle_events(run_id,user_id,stage,evidence_json)
+            VALUES(?,?,?,?)""",
+            (int(run_id), user_id, stage, evidence_json),
+        )
+        if stage == CYCLE_STAGES[-1]:
+            completed = db.execute(
+                """UPDATE cognitive_cycle_runs SET status='completed',
+                updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?
+                AND status='running' AND current_stage=?""",
+                (int(run_id), user_id, stage),
+            )
+            if completed.rowcount != 1:
+                raise ValueError("Cognitive cycle changed before completion.")
+        updated = db.execute(
+            "SELECT * FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
+            (int(run_id), user_id),
+        ).fetchone()
+        db.execute("RELEASE SAVEPOINT cognitive_cycle_advance")
+        return dict(updated)
+    except Exception:
+        db.execute("ROLLBACK TO SAVEPOINT cognitive_cycle_advance")
+        db.execute("RELEASE SAVEPOINT cognitive_cycle_advance")
+        raise
 
 
 def fail_cognitive_cycle(

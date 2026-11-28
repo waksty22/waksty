@@ -905,6 +905,14 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
             confidence=0.0,
             metadata={"test_fixture": True},
         )
+        # Vocabulary is a second persisted cognitive domain, not just sensory history.
+        from learning.language import record_heard_word
+        record_heard_word(
+            db, "creator", "zorbital", evidence="restart acceptance fixture"
+        )
+        record_heard_word(
+            db, "another-user", "secretword", evidence="isolated restart fixture"
+        )
         db.commit()
 
     backend_dir = Path(__file__).resolve().parents[1]
@@ -953,3 +961,8 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
     )
     assert expected_memory in sensory_text
     assert "secret isolé autre utilisateur" not in sensory_text
+    vocabulary_words = {
+        row["word"] for row in child_snapshot.get("vocabulary", [])
+    }
+    assert "zorbital" in vocabulary_words
+    assert "secretword" not in vocabulary_words

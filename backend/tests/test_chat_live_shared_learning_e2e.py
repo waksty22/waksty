@@ -913,6 +913,29 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
         record_heard_word(
             db, "another-user", "secretword", evidence="isolated restart fixture"
         )
+        # Explicit preferences and simulated affective snapshots are separate
+        # persisted domains; neither may leak across user scopes.
+        from cognition.development import (
+            record_affective_snapshot,
+            record_preference,
+        )
+        record_preference(
+            db, "creator", "communication", "réponses concises",
+            "Déclaration explicite dans la fixture de reprise",
+            basis="explicit_statement",
+        )
+        record_preference(
+            db, "another-user", "private", "préférence secrète",
+            "Fixture isolée", basis="explicit_statement",
+        )
+        record_affective_snapshot(
+            db, "creator", {"curiosity": 72, "joy": 35},
+            source="restart_test", event_label="fixture affective",
+        )
+        record_affective_snapshot(
+            db, "another-user", {"fear": 91},
+            source="restart_test", event_label="affect privé",
+        )
         # Decision journal is a third cognitive domain that must survive restart.
         from cognition.development import record_decision
         record_decision(
@@ -1048,6 +1071,20 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
         for row in decisions
     )
     assert all(row.get("question") != "Choix privé" for row in decisions)
+    preferences = child_snapshot.get("preference_evidence", [])
+    assert any(
+        row.get("preference") == "réponses concises"
+        and row.get("basis") == "explicit_statement"
+        for row in preferences
+    )
+    assert all(row.get("preference") != "préférence secrète" for row in preferences)
+    affective_history = child_snapshot.get("affective_history", [])
+    assert any(
+        row.get("event_label") == "fixture affective"
+        and row.get("state", {}).get("curiosity") == 72.0
+        for row in affective_history
+    )
+    assert all(row.get("event_label") != "affect privé" for row in affective_history)
     causal_observations = child_snapshot.get("causal_observations", [])
     causal_hypotheses = child_snapshot.get("causal_hypotheses", [])
     assert any(

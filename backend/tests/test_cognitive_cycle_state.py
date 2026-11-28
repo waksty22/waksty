@@ -127,3 +127,39 @@ def test_stage_cursor_and_evidence_roll_back_together_on_storage_failure():
     assert [event["stage"] for event in get_cognitive_cycle(db, "creator", run["id"])["events"]] == [
         "perception", "memory"
     ]
+
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        {"confidence": float("nan")},
+        {"confidence": float("inf")},
+        {"nested": [float("-inf")]},
+        {1: "numeric key"},
+        {"unsupported": object()},
+    ],
+)
+def test_cycle_rejects_non_strict_json_evidence(evidence):
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "strict-json")
+    with pytest.raises(ValueError):
+        advance_cognitive_cycle(db, "creator", run["id"], "perception", evidence)
+    state = get_cognitive_cycle(db, "creator", run["id"])
+    assert state["current_stage"] == ""
+    assert state["events"] == []
+
+
+def test_cycle_accepts_nested_strict_json_evidence_and_normalizes_keys():
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "strict-json-valid")
+    advanced = advance_cognitive_cycle(
+        db, "creator", run["id"], "perception",
+        {"labels": ["observed", "confirmed"], "metadata": {"count": 2, "valid": True}},
+    )
+    assert advanced["current_stage"] == "perception"
+    stored = get_cognitive_cycle(db, "creator", run["id"])["events"][0]["evidence"]
+    assert stored == {
+        "labels": ["observed", "confirmed"],
+        "metadata": {"count": 2, "valid": True},
+    }

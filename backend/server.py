@@ -26,6 +26,7 @@ import sqlite3
 import time
 import tempfile
 import secrets
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
@@ -146,7 +147,11 @@ from cognition.reasoning import (
     run_metacognitive_audit,
 )
 from cognition.maintenance import apply_passive_maintenance
-from cognition.cycle import init_cognitive_cycle_tables, cognitive_cycle_storage_enabled
+from cognition.cycle import (
+    cognitive_cycle_storage_enabled,
+    record_completed_cognitive_cycle,
+)
+from cognition.cycle import init_cognitive_cycle_tables
 from cognition.development import (
     init_development_tables,
     record_affective_snapshot,
@@ -4402,8 +4407,17 @@ async def run_brain(
     except Exception:
         log.exception("[V26] Impossible d'enregistrer l'état affectif")
 
+    # Une conversation n'est pas une preuve d'apprentissage.
+    # Les compétences progressent uniquement après validation explicite.
+
+    # Retrieve context before generation, but do not persist a cognitive
+    # doubt trace until the assistant reply has been prepared and saved.
+    relevant = retrieve_memories(user_id, message, 6)
+
     # Written messages count as lexical exposure, never as comprehension.
     # This lets newborn Chappie repeat words he has actually heard in chat.
+    learning = {"heard": [], "taught": []}
+    learning_succeeded = False
     try:
         with db_connection() as teaching_db:
             learning = record_confirmed_turn_learning(
@@ -4416,6 +4430,7 @@ async def run_brain(
             taught = learning["taught"]
             if heard or taught:
                 teaching_db.commit()
+            learning_succeeded = True
             if heard:
                 log.info(
                     "[APPRENTISSAGE PARTAGÉ] Exposition lexicale enregistrée "
@@ -4430,13 +4445,6 @@ async def run_brain(
                 )
     except Exception:
         log.exception("[APPRENTISSAGE PARTAGÉ] Échec d'enregistrement lexical du chat")
-
-    # Une conversation n'est pas une preuve d'apprentissage.
-    # Les compétences progressent uniquement après validation explicite.
-
-    # Retrieve context before generation, but do not persist a cognitive
-    # doubt trace until the assistant reply has been prepared and saved.
-    relevant = retrieve_memories(user_id, message, 6)
 
     with db_connection() as db:  
         rows = db.execute(  
@@ -4475,6 +4483,8 @@ async def run_brain(
     })  
 
     reply = ""  
+    model_rounds = 0
+    executed_tool_calls = 0
 
     for _ in range(MAX_TOOL_ROUNDS + 1):  
         model_response = await call_gemini(  
@@ -4482,6 +4492,7 @@ async def run_brain(
             user_id,  
             query=message,
         )  
+        model_rounds += 1
 
         history.append(model_response)  
 
@@ -4520,7 +4531,8 @@ async def run_brain(
                 args,
                 user_id,
                 user_source_text=message,
-            )  
+            )
+            executed_tool_calls += 1
 
             function_responses.append({  
                 "functionResponse": {  
@@ -4586,6 +4598,58 @@ async def run_brain(
         reply,
         source="conversation",
     )
+
+    # Persist a complete, evidence-backed Chat cycle only after the source turn
+    # is committed. Instrumentation failures never invalidate the saved reply.
+    if cognitive_cycle_storage_enabled(os.getenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE")):
+        if learning_succeeded:
+            try:
+                with db_connection() as cycle_db:
+                    record_completed_cognitive_cycle(
+                        cycle_db,
+                        user_id,
+                        f"chat:{uuid.uuid4().hex}",
+                        {
+                            "perception": {
+                                "operation": "written_message_received",
+                                "message_chars": len(message),
+                            },
+                            "memory": {
+                                "operation": "memory_retrieval_completed",
+                                "retrieved_count": len(relevant),
+                            },
+                            "learning": {
+                                "operation": "lexical_exposure_recorded",
+                                "heard_count": len(learning.get("heard", [])),
+                                "taught_count": len(learning.get("taught", [])),
+                            },
+                            "reasoning": {
+                                "operation": "model_generation_completed",
+                                "model_rounds": model_rounds,
+                            },
+                            "decision": {
+                                "operation": "response_gate_selected",
+                                "reply_mode": reply_mode,
+                                "reply_chars": len(reply),
+                            },
+                            "action": {
+                                "operation": "tool_execution_phase_completed",
+                                "executed_tool_calls": executed_tool_calls,
+                            },
+                            "consolidation": {
+                                "operation": "conversation_turn_committed",
+                                "source": "conversation",
+                            },
+                        },
+                    )
+                    cycle_db.commit()
+            except Exception:
+                log.exception("[COGNITIVE CYCLE] Échec de journalisation du cycle Chat")
+        else:
+            log.warning(
+                "[COGNITIVE CYCLE] Cycle Chat non déclaré complet : "
+                "l'opération d'apprentissage lexical a échoué."
+            )
 
     # Match Gemini Live semantics: only a completed, persisted chat turn
     # may create a memory-relevance doubt trace. A trace failure must not

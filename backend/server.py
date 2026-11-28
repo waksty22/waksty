@@ -8130,6 +8130,25 @@ async def websocket_endpoint(
                                             "perception": {
                                                 "operation": "confirmed_live_transcript_received",
                                                 "transcript_chars": len(confirmed_user_text),
+                                                # Video evidence is counted only after
+                                                # the explicit analysis for this exact
+                                                # frame has been committed successfully.
+                                                "visual_analysis_persisted": (
+                                                    current_frame_sequence > 0
+                                                    and live_turn_state[
+                                                        "last_visual_analysis_frame_sequence"
+                                                    ] == current_frame_sequence
+                                                ),
+                                                "visual_frame_sequence": (
+                                                    current_frame_sequence
+                                                    if (
+                                                        current_frame_sequence > 0
+                                                        and live_turn_state[
+                                                            "last_visual_analysis_frame_sequence"
+                                                        ] == current_frame_sequence
+                                                    )
+                                                    else None
+                                                ),
                                             },
                                             "memory": {
                                                 "operation": "shared_brain_context_refreshed",

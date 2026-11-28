@@ -39,15 +39,24 @@ def _json_object(value: Any) -> str:
     if not isinstance(value, dict) or not value:
         raise ValueError("A non-empty evidence object is required.")
 
+    def validate_string(item: str) -> None:
+        # Lone UTF-16 surrogates are not Unicode scalar values and cannot be
+        # safely encoded by SQLite drivers or interoperably consumed as JSON.
+        if any(0xD800 <= ord(char) <= 0xDFFF for char in item):
+            raise ValueError("Evidence strings must contain valid Unicode.")
+
     def validate(item: Any) -> None:
         if isinstance(item, dict):
             if any(not isinstance(key, str) for key in item):
                 raise ValueError("Evidence object keys must be strings.")
-            for nested in item.values():
+            for key, nested in item.items():
+                validate_string(key)
                 validate(nested)
         elif isinstance(item, list):
             for nested in item:
                 validate(nested)
+        elif isinstance(item, str):
+            validate_string(item)
         elif isinstance(item, float):
             if not math.isfinite(item):
                 raise ValueError("Evidence numbers must be finite.")
@@ -56,8 +65,10 @@ def _json_object(value: Any) -> str:
         else:
             raise ValueError("Evidence contains a value that is not JSON-compatible.")
 
+    # Keep deliberate validation errors (including invalid Unicode) distinct
+    # from serializer failures so callers receive the actionable reason.
+    validate(value)
     try:
-        validate(value)
         encoded = json.dumps(
             value, ensure_ascii=False, sort_keys=True,
             separators=(",", ":"), allow_nan=False,

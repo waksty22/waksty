@@ -177,3 +177,22 @@ def test_cycle_rejects_python_tuple_instead_of_json_array():
     state = get_cognitive_cycle(db, "creator", run["id"])
     assert state["current_stage"] == ""
     assert state["events"] == []
+
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        {"label": "\ud800"},
+        {"\udfff": "invalid key"},
+        {"nested": ["valid", "\ud800"]},
+    ],
+)
+def test_cycle_rejects_unpaired_unicode_surrogates(evidence):
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "unicode-surrogate")
+    with pytest.raises(ValueError, match="Unicode"):
+        advance_cognitive_cycle(db, "creator", run["id"], "perception", evidence)
+    state = get_cognitive_cycle(db, "creator", run["id"])
+    assert state["current_stage"] == ""
+    assert state["events"] == []

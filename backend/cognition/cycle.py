@@ -34,9 +34,35 @@ def _required_text(value: Any, label: str, maximum: int) -> str:
 
 
 def _json_object(value: Any) -> str:
+    """Serialize strict JSON evidence; reject values JSON cannot represent."""
     if not isinstance(value, dict) or not value:
         raise ValueError("A non-empty evidence object is required.")
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+    def validate(item: Any) -> None:
+        if isinstance(item, dict):
+            if any(not isinstance(key, str) for key in item):
+                raise ValueError("Evidence object keys must be strings.")
+            for nested in item.values():
+                validate(nested)
+        elif isinstance(item, (list, tuple)):
+            for nested in item:
+                validate(nested)
+        elif isinstance(item, float):
+            if not __import__("math").isfinite(item):
+                raise ValueError("Evidence numbers must be finite.")
+        elif item is None or isinstance(item, (str, int, bool)):
+            return
+        else:
+            raise ValueError("Evidence contains a value that is not JSON-compatible.")
+
+    try:
+        validate(value)
+        encoded = json.dumps(
+            value, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        )
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+        raise ValueError("Evidence must be a strict JSON object.") from exc
     if len(encoded) > MAX_EVIDENCE_CHARS:
         raise ValueError("Evidence object is too large.")
     return encoded

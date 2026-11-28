@@ -159,7 +159,7 @@ def test_query_ranks_older_records_across_cognitive_domains():
     assert affective_snapshot["affective_history"][0]["event_label"] == (
         "réaction à la panne du robot"
     )
-    assert json.loads(affective_snapshot["affective_history"][0]["state_json"])["curiosity"] == 85
+    assert affective_snapshot["affective_history"][0]["state"]["curiosity"] == 85
     affective_context = format_shared_brain_context(affective_snapshot)
     assert "HISTORIQUE AFFECTIF" in affective_context
     assert "réaction à la panne du robot" in affective_context

@@ -163,3 +163,17 @@ def test_cycle_accepts_nested_strict_json_evidence_and_normalizes_keys():
         "labels": ["observed", "confirmed"],
         "metadata": {"count": 2, "valid": True},
     }
+
+
+
+def test_cycle_rejects_python_tuple_instead_of_json_array():
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "tuple-is-not-json")
+    with pytest.raises(ValueError):
+        advance_cognitive_cycle(
+            db, "creator", run["id"], "perception",
+            {"labels": ("observed", "confirmed")},
+        )
+    state = get_cognitive_cycle(db, "creator", run["id"])
+    assert state["current_stage"] == ""
+    assert state["events"] == []

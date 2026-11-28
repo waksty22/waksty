@@ -65,8 +65,10 @@ def _json_object(value: Any) -> str:
         else:
             raise ValueError("Evidence contains a value that is not JSON-compatible.")
 
+    # Keep deliberate validation errors (including invalid Unicode) distinct
+    # from serializer failures so callers receive the actionable reason.
+    validate(value)
     try:
-        validate(value)
         encoded = json.dumps(
             value, ensure_ascii=False, sort_keys=True,
             separators=(",", ":"), allow_nan=False,

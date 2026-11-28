@@ -196,3 +196,19 @@ def test_cycle_rejects_unpaired_unicode_surrogates(evidence):
     state = get_cognitive_cycle(db, "creator", run["id"])
     assert state["current_stage"] == ""
     assert state["events"] == []
+
+
+@pytest.mark.parametrize("invalid_run_id", [True, False, 0, -1, 1.5, "1", None])
+def test_cycle_rejects_non_positive_or_non_integer_run_ids(invalid_run_id):
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "strict-run-id")
+    with pytest.raises(ValueError, match="positive integer"):
+        advance_cognitive_cycle(
+            db, "creator", invalid_run_id, "perception",
+            {"operation": "observation_saved"},
+        )
+    with pytest.raises(ValueError, match="positive integer"):
+        get_cognitive_cycle(db, "creator", invalid_run_id)
+    with pytest.raises(ValueError, match="positive integer"):
+        fail_cognitive_cycle(db, "creator", invalid_run_id, "invalid identifier")
+    assert get_cognitive_cycle(db, "creator", run["id"])["current_stage"] == ""

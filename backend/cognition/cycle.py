@@ -34,6 +34,12 @@ def _required_text(value: Any, label: str, maximum: int) -> str:
     return value
 
 
+def _required_run_id(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError("run_id must be a positive integer.")
+    return value
+
+
 def _json_object(value: Any) -> str:
     """Serialize strict JSON evidence; reject values JSON cannot represent."""
     if not isinstance(value, dict) or not value:
@@ -138,12 +144,13 @@ def advance_cognitive_cycle(
     evidence: dict[str, Any],
 ) -> dict[str, Any]:
     user_id = _required_text(user_id, "user_id", MAX_USER_ID_LENGTH)
+    run_id = _required_run_id(run_id)
     if stage not in CYCLE_STAGES:
         raise ValueError("Unknown cognitive-cycle stage.")
     evidence_json = _json_object(evidence)
     row = db.execute(
         "SELECT * FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
-        (int(run_id), user_id),
+        (run_id, user_id),
     ).fetchone()
     if row is None:
         raise ValueError("Cognitive cycle not found.")
@@ -156,7 +163,7 @@ def advance_cognitive_cycle(
         # its evidence is byte-for-byte identical.
         existing = db.execute(
             "SELECT evidence_json FROM cognitive_cycle_events WHERE run_id=? AND stage=?",
-            (int(run_id), stage),
+            (run_id, stage),
         ).fetchone()
         if existing is not None and existing["evidence_json"] == evidence_json and current == stage:
             return dict(row)
@@ -168,27 +175,27 @@ def advance_cognitive_cycle(
         cursor = db.execute(
             """UPDATE cognitive_cycle_runs SET current_stage=?, updated_at=CURRENT_TIMESTAMP
             WHERE id=? AND user_id=? AND status='running' AND current_stage=?""",
-            (stage, int(run_id), user_id, current),
+            (stage, run_id, user_id, current),
         )
         if cursor.rowcount != 1:
             raise ValueError("Cognitive cycle changed concurrently; reload before advancing.")
         db.execute(
             """INSERT INTO cognitive_cycle_events(run_id,user_id,stage,evidence_json)
             VALUES(?,?,?,?)""",
-            (int(run_id), user_id, stage, evidence_json),
+            (run_id, user_id, stage, evidence_json),
         )
         if stage == CYCLE_STAGES[-1]:
             completed = db.execute(
                 """UPDATE cognitive_cycle_runs SET status='completed',
                 updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?
                 AND status='running' AND current_stage=?""",
-                (int(run_id), user_id, stage),
+                (run_id, user_id, stage),
             )
             if completed.rowcount != 1:
                 raise ValueError("Cognitive cycle changed before completion.")
         updated = db.execute(
             "SELECT * FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
-            (int(run_id), user_id),
+            (run_id, user_id),
         ).fetchone()
         db.execute("RELEASE SAVEPOINT cognitive_cycle_advance")
         return dict(updated)
@@ -202,26 +209,28 @@ def fail_cognitive_cycle(
     db, user_id: str, run_id: int, reason: str
 ) -> dict[str, Any]:
     user_id = _required_text(user_id, "user_id", MAX_USER_ID_LENGTH)
+    run_id = _required_run_id(run_id)
     reason = _required_text(reason, "reason", 1000)
     cursor = db.execute(
         """UPDATE cognitive_cycle_runs SET status='failed',
         failure_stage=current_stage, failure_reason=?, updated_at=CURRENT_TIMESTAMP
         WHERE id=? AND user_id=? AND status='running'""",
-        (reason, int(run_id), user_id),
+        (reason, run_id, user_id),
     )
     if cursor.rowcount != 1:
         raise ValueError("Only an active cycle owned by this user can fail.")
     return dict(db.execute(
         "SELECT * FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
-        (int(run_id), user_id),
+        (run_id, user_id),
     ).fetchone())
 
 
 def get_cognitive_cycle(db, user_id: str, run_id: int) -> dict[str, Any] | None:
     user_id = _required_text(user_id, "user_id", MAX_USER_ID_LENGTH)
+    run_id = _required_run_id(run_id)
     row = db.execute(
         "SELECT * FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
-        (int(run_id), user_id),
+        (run_id, user_id),
     ).fetchone()
     if row is None:
         return None
@@ -229,7 +238,7 @@ def get_cognitive_cycle(db, user_id: str, run_id: int) -> dict[str, Any] | None:
     events = db.execute(
         """SELECT stage,evidence_json,created_at FROM cognitive_cycle_events
         WHERE run_id=? AND user_id=? ORDER BY id ASC""",
-        (int(run_id), user_id),
+        (run_id, user_id),
     ).fetchall()
     result["events"] = []
     for event in events:

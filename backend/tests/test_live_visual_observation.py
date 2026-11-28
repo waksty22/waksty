@@ -300,10 +300,6 @@ class LiveVisualObservationTests(unittest.TestCase):
             self.assertFalse(live_visual_frame_is_fresh(20.0, 10.0, invalid))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_live_cycle_visual_evidence_requires_persisted_analysis_of_exact_frame(self):
         from learning.live_visual_observation import (
             build_live_visual_cycle_perception_evidence,
@@ -340,3 +336,8 @@ if __name__ == "__main__":
                      ("hello", -1, 0), ("hello", 1, -1), ("hello", 1.5, 1)):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 build_live_visual_cycle_perception_evidence(*args)
+
+
+
+if __name__ == "__main__":
+    unittest.main()

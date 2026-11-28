@@ -7405,6 +7405,7 @@ async def websocket_endpoint(
         "repeatable_words": set(),
         "brain_snapshot_fingerprint": "",
         "brain_refresh_version": 0,
+        "executed_tool_calls": 0,
     }
 
     try:
@@ -7751,6 +7752,7 @@ async def websocket_endpoint(
                             function_args = function_call.get("args")
                             if not isinstance(function_args, dict):
                                 function_args = {}
+                            live_turn_state["executed_tool_calls"] += 1
                             function_result = execute_tool(
                                 function_name,
                                 function_args,
@@ -7926,6 +7928,8 @@ async def websocket_endpoint(
                                     )
                                     raise
 
+                        live_learning = {"heard": [], "taught": []}
+                        live_turn_persisted = False
                         if confirmed_user_text:
                             try:
                                 live_emotions = update_emotions_once(
@@ -7999,6 +8003,7 @@ async def websocket_endpoint(
                                     assistant_text if lexical_gate_passed else "",
                                     source="gemini_live",
                                 )
+                                live_turn_persisted = True
                                 log.info(
                                     "[V34] Tour Live enregistré dans le cerveau commun "
                                     "(utilisateur=%s, user_chars=%s, assistant_chars=%s, audio_chunks=%s)",
@@ -8107,6 +8112,59 @@ async def websocket_endpoint(
                         finally:
                             if refresh_succeeded:
                                 brain_context_ready.set()
+                        if (
+                            refresh_succeeded
+                            and live_turn_persisted
+                            and bool(confirmed_user_text)
+                            and cognitive_cycle_storage_enabled(
+                                os.getenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE")
+                            )
+                        ):
+                            try:
+                                with db_connection() as cycle_db:
+                                    record_completed_cognitive_cycle(
+                                        cycle_db,
+                                        user_id,
+                                        f"live:{live_turn_state['live_session_id']}:{uuid.uuid4().hex}",
+                                        {
+                                            "perception": {
+                                                "operation": "confirmed_live_transcript_received",
+                                                "transcript_chars": len(confirmed_user_text),
+                                            },
+                                            "memory": {
+                                                "operation": "shared_brain_context_refreshed",
+                                                "snapshot_items": len(refreshed_snapshot),
+                                                "refresh_version": live_turn_state["brain_refresh_version"],
+                                            },
+                                            "learning": {
+                                                "operation": "confirmed_live_learning_processed",
+                                                "heard_count": len(live_learning.get("heard", [])),
+                                                "taught_count": len(live_learning.get("taught", [])),
+                                            },
+                                            "reasoning": {
+                                                "operation": "provider_turn_completed",
+                                                "assistant_chars": len(assistant_text),
+                                            },
+                                            "decision": {
+                                                "operation": "live_speech_gate_evaluated",
+                                                "speech_allowed": lexical_gate_passed,
+                                                "assistant_chars": len(assistant_text),
+                                            },
+                                            "action": {
+                                                "operation": "live_tool_execution_phase_completed",
+                                                "executed_tool_calls": live_turn_state["executed_tool_calls"],
+                                            },
+                                            "consolidation": {
+                                                "operation": "live_conversation_turn_committed",
+                                                "source": "gemini_live",
+                                            },
+                                        },
+                                    )
+                                    cycle_db.commit()
+                                log.info("[COGNITIVE CYCLE] Cycle Gemini Live enregistré.")
+                            except Exception:
+                                log.exception("[COGNITIVE CYCLE] Échec de journalisation du cycle Gemini Live")
+                        live_turn_state["executed_tool_calls"] = 0
                         await websocket.send_json({"type": "turn_complete"})
 
             client_task = asyncio.create_task(client_to_gemini())

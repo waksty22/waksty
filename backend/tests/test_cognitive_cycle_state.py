@@ -92,3 +92,38 @@ def test_cycle_start_is_idempotent_per_user_and_key():
     other = begin_cognitive_cycle(db, "another-user", "same-turn")
     assert first["id"] == second["id"]
     assert other["id"] != first["id"]
+
+
+def test_stage_cursor_and_evidence_roll_back_together_on_storage_failure():
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "turn-atomic")
+    advance_cognitive_cycle(
+        db, "creator", run["id"], "perception",
+        {"operation": "observation_saved", "id": 9},
+    )
+    db.execute("""
+        CREATE TRIGGER reject_memory_evidence
+        BEFORE INSERT ON cognitive_cycle_events
+        WHEN NEW.stage = 'memory'
+        BEGIN
+            SELECT RAISE(ABORT, 'simulated evidence-store failure');
+        END;
+    """)
+    with pytest.raises(sqlite3.IntegrityError):
+        advance_cognitive_cycle(
+            db, "creator", run["id"], "memory",
+            {"operation": "memory_retrieved", "count": 1},
+        )
+    restored = get_cognitive_cycle(db, "creator", run["id"])
+    assert restored["current_stage"] == "perception"
+    assert [event["stage"] for event in restored["events"]] == ["perception"]
+
+    db.execute("DROP TRIGGER reject_memory_evidence")
+    resumed = advance_cognitive_cycle(
+        db, "creator", run["id"], "memory",
+        {"operation": "memory_retrieved", "count": 1},
+    )
+    assert resumed["current_stage"] == "memory"
+    assert [event["stage"] for event in get_cognitive_cycle(db, "creator", run["id"])["events"]] == [
+        "perception", "memory"
+    ]

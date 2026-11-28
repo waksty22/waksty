@@ -238,3 +238,39 @@ def build_live_visual_analysis_observation(
             "is_learned_fact": False,
         },
     }
+
+
+def build_live_visual_cycle_perception_evidence(
+    confirmed_user_text: Any,
+    current_frame_sequence: Any,
+    persisted_analysis_frame_sequence: Any,
+) -> dict[str, Any]:
+    """Describe video evidence in a cycle only when that exact frame was persisted.
+
+    A received frame or an analysis for an older frame is not counted as current
+    visual evidence. The function never includes image data or model-generated text.
+    """
+    if not isinstance(confirmed_user_text, str):
+        raise ValueError("Le transcript confirmé doit être du texte.")
+    if (
+        isinstance(current_frame_sequence, bool)
+        or not isinstance(current_frame_sequence, int)
+        or current_frame_sequence < 0
+    ):
+        raise ValueError("La séquence de trame courante est invalide.")
+    if (
+        isinstance(persisted_analysis_frame_sequence, bool)
+        or not isinstance(persisted_analysis_frame_sequence, int)
+        or persisted_analysis_frame_sequence < 0
+    ):
+        raise ValueError("La séquence de trame analysée est invalide.")
+
+    analysis_persisted = (
+        current_frame_sequence > 0
+        and persisted_analysis_frame_sequence == current_frame_sequence
+    )
+    return {
+        "transcript_chars": len(confirmed_user_text),
+        "visual_analysis_persisted": analysis_persisted,
+        "visual_frame_sequence": current_frame_sequence if analysis_persisted else None,
+    }

@@ -103,6 +103,7 @@ from learning.sensory import (
 )
 from learning.live_visual_observation import (
     build_live_visual_observation,
+    build_live_visual_cycle_perception_evidence,
     build_gemini_visual_observation,
     build_live_visual_analysis_observation,
     is_explicit_live_visual_question,
@@ -8129,25 +8130,12 @@ async def websocket_endpoint(
                                         {
                                             "perception": {
                                                 "operation": "confirmed_live_transcript_received",
-                                                "transcript_chars": len(confirmed_user_text),
-                                                # Video evidence is counted only after
-                                                # the explicit analysis for this exact
-                                                # frame has been committed successfully.
-                                                "visual_analysis_persisted": (
-                                                    current_frame_sequence > 0
-                                                    and live_turn_state[
+                                                **build_live_visual_cycle_perception_evidence(
+                                                    confirmed_user_text,
+                                                    current_frame_sequence,
+                                                    live_turn_state[
                                                         "last_visual_analysis_frame_sequence"
-                                                    ] == current_frame_sequence
-                                                ),
-                                                "visual_frame_sequence": (
-                                                    current_frame_sequence
-                                                    if (
-                                                        current_frame_sequence > 0
-                                                        and live_turn_state[
-                                                            "last_visual_analysis_frame_sequence"
-                                                        ] == current_frame_sequence
-                                                    )
-                                                    else None
+                                                    ],
                                                 ),
                                             },
                                             "memory": {

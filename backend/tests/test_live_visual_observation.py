@@ -302,3 +302,41 @@ class LiveVisualObservationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_live_cycle_visual_evidence_requires_persisted_analysis_of_exact_frame(self):
+        from learning.live_visual_observation import (
+            build_live_visual_cycle_perception_evidence,
+        )
+
+        current = build_live_visual_cycle_perception_evidence("bonjour", 12, 12)
+        self.assertEqual(current, {
+            "transcript_chars": 7,
+            "visual_analysis_persisted": True,
+            "visual_frame_sequence": 12,
+        })
+
+        stale = build_live_visual_cycle_perception_evidence("bonjour", 12, 11)
+        self.assertEqual(stale, {
+            "transcript_chars": 7,
+            "visual_analysis_persisted": False,
+            "visual_frame_sequence": None,
+        })
+
+        receipt_only = build_live_visual_cycle_perception_evidence("bonjour", 12, 0)
+        self.assertFalse(receipt_only["visual_analysis_persisted"])
+        self.assertIsNone(receipt_only["visual_frame_sequence"])
+
+        no_frame = build_live_visual_cycle_perception_evidence("bonjour", 0, 0)
+        self.assertFalse(no_frame["visual_analysis_persisted"])
+        self.assertIsNone(no_frame["visual_frame_sequence"])
+
+    def test_live_cycle_visual_evidence_rejects_invalid_sequences_and_transcript(self):
+        from learning.live_visual_observation import (
+            build_live_visual_cycle_perception_evidence,
+        )
+
+        for args in ((None, 1, 1), ("hello", True, 1), ("hello", 1, False),
+                     ("hello", -1, 0), ("hello", 1, -1), ("hello", 1.5, 1)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                build_live_visual_cycle_perception_evidence(*args)

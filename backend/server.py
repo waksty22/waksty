@@ -8124,7 +8124,7 @@ async def websocket_endpoint(
                                     record_completed_cognitive_cycle(
                                         cycle_db,
                                         user_id,
-                                        f"live:{live_turn_state[\"live_session_id\"]}:{uuid.uuid4().hex}",
+                                        f"live:{live_turn_state['live_session_id']}:{uuid.uuid4().hex}",
                                         {
                                             "perception": {
                                                 "operation": "confirmed_live_transcript_received",
@@ -8163,6 +8163,7 @@ async def websocket_endpoint(
                                 log.info("[COGNITIVE CYCLE] Cycle Gemini Live enregistré.")
                             except Exception:
                                 log.exception("[COGNITIVE CYCLE] Échec de journalisation du cycle Gemini Live")
+                        live_turn_state["executed_tool_calls"] = 0
                         await websocket.send_json({"type": "turn_complete"})
 
             client_task = asyncio.create_task(client_to_gemini())

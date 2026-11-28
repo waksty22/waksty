@@ -8115,6 +8115,7 @@ async def websocket_endpoint(
                         if (
                             refresh_succeeded
                             and live_turn_persisted
+                            and bool(confirmed_user_text)
                             and cognitive_cycle_storage_enabled(
                                 os.getenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE")
                             )

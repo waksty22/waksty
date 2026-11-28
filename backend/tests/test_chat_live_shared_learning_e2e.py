@@ -913,6 +913,25 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
         record_heard_word(
             db, "another-user", "secretword", evidence="isolated restart fixture"
         )
+        # Decision journal is a third cognitive domain that must survive restart.
+        from cognition.development import record_decision
+        record_decision(
+            db,
+            "creator",
+            "Quel objet examiner ensuite ?",
+            ["cristal", "boussole"],
+            chosen_option="cristal",
+            reasons="Fixture de reprise inter-processus",
+            evidence=["restart acceptance fixture"],
+            confidence=0.8,
+        )
+        record_decision(
+            db,
+            "another-user",
+            "Choix privé",
+            ["secret", "public"],
+            chosen_option="secret",
+        )
         db.commit()
 
     backend_dir = Path(__file__).resolve().parents[1]
@@ -966,3 +985,10 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
     }
     assert "zorbital" in vocabulary_words
     assert "secretword" not in vocabulary_words
+    decisions = child_snapshot.get("decision_journal", [])
+    assert any(
+        row.get("question") == "Quel objet examiner ensuite ?"
+        and row.get("chosen_option") == "cristal"
+        for row in decisions
+    )
+    assert all(row.get("question") != "Choix privé" for row in decisions)

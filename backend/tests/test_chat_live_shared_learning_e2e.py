@@ -932,6 +932,44 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
             ["secret", "public"],
             chosen_option="secret",
         )
+        # Causal observations and hypotheses are distinct persisted domains.
+        # They remain hypotheses after restart; persistence must not promote them.
+        from learning.causal_learning import (
+            propose_hypothesis,
+            record_observation as record_causal_observation,
+        )
+        causal_observation = record_causal_observation(
+            db,
+            "creator",
+            "La surface est humide",
+            "Le papier se déforme",
+            context="Expérience contrôlée en simulation",
+            source_type="observed",
+            evidence="restart causal fixture",
+            confidence=0.65,
+        )
+        propose_hypothesis(
+            db,
+            "creator",
+            causal_observation["id"],
+            "L'humidité peut déformer le papier",
+            "Le papier devrait se courber davantage",
+            confidence=0.4,
+        )
+        other_observation = record_causal_observation(
+            db,
+            "another-user",
+            "Événement privé",
+            "Résultat privé",
+            evidence="isolated causal fixture",
+        )
+        propose_hypothesis(
+            db,
+            "another-user",
+            other_observation["id"],
+            "Hypothèse privée",
+            "Effet privé",
+        )
         db.commit()
 
     backend_dir = Path(__file__).resolve().parents[1]
@@ -992,3 +1030,23 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
         for row in decisions
     )
     assert all(row.get("question") != "Choix privé" for row in decisions)
+    causal_observations = child_snapshot.get("causal_observations", [])
+    causal_hypotheses = child_snapshot.get("causal_hypotheses", [])
+    assert any(
+        row.get("event") == "La surface est humide"
+        and row.get("outcome") == "Le papier se déforme"
+        for row in causal_observations
+    )
+    assert any(
+        row.get("statement") == "L'humidité peut déformer le papier"
+        and row.get("status") == "proposed"
+        for row in causal_hypotheses
+    )
+    assert all(
+        row.get("event") != "Événement privé"
+        for row in causal_observations
+    )
+    assert all(
+        row.get("statement") != "Hypothèse privée"
+        for row in causal_hypotheses
+    )

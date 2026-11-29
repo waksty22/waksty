@@ -277,7 +277,7 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
                 f"SELECT COUNT(*) FROM {table} WHERE user_id=?",
                 ("creator",),
             ).fetchone()[0]
-            for table in ("personal_vocabulary", "mood_events", "affective_history", "sensory_observations", "cognitive_traces")
+            for table in ("personal_vocabulary", "mood_events", "affective_history", "sensory_observations", "cognitive_traces", "cognitive_cycle_runs")
         }
         before_emotions = tuple(before_db.execute(
             "SELECT joy, fear, curiosity, frustration, sadness, energy "

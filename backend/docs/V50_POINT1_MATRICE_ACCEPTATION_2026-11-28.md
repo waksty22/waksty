@@ -41,6 +41,7 @@
 - PR #405 : tests automatisés des conditions d'enregistrement du cycle dans Chat et Live et de l'opt-in strict de création du schéma ; CI complète réussie sur le SHA `c68d4056fe257a55bbea1ed192bd27f03673e771`.
 - PR #407 : huit connexions concurrentes au démarrage partagent un seul cycle ; huit tentatives concurrentes d'avancer une étape avec preuves distinctes produisent une seule transition et sept conflits ; CI complète réussie.
 - PR #409 : injection d'une panne SQLite sur chacune des sept étapes ; le curseur et les événements restent inchangés, puis la même étape peut être reprise ; CI complète réussie.
+- PR #441 : injection d'une panne SQLite sur la mise à jour terminale `status='completed'` après insertion de `consolidation` ; la transaction restaure le statut `running`, le curseur `action` et supprime l'événement terminal, puis la clôture réussit après retrait de la panne ; CI complète et CI post-fusion réussies.
 - PR #410 : correction du scénario de concurrence pour différencier les preuves par appel ; la CI complète confirme une transition gagnante et sept conflits.
 - PR #411 : répétition exacte sans doublon, rejet d'une preuve divergente et interdiction de poursuivre un cycle en état `failed` ; CI complète réussie.
 - PR #415 à #418 : tests runtime des handlers Chat/Live pour la persistance du cycle cognitif et le comportement best-effort lorsque l'instrumentation échoue ; fournisseurs simulés et SQLite isolée.

@@ -309,3 +309,74 @@ def test_final_stage_and_completion_status_roll_back_together_on_storage_failure
     assert completed["status"] == "completed"
     assert completed["current_stage"] == "consolidation"
     assert [event["stage"] for event in get_cognitive_cycle(db, "creator", run["id"])["events"]] == list(CYCLE_STAGES)
+
+
+
+def test_completed_cycle_recovers_after_interruption_between_persisted_stages(monkeypatch):
+    import cognition.cycle as cycle_module
+
+    db = _db()
+    evidence = {
+        stage: {"operation": f"{stage}_completed", "evidence_id": stage}
+        for stage in CYCLE_STAGES
+    }
+    original_advance = cycle_module.advance_cognitive_cycle
+    calls = {"count": 0}
+
+    def interrupt_before_reasoning(db_arg, user_id, run_id, stage, stage_evidence):
+        calls["count"] += 1
+        if calls["count"] == 3:
+            raise RuntimeError("simulated process interruption")
+        return original_advance(db_arg, user_id, run_id, stage, stage_evidence)
+
+    monkeypatch.setattr(cycle_module, "advance_cognitive_cycle", interrupt_before_reasoning)
+    with pytest.raises(RuntimeError, match="process interruption"):
+        cycle_module.record_completed_cognitive_cycle(
+            db, "creator", "chat:restart-recovery", evidence
+        )
+
+    # Simulate the durable boundary before a process restart.
+    db.commit()
+    interrupted = db.execute(
+        "SELECT id, status, current_stage FROM cognitive_cycle_runs "
+        "WHERE user_id=? AND idempotency_key=?",
+        ("creator", "chat:restart-recovery"),
+    ).fetchone()
+    assert tuple(interrupted)[1:] == ("running", "memory")
+    assert [
+        event["stage"]
+        for event in get_cognitive_cycle(db, "creator", interrupted["id"])["events"]
+    ] == list(CYCLE_STAGES[:2])
+
+    monkeypatch.setattr(cycle_module, "advance_cognitive_cycle", original_advance)
+    resumed = cycle_module.record_completed_cognitive_cycle(
+        db, "creator", "chat:restart-recovery", evidence
+    )
+    assert resumed["status"] == "completed"
+    recovered = get_cognitive_cycle(db, "creator", resumed["id"])
+    assert [event["stage"] for event in recovered["events"]] == list(CYCLE_STAGES)
+    assert [event["evidence"] for event in recovered["events"]] == [
+        evidence[stage] for stage in CYCLE_STAGES
+    ]
+
+
+def test_completed_cycle_restart_rejects_changed_already_persisted_evidence():
+    db = _db()
+    evidence = {
+        stage: {"operation": f"{stage}_completed"}
+        for stage in CYCLE_STAGES
+    }
+    run = begin_cognitive_cycle(db, "creator", "chat:restart-conflict")
+    for stage in CYCLE_STAGES[:2]:
+        run = advance_cognitive_cycle(db, "creator", run["id"], stage, evidence[stage])
+
+    changed = dict(evidence)
+    changed["perception"] = {"operation": "different_observation"}
+    with pytest.raises(ValueError, match="already persisted"):
+        record_completed_cognitive_cycle(
+            db, "creator", "chat:restart-conflict", changed
+        )
+    state = get_cognitive_cycle(db, "creator", run["id"])
+    assert state["status"] == "running"
+    assert state["current_stage"] == "memory"
+    assert [event["stage"] for event in state["events"]] == list(CYCLE_STAGES[:2])

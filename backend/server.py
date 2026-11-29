@@ -2623,14 +2623,18 @@ def save_conversation_turn(
 def finalize_conversation_turn(user_id: str) -> dict[str, int]:
     """Retry post-commit consolidation while leaving failures durably pending."""
     user_id = valid_user(user_id)
-    with db_connection() as db:
-        pending = list_pending_conversation_finalizations(
-            db, limit=500, user_id=user_id
-        )
-    if not pending:
-        return {"pending": 0, "completed": 0}
-
+    pending = []
     try:
+        # Even the initial outbox read happens after the source turn has
+        # committed. Treat a transient read failure as deferred finalization,
+        # not as a failed chat save; startup recovery can retry the durable job.
+        with db_connection() as db:
+            pending = list_pending_conversation_finalizations(
+                db, limit=500, user_id=user_id
+            )
+        if not pending:
+            return {"pending": 0, "completed": 0}
+
         with db_connection() as db:
             latest = int(db.execute(
                 "SELECT COALESCE(MAX(id), 0) FROM conversations WHERE user_id=?",
@@ -2684,7 +2688,7 @@ def finalize_conversation_turn(user_id: str) -> dict[str, int]:
                 db.commit()
         except Exception:
             log.exception("[MEMORY OUTBOX] Impossible de mettre à jour les tentatives")
-        return {"pending": len(pending), "completed": 0}
+        return {"pending": max(1, len(pending)), "completed": 0}
 
 
 def recover_pending_conversation_finalizations() -> dict[str, int]:

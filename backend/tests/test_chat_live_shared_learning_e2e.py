@@ -1358,3 +1358,134 @@ def test_live_visual_analysis_persistence_failure_fails_closed(
 
     assert receipt_count == 1
     assert analysis_count == 0
+
+
+def test_live_endpoint_rebuilds_shared_brain_context_after_process_restart(tmp_path):
+    """The real Live WebSocket sends durable Chat learning to a new provider session after restart."""
+    database = tmp_path / "live-context-restart.sqlite3"
+    writer = r'''
+import os, sys
+os.environ["CHAPPIE_STORAGE_BACKEND"] = "sqlite"
+os.environ["CHAPPIE_SQLITE_PATH"] = sys.argv[1]
+os.environ.pop("TURSO_DATABASE_URL", None)
+os.environ.pop("TURSO_AUTH_TOKEN", None)
+import server
+from learning.language import record_heard_word
+
+server.init_db()
+with server.db_connection() as db:
+    record_heard_word(
+        db, "creator", "zorbital",
+        "Mot confirmé avant le redémarrage du processus.",
+    )
+    db.commit()
+'''
+    backend_dir = str(Path(__file__).resolve().parents[1])
+    env = os.environ.copy()
+    env["PYTHONPATH"] = backend_dir + os.pathsep + env.get("PYTHONPATH", "")
+    first = subprocess.run(
+        [sys.executable, "-c", writer, str(database)],
+        cwd=backend_dir, env=env, capture_output=True, text=True,
+        check=False, timeout=30,
+    )
+    assert first.returncode == 0, first.stdout + first.stderr
+
+    reader = r'''
+import asyncio, json, os, sys
+from contextlib import asynccontextmanager
+os.environ["CHAPPIE_STORAGE_BACKEND"] = "sqlite"
+os.environ["CHAPPIE_SQLITE_PATH"] = sys.argv[1]
+os.environ["GEMINI_API_KEY"] = "test-only-provider-key"
+os.environ.pop("TURSO_DATABASE_URL", None)
+os.environ.pop("TURSO_AUTH_TOKEN", None)
+import server
+
+server.init_db()
+
+class ClientSocket:
+    def __init__(self):
+        self.payloads = [{"action": "audio_chunk", "pcm_data": "AQID"}]
+        self.sent = []
+        self.accepted = False
+
+    async def accept(self):
+        self.accepted = True
+
+    async def send_json(self, payload):
+        self.sent.append(payload)
+
+    async def receive_json(self):
+        if self.payloads:
+            return self.payloads.pop(0)
+        await asyncio.Future()
+
+    async def close(self, code=1000, reason=""):
+        self.closed = True
+
+class ProviderSocket:
+    def __init__(self):
+        self.sent = []
+        self.ready = asyncio.Event()
+        self.yielded = False
+
+    async def send(self, raw):
+        payload = json.loads(raw)
+        self.sent.append(payload)
+        if isinstance(payload.get("realtimeInput"), dict):
+            self.ready.set()
+
+    async def recv(self):
+        return json.dumps({"setupComplete": {}})
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self.yielded:
+            raise StopAsyncIteration
+        await asyncio.wait_for(self.ready.wait(), timeout=5)
+        self.yielded = True
+        return json.dumps({"serverContent": {
+            "inputTranscription": {"text": "zorbital"},
+            "outputTranscription": {"text": "zorbital"},
+            "modelTurn": {"parts": [{"text": "zorbital"}]},
+            "turnComplete": True,
+        }})
+
+provider = ProviderSocket()
+
+@asynccontextmanager
+async def fake_connection(websocket):
+    yield provider
+
+server.supervised_gemini_connection = fake_connection
+client = ClientSocket()
+ticket = server.live_ws_tickets.issue("creator")
+asyncio.run(server.websocket_endpoint(client, ticket=ticket))
+assert client.accepted
+history = []
+for payload in provider.sent:
+    content = payload.get("clientContent")
+    if isinstance(content, dict):
+        for turn in content.get("turns", []):
+            for part in turn.get("parts", []):
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    history.append(part["text"])
+context = "\n".join(history)
+assert "zorbital" in context, context
+assert "ESPACE COGNITIF COMMUN" in context, context
+print(json.dumps({
+    "live_websocket": "executed",
+    "restarted_process": True,
+    "persisted_word_reached_provider": "zorbital" in context,
+    "shared_brain_context": "ESPACE COGNITIF COMMUN" in context,
+}))
+'''
+    second = subprocess.run(
+        [sys.executable, "-c", reader, str(database)],
+        cwd=backend_dir, env=env, capture_output=True, text=True,
+        check=False, timeout=30,
+    )
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert '"persisted_word_reached_provider": true' in second.stdout
+    assert '"shared_brain_context": true' in second.stdout

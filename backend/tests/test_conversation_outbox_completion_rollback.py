@@ -1,0 +1,87 @@
+""""Conversation finalization outbox rollback tests for completion failures."""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
+BACKEND = Path(__file__).resolve().parents[1]
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
+
+import server
+from memory.conversation_outbox import list_pending_conversation_finalizations
+
+
+def test_outbox_completion_failure_rolls_back_all_markers_and_can_retry(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "outbox-completion-rollback.sqlite3"
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("CHAPPIE_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("CHAPPIE_ALLOW_TURSO_MIGRATION", raising=False)
+    monkeypatch.setattr(server, "DB_PATH", database)
+    server.init_db()
+
+    # Keep a reference to the real finalizer while suppressing its automatic
+    # invocation during save, so the committed outbox item remains pending.
+    real_finalizer = server.finalize_conversation_turn
+    monkeypatch.setattr(
+        server, "finalize_conversation_turn",
+        lambda _user_id: {"pending": 0, "completed": 0},
+    )
+    server.save_conversation_turn(
+        "creator", "Message durable.", "Réponse durable."
+    )
+    monkeypatch.setattr(server, "finalize_conversation_turn", real_finalizer)
+
+    with server.db_connection() as db:
+        pending_before = list_pending_conversation_finalizations(
+            db, user_id="creator"
+        )
+        assert len(pending_before) == 1
+        db.execute(
+            """
+            CREATE TRIGGER reject_outbox_completion
+            BEFORE UPDATE OF status ON conversation_finalization_outbox
+            WHEN NEW.status = 'completed'
+            BEGIN
+                SELECT RAISE(ABORT, 'injected outbox completion failure');
+            END
+            """
+        )
+        db.commit()
+
+    report = server.finalize_conversation_turn("creator")
+    assert report == {"pending": 1, "completed": 0}
+    with server.db_connection() as db:
+        pending_after_failure = list_pending_conversation_finalizations(
+            db, user_id="creator"
+        )
+        job = db.execute(
+            "SELECT status, attempts, last_error "
+            "FROM conversation_finalization_outbox WHERE user_id=?",
+            ("creator",),
+        ).fetchone()
+        assert len(pending_after_failure) == 1
+        assert job["status"] == "pending"
+        assert job["attempts"] == 1
+        assert "injected outbox completion failure" in job["last_error"]
+        db.execute("DROP TRIGGER reject_outbox_completion")
+        db.commit()
+
+    retry = server.finalize_conversation_turn("creator")
+    assert retry == {"pending": 0, "completed": 1}
+    with server.db_connection() as db:
+        assert list_pending_conversation_finalizations(
+            db, user_id="creator"
+        ) == []
+        completed = db.execute(
+            "SELECT status, attempts, completed_at "
+            "FROM conversation_finalization_outbox WHERE user_id=?",
+            ("creator",),
+        ).fetchone()
+    assert completed["status"] == "completed"
+    assert completed["attempts"] == 2
+    assert completed["completed_at"]

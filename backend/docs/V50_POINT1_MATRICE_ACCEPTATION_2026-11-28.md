@@ -37,12 +37,12 @@
 ## Preuves d'intégration ajoutées depuis la première version
 
 - `backend/tests/test_chat_live_shared_learning_e2e.py` : parcours Chat → Live → Chat, reconnexion, séparation utilisateur et non-apprentissage des tours interrompus, sur stockage local isolé avec fournisseur simulé.
-- PR #404 : cycle cognitif repris entre trois processus indépendants, avec vérification des sept étapes, des événements/evidences persistés et de l'isolation utilisateur.
-- PR #405 : tests automatisés des conditions d'enregistrement du cycle dans Chat et Live et de l'opt-in strict de création du schéma ; CI complète réussie sur le SHA `c68d4056fe257a55bbea1ed192bd27f03673e771`. Ce test prouve l'intégration logicielle, pas un essai réel du micro.
+- PR #404 : cycle cognitif repris entre trois processus indépendants, avec vérification des sept étapes, des événements et preuves persistés et de l'isolation utilisateur.
+- PR #405 : tests automatisés des conditions d'enregistrement du cycle dans Chat et Live et de l'opt-in strict de création du schéma ; CI complète réussie sur le SHA `c68d4056fe257a55bbea1ed192bd27f03673e771`.
 - PR #379 : rappel contextuel Live post-tour ciblé par la transcription confirmée.
 - PR #380 : blocage de la diffusion d'une réponse Live terminée lorsque sa sauvegarde échoue.
 
-Ces preuves ferment des sous-critères précis ; elles ne ferment pas le cycle cognitif transactionnel unifié, la compréhension visuelle réelle ni les essais matériels.
+Ces preuves ferment des sous-critères précis. Elles ne démontrent pas encore la robustesse aux pannes et à la concurrence, la compréhension visuelle réelle ni les essais matériels micro/caméra.
 
 ## Ordre de réalisation
 

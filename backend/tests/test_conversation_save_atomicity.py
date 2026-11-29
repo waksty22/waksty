@@ -53,6 +53,7 @@ def test_conversation_save_rolls_back_source_journal_and_autobiography_together(
             count = db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
             assert count == 0, f"{table} retained {count} partial rows"
 
+
 def test_conversation_save_returns_stable_persisted_turn_id(monkeypatch, tmp_path):
     import server
 

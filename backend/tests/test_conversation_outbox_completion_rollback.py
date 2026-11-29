@@ -1,4 +1,4 @@
-"""Conversation finalization outbox rollback tests for completion failures."""
+""""Conversation finalization outbox rollback tests for completion failures."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -24,8 +24,9 @@ def test_outbox_completion_failure_rolls_back_all_markers_and_can_retry(
     monkeypatch.setattr(server, "DB_PATH", database)
     server.init_db()
 
-    # Leave the source turn and its outbox marker committed, without running
-    # finalization as part of save_conversation_turn.
+    # Keep a reference to the real finalizer while suppressing its automatic
+    # invocation during save, so the committed outbox item remains pending.
+    real_finalizer = server.finalize_conversation_turn
     monkeypatch.setattr(
         server, "finalize_conversation_turn",
         lambda _user_id: {"pending": 0, "completed": 0},
@@ -33,6 +34,7 @@ def test_outbox_completion_failure_rolls_back_all_markers_and_can_retry(
     server.save_conversation_turn(
         "creator", "Message durable.", "Réponse durable."
     )
+    monkeypatch.setattr(server, "finalize_conversation_turn", real_finalizer)
 
     with server.db_connection() as db:
         pending_before = list_pending_conversation_finalizations(
@@ -51,8 +53,6 @@ def test_outbox_completion_failure_rolls_back_all_markers_and_can_retry(
         )
         db.commit()
 
-    # The completion transaction must roll back. The failure metadata may be
-    # recorded, but the durable job must remain pending and retryable.
     report = server.finalize_conversation_turn("creator")
     assert report == {"pending": 1, "completed": 0}
     with server.db_connection() as db:

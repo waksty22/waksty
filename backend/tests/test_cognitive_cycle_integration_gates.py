@@ -56,7 +56,8 @@ def test_chat_cycle_is_recorded_only_after_turn_save_and_learning_success():
     guards = _ancestor_ifs(function, chat_line)
     guard_text = [ast.unparse(node.test) for node in guards]
     assert any("cognitive_cycle_storage_enabled" in item for item in guard_text)
-    assert any(item == "learning_succeeded" for item in guard_text)
+    assert any("learning_succeeded" in item for item in guard_text)
+    assert any("saved_turn_id is not None" in item for item in guard_text)
 
 
 def test_live_cycle_requires_confirmed_persisted_turn_and_successful_refresh():

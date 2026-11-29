@@ -329,3 +329,68 @@ def test_non_positive_conversation_ids_cannot_starve_valid_autobiographical_sync
     ).fetchone()
     assert tuple(event) == (1, "Souvenir ancien valide")
     db.close()
+
+
+def test_unicode_whitespace_only_source_does_not_starve_sync_page():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE conversations (
+            id INTEGER PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+    """)
+    init_autobiographical_tables(db)
+    db.executemany(
+        "INSERT INTO conversations VALUES (?, 'creator', 'user', ?, ?)",
+        [
+            (1, "\u00a0\u2003\u3000", "2026-11-28T10:00:00Z"),
+            (2, "Souvenir valide", "2026-11-28T10:01:00Z"),
+        ],
+    )
+    db.commit()
+
+    result = sync_autobiographical_events(db, "creator", limit=1)
+
+    assert result["inserted"] == 1
+    event = db.execute(
+        "SELECT source_conversation_id, content FROM autobiographical_events"
+    ).fetchone()
+    assert tuple(event) == (2, "Souvenir valide")
+    db.close()
+
+
+def test_dialogue_linking_accepts_unicode_whitespace_normalized_sources():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE conversations (
+            id INTEGER PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+    """)
+    init_autobiographical_tables(db)
+    timestamp = "2026-11-28T10:00:00Z"
+    db.executemany(
+        "INSERT INTO conversations VALUES (?, 'creator', ?, ?, ?)",
+        [
+            (1, "user", "\u00a0Souvenir horloge rouge\u2003", timestamp),
+            (2, "assistant", "\u2003Je me souviens de cette horloge.\u00a0", timestamp),
+        ],
+    )
+    db.commit()
+
+    result = sync_autobiographical_events(db, "creator")
+
+    links = db.execute(
+        "SELECT COUNT(*) FROM autobiographical_links WHERE user_id='creator'"
+    ).fetchone()[0]
+    assert result["inserted"] == 2
+    assert links == 1
+    db.close()

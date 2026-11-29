@@ -244,11 +244,14 @@ def build_live_visual_cycle_perception_evidence(
     confirmed_user_text: Any,
     current_frame_sequence: Any,
     persisted_analysis_frame_sequence: Any,
+    current_session_id: Any,
+    persisted_analysis_session_id: Any,
 ) -> dict[str, Any]:
-    """Describe video evidence in a cycle only when that exact frame was persisted.
+    """Describe video evidence only when the exact frame and session match.
 
-    A received frame or an analysis for an older frame is not counted as current
-    visual evidence. The function never includes image data or model-generated text.
+    Frame counters are session-local. Matching a sequence number without its
+    session provenance could accidentally associate an analysis from another
+    Live session with the current turn.
     """
     if not isinstance(confirmed_user_text, str):
         raise ValueError("Le transcript confirmé doit être du texte.")
@@ -264,13 +267,28 @@ def build_live_visual_cycle_perception_evidence(
         or persisted_analysis_frame_sequence < 0
     ):
         raise ValueError("La séquence de trame analysée est invalide.")
+    if (
+        not isinstance(current_session_id, str)
+        or not current_session_id.strip()
+        or len(current_session_id) > 128
+    ):
+        raise ValueError("La session Live courante est invalide.")
+    if persisted_analysis_session_id is not None and (
+        not isinstance(persisted_analysis_session_id, str)
+        or not persisted_analysis_session_id.strip()
+        or len(persisted_analysis_session_id) > 128
+    ):
+        raise ValueError("La provenance de session visuelle est invalide.")
 
     analysis_persisted = (
         current_frame_sequence > 0
         and persisted_analysis_frame_sequence == current_frame_sequence
+        and persisted_analysis_session_id is not None
+        and current_session_id == persisted_analysis_session_id
     )
     return {
         "transcript_chars": len(confirmed_user_text),
         "visual_analysis_persisted": analysis_persisted,
         "visual_frame_sequence": current_frame_sequence if analysis_persisted else None,
+        "visual_session_id": current_session_id if analysis_persisted else None,
     }

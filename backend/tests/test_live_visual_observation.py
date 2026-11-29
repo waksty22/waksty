@@ -305,25 +305,51 @@ class LiveVisualObservationTests(unittest.TestCase):
             build_live_visual_cycle_perception_evidence,
         )
 
-        current = build_live_visual_cycle_perception_evidence("bonjour", 12, 12)
+        current = build_live_visual_cycle_perception_evidence(
+            "bonjour", 12, 12, "session-a", "session-a"
+        )
         self.assertEqual(current, {
             "transcript_chars": 7,
             "visual_analysis_persisted": True,
             "visual_frame_sequence": 12,
+            "visual_session_id": "session-a",
         })
 
-        stale = build_live_visual_cycle_perception_evidence("bonjour", 12, 11)
+        stale = build_live_visual_cycle_perception_evidence(
+            "bonjour", 12, 11, "session-a", "session-a"
+        )
         self.assertEqual(stale, {
             "transcript_chars": 7,
             "visual_analysis_persisted": False,
             "visual_frame_sequence": None,
+            "visual_session_id": None,
         })
 
-        receipt_only = build_live_visual_cycle_perception_evidence("bonjour", 12, 0)
+        # Equal frame counters from different Live sessions are not the same frame.
+        cross_session = build_live_visual_cycle_perception_evidence(
+            "bonjour", 12, 12, "session-b", "session-a"
+        )
+        self.assertFalse(cross_session["visual_analysis_persisted"])
+        self.assertIsNone(cross_session["visual_frame_sequence"])
+        self.assertIsNone(cross_session["visual_session_id"])
+
+        # A session with no persisted visual analysis is valid; it simply
+        # contributes no visual evidence to the cognitive cycle.
+        no_analysis = build_live_visual_cycle_perception_evidence(
+            "bonjour", 12, 0, "session-a", None
+        )
+        self.assertFalse(no_analysis["visual_analysis_persisted"])
+        self.assertIsNone(no_analysis["visual_session_id"])
+
+        receipt_only = build_live_visual_cycle_perception_evidence(
+            "bonjour", 12, 0, "session-a", "session-a"
+        )
         self.assertFalse(receipt_only["visual_analysis_persisted"])
         self.assertIsNone(receipt_only["visual_frame_sequence"])
 
-        no_frame = build_live_visual_cycle_perception_evidence("bonjour", 0, 0)
+        no_frame = build_live_visual_cycle_perception_evidence(
+            "bonjour", 0, 0, "session-a", "session-a"
+        )
         self.assertFalse(no_frame["visual_analysis_persisted"])
         self.assertIsNone(no_frame["visual_frame_sequence"])
 
@@ -335,7 +361,15 @@ class LiveVisualObservationTests(unittest.TestCase):
         for args in ((None, 1, 1), ("hello", True, 1), ("hello", 1, False),
                      ("hello", -1, 0), ("hello", 1, -1), ("hello", 1.5, 1)):
             with self.subTest(args=args), self.assertRaises(ValueError):
-                build_live_visual_cycle_perception_evidence(*args)
+                build_live_visual_cycle_perception_evidence(
+                    *args, "session-a", "session-a"
+                )
+        for sessions in ((None, "session-a"), ("", "session-a"), ("x" * 129, "session-a"),
+                         ("session-a", ""), ("session-a", "x" * 129)):
+            with self.subTest(sessions=sessions), self.assertRaises(ValueError):
+                build_live_visual_cycle_perception_evidence(
+                    "hello", 1, 1, *sessions
+                )
 
 
 

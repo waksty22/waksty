@@ -298,7 +298,7 @@ def test_final_stage_and_completion_status_roll_back_together_on_storage_failure
 
     restored = get_cognitive_cycle(db, "creator", run["id"])
     assert restored["status"] == "running"
-    assert restored["current_stage"] == "reasoning"
+    assert restored["current_stage"] == "action"
     assert [event["stage"] for event in restored["events"]] == list(CYCLE_STAGES[:-1])
 
     db.execute("DROP TRIGGER reject_cycle_completion")

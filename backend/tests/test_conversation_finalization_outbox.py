@@ -452,3 +452,60 @@ def test_process_interruption_after_turn_commit_recovers_pending_finalization(
             db, user_id="creator"
         ) == []
     assert summary["through_conversation_id"] == 10
+
+
+
+def test_concurrent_turn_save_failure_is_atomic_and_does_not_block_success(
+    tmp_path, monkeypatch
+):
+    """One failed concurrent turn must roll back without damaging its sibling."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    database = tmp_path / "outbox-concurrent-save-failure.sqlite3"
+    _isolate_database(monkeypatch, database)
+    with server.db_connection() as db:
+        db.execute(
+            """
+            CREATE TRIGGER reject_one_concurrent_turn
+            BEFORE INSERT ON journal
+            WHEN NEW.entry LIKE '%fail concurrent turn%'
+            BEGIN
+                SELECT RAISE(ABORT, 'injected concurrent source failure');
+            END
+            """
+        )
+        db.commit()
+
+    def save(text: str):
+        return server.save_conversation_turn(
+            "creator", text, f"Réponse à {text}."
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        failed = pool.submit(save, "fail concurrent turn")
+        succeeded = pool.submit(save, "successful concurrent turn")
+        with pytest.raises(Exception, match="injected concurrent source failure"):
+            failed.result(timeout=10)
+        saved_turn_id = succeeded.result(timeout=10)
+
+    assert saved_turn_id is not None
+    with server.db_connection() as db:
+        conversations = db.execute(
+            "SELECT role, content FROM conversations WHERE user_id=? ORDER BY id",
+            ("creator",),
+        ).fetchall()
+        journal = db.execute(
+            "SELECT entry FROM journal WHERE user_id=?",
+            ("creator",),
+        ).fetchall()
+        pending = list_pending_conversation_finalizations(
+            db, user_id="creator"
+        )
+
+    assert [(row["role"], row["content"]) for row in conversations] == [
+        ("user", "successful concurrent turn"),
+        ("assistant", "Réponse à successful concurrent turn."),
+    ]
+    assert len(journal) == 1
+    assert "successful concurrent turn" in journal[0]["entry"]
+    assert len(pending) == 0

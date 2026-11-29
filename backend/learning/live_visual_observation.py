@@ -267,17 +267,23 @@ def build_live_visual_cycle_perception_evidence(
         or persisted_analysis_frame_sequence < 0
     ):
         raise ValueError("La séquence de trame analysée est invalide.")
-    for session_id in (current_session_id, persisted_analysis_session_id):
-        if (
-            not isinstance(session_id, str)
-            or not session_id.strip()
-            or len(session_id) > 128
-        ):
-            raise ValueError("La provenance de session visuelle est invalide.")
+    if (
+        not isinstance(current_session_id, str)
+        or not current_session_id.strip()
+        or len(current_session_id) > 128
+    ):
+        raise ValueError("La session Live courante est invalide.")
+    if persisted_analysis_session_id is not None and (
+        not isinstance(persisted_analysis_session_id, str)
+        or not persisted_analysis_session_id.strip()
+        or len(persisted_analysis_session_id) > 128
+    ):
+        raise ValueError("La provenance de session visuelle est invalide.")
 
     analysis_persisted = (
         current_frame_sequence > 0
         and persisted_analysis_frame_sequence == current_frame_sequence
+        and persisted_analysis_session_id is not None
         and current_session_id == persisted_analysis_session_id
     )
     return {

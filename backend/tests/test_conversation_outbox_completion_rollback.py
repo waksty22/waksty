@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
 import sys
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -85,3 +86,64 @@ def test_outbox_completion_failure_rolls_back_all_markers_and_can_retry(
     assert completed["status"] == "completed"
     assert completed["attempts"] == 2
     assert completed["completed_at"]
+
+
+
+def test_outbox_read_failure_after_source_commit_does_not_fail_saved_turn(
+    tmp_path, monkeypatch
+):
+    """A transient post-commit outbox read failure must defer, not lose, the turn."""
+    database = tmp_path / "outbox-post-commit-read-failure.sqlite3"
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("CHAPPIE_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("CHAPPIE_ALLOW_TURSO_MIGRATION", raising=False)
+    monkeypatch.setattr(server, "DB_PATH", database)
+    server.init_db()
+
+    real_db_connection = server.db_connection
+    calls = 0
+
+    def fail_once_during_finalization():
+        nonlocal calls
+        calls += 1
+        # First connection commits the source turn. Fail the next connection,
+        # which is the outbox read at the start of post-commit finalization.
+        if calls == 2:
+            raise sqlite3.OperationalError("temporary outbox read failure")
+        return real_db_connection()
+
+    monkeypatch.setattr(server, "db_connection", fail_once_during_finalization)
+    saved_turn_id = server.save_conversation_turn(
+        "creator", "Message durable malgré une panne.", "Réponse durable."
+    )
+
+    assert saved_turn_id is not None
+    assert calls >= 3  # the guarded failure path also attempts bookkeeping
+
+    monkeypatch.setattr(server, "db_connection", real_db_connection)
+    with server.db_connection() as db:
+        source_rows = db.execute(
+            "SELECT role, content FROM conversations WHERE user_id=? ORDER BY id",
+            ("creator",),
+        ).fetchall()
+        pending = list_pending_conversation_finalizations(
+            db, user_id="creator"
+        )
+    assert [(row["role"], row["content"]) for row in source_rows] == [
+        ("user", "Message durable malgré une panne."),
+        ("assistant", "Réponse durable."),
+    ]
+    assert len(pending) == 1
+
+    report = server.recover_pending_conversation_finalizations()
+    assert report == {
+        "users_checked": 1,
+        "jobs_completed": 1,
+        "jobs_still_pending": 0,
+    }
+    with server.db_connection() as db:
+        assert list_pending_conversation_finalizations(
+            db, user_id="creator"
+        ) == []

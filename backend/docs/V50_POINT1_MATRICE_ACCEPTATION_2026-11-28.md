@@ -42,6 +42,7 @@
 - PR #407 : huit connexions concurrentes au démarrage partagent un seul cycle ; huit tentatives concurrentes d'avancer une étape avec preuves distinctes produisent une seule transition et sept conflits ; CI complète réussie.
 - PR #409 : injection d'une panne SQLite sur chacune des sept étapes ; le curseur et les événements restent inchangés, puis la même étape peut être reprise ; CI complète réussie.
 - PR #441 : injection d'une panne SQLite sur la mise à jour terminale `status='completed'` après insertion de `consolidation` ; la transaction restaure le statut `running`, le curseur `action` et supprime l'événement terminal, puis la clôture réussit après retrait de la panne ; CI complète et CI post-fusion réussies.
+- PR #443 : interruption simulée du wrapper `record_completed_cognitive_cycle` après persistance de `perception` et `memory`, commit de la frontière durable, puis reprise avec le même identifiant d'idempotence jusqu'à `completed` sans doublon ; une preuve différente pour une étape déjà persistée est refusée sans modifier le cycle. CI exacte et post-fusion réussies sur le SHA `4d96201d8234f734197171990324cdde61019443`.
 - PR #410 : correction du scénario de concurrence pour différencier les preuves par appel ; la CI complète confirme une transition gagnante et sept conflits.
 - PR #411 : répétition exacte sans doublon, rejet d'une preuve divergente et interdiction de poursuivre un cycle en état `failed` ; CI complète réussie.
 - PR #415 à #418 : tests runtime des handlers Chat/Live pour la persistance du cycle cognitif et le comportement best-effort lorsque l'instrumentation échoue ; fournisseurs simulés et SQLite isolée.
@@ -60,7 +61,7 @@ Ces preuves ferment des sous-critères précis. Elles ne démontrent pas encore 
 
 ## Prochaines étapes restantes
 
-1. **Robustesse du cycle** : étendre les preuves déjà acquises aux interruptions de transaction/stockage et aux handlers Chat/Live réels sous concurrence ; conserver le stockage opt-in et les tours interrompus hors des faits confirmés.
+1. **Robustesse du cycle** : la reprise du wrapper après interruption entre étapes est désormais testée (#443), en complément des rollbacks atomiques et de la reprise des sept étapes. Il reste à couvrir les pannes de stockage plus larges et les handlers Chat/Live réels sous concurrence ; conserver le stockage opt-in et les tours interrompus hors des faits confirmés.
 2. **Perception multimodale** : renforcer le rattachement session/trame et la provenance ; maintenir la séparation observation, interprétation, validation humaine et connaissance.
 3. **Continuité complète** : les contextes initiaux Chat et Live sont désormais prouvés après redémarrage sur leurs vrais endpoints ; étendre aux parcours multi-tours combinés et couvrir restauration et interruption du stockage.
 4. **Métacognition** : mesurer les faux positifs/négatifs des audits et vérifier que leurs recommandations améliorent effectivement les réponses sans promouvoir des hypothèses en faits.

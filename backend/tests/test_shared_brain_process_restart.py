@@ -213,7 +213,7 @@ class FakeResponse:
     text = ""
 
     def json(self):
-        return {"candidates": [{"content": {"parts": [{"text": "Je retrouve zorbital."}]}}]}
+        return {"candidates": [{"content": {"parts": [{"text": "zorbital"}]}}]}
 
 class FakeAsyncClient:
     async def __aenter__(self):
@@ -233,7 +233,7 @@ result = asyncio.run(
         auth="creator",
     )
 )
-assert result["reply"] == "Je retrouve zorbital.", result
+assert result["reply"] == "zorbital", result
 context = captured["provider_context"]
 assert "zorbital" in context, context
 assert "ESPACE COGNITIF COMMUN" in context, context

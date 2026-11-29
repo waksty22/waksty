@@ -286,6 +286,9 @@ os.environ.pop("TURSO_AUTH_TOKEN", None)
 import server
 
 server.init_db()
+# This test isolates per-user memory scoping, not the production single-owner auth gate.
+# Permit both synthetic identities only inside this disposable subprocess.
+server.valid_user = lambda user_id: user_id if user_id in {"creator", "another-user"} else (_ for _ in ()).throw(ValueError("unknown test identity"))
 contexts = []
 
 class FakeResponse:

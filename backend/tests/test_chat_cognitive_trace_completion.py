@@ -223,6 +223,6 @@ def test_cycle_instrumentation_failure_does_not_lose_saved_chat_reply(
             ("creator",),
         ).fetchone()[0] == 2
         assert db.execute(
-            "SELECT COUNT(*) FROM cognitive_cycle_runs WHERE user_id=?",
-            ("creator",),
+            "SELECT COUNT(*) FROM sqlite_master "
+            "WHERE type='table' AND name='cognitive_cycle_runs'"
         ).fetchone()[0] == 0

@@ -42,7 +42,10 @@
 - PR #407 : huit connexions concurrentes au démarrage partagent un seul cycle ; huit tentatives concurrentes d'avancer une étape avec preuves distinctes produisent une seule transition et sept conflits ; CI complète réussie.
 - PR #409 : injection d'une panne SQLite sur chacune des sept étapes ; le curseur et les événements restent inchangés, puis la même étape peut être reprise ; CI complète réussie.
 - PR #410 : correction du scénario de concurrence pour différencier les preuves par appel ; la CI complète confirme une transition gagnante et sept conflits.
-- PR #411 : répétition exacte sans doublon, rejet d'une preuve divergente et interdiction de poursuivre un cycle en état `failed` ; CI complète réussie.\n- PR #415 à #418 : tests runtime des handlers Chat/Live pour la persistance du cycle cognitif et le comportement best-effort lorsque l'instrumentation échoue ; fournisseurs simulés et SQLite isolée.\n- PR #419 : vrai WebSocket Live, rejet d'une trame caméra périmée comme analyse sémantique ; CI complète réussie.\n- PR #420 : vrai WebSocket Live, panne simulée de persistance de l'analyse visuelle ; aucune réponse assistant ni `turn_complete` n'est diffusé, et aucune observation d'analyse n'est créée ; CI complète réussie.
+- PR #411 : répétition exacte sans doublon, rejet d'une preuve divergente et interdiction de poursuivre un cycle en état `failed` ; CI complète réussie.
+- PR #415 à #418 : tests runtime des handlers Chat/Live pour la persistance du cycle cognitif et le comportement best-effort lorsque l'instrumentation échoue ; fournisseurs simulés et SQLite isolée.
+- PR #419 : vrai WebSocket Live, rejet d'une trame caméra périmée comme analyse sémantique ; CI complète réussie.
+- PR #420 : vrai WebSocket Live, panne simulée de persistance de l'analyse visuelle ; aucune réponse assistant ni `turn_complete` n'est diffusé, et aucune observation d'analyse n'est créée ; CI complète réussie.
 - PR #379 : rappel contextuel Live post-tour ciblé par la transcription confirmée.
 - PR #380 : blocage de la diffusion d'une réponse Live terminée lorsque sa sauvegarde échoue.
 

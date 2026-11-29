@@ -251,3 +251,83 @@ print(json.dumps({
     assert second.returncode == 0, second.stdout + second.stderr
     assert '"persisted_word_reached_provider": true' in second.stdout
     assert '"shared_brain_context": true' in second.stdout
+
+
+def test_chat_context_after_restart_remains_isolated_between_users(tmp_path):
+    """A real Chat request after restart must not leak another user's learned vocabulary."""
+    database = tmp_path / "chat-user-isolation-restart.sqlite3"
+    writer = r'''
+import os, sys
+os.environ["CHAPPIE_STORAGE_BACKEND"] = "sqlite"
+os.environ["CHAPPIE_SQLITE_PATH"] = sys.argv[1]
+os.environ.pop("TURSO_DATABASE_URL", None)
+os.environ.pop("TURSO_AUTH_TOKEN", None)
+import server
+from learning.language import record_heard_word
+
+server.init_db()
+with server.db_connection() as db:
+    record_heard_word(
+        db, "creator", "zorbital",
+        "Mot privé appris par creator avant redémarrage.",
+    )
+    db.commit()
+'''
+    first = _run_python(writer, database)
+    assert first.returncode == 0, first.stdout + first.stderr
+
+    reader = r'''
+import asyncio, json, os, sys
+os.environ["CHAPPIE_STORAGE_BACKEND"] = "sqlite"
+os.environ["CHAPPIE_SQLITE_PATH"] = sys.argv[1]
+os.environ["GEMINI_API_KEY"] = "test-only-provider-key"
+os.environ.pop("TURSO_DATABASE_URL", None)
+os.environ.pop("TURSO_AUTH_TOKEN", None)
+import server
+
+server.init_db()
+contexts = []
+
+class FakeResponse:
+    status_code = 200
+    text = ""
+
+    def json(self):
+        return {"candidates": [{"content": {"parts": [{"text": "réponse simulée"}]}}]}
+
+class FakeAsyncClient:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return False
+
+    async def post(self, url, *, params, json):
+        contexts.append(json["contents"][0]["parts"][0]["text"])
+        return FakeResponse()
+
+server.httpx.AsyncClient = FakeAsyncClient
+for identity in ("creator", "another-user"):
+    asyncio.run(
+        server.api_chat(
+            server.ChatRequest(message="Présente le contexte disponible."),
+            auth=identity,
+        )
+    )
+
+assert len(contexts) == 2, contexts
+assert "zorbital" in contexts[0], contexts[0]
+assert "zorbital" not in contexts[1], contexts[1]
+print(json.dumps({
+    "restarted_process": True,
+    "creator_received_private_word": "zorbital" in contexts[0],
+    "other_user_excluded_private_word": "zorbital" not in contexts[1],
+}))
+'''
+    second = _run_python(reader, database)
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert '"creator_received_private_word": true' in second.stdout
+    assert '"other_user_excluded_private_word": true' in second.stdout

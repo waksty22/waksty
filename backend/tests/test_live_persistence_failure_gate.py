@@ -113,3 +113,53 @@ def test_live_learning_write_failure_never_emits_turn_complete(
             "SELECT COUNT(*) FROM personal_vocabulary WHERE user_id=?",
             ("creator",),
         ).fetchone()[0] == 0
+
+
+def test_live_cycle_instrumentation_failure_does_not_lose_confirmed_turn(
+    monkeypatch, tmp_path
+):
+    import server
+
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE", "1")
+    monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("CHAPPIE_ALLOW_TURSO_MIGRATION", raising=False)
+    monkeypatch.setattr(server, "DB_PATH", tmp_path / "live-cycle-instrumentation.sqlite3")
+    monkeypatch.setattr(server, "STORAGE_MIGRATION_PENDING_CUTOVER", False)
+    monkeypatch.setattr(server, "GEMINI_API_KEY", "test-only-provider-key")
+    server.init_db()
+
+    def fail_cycle(*args, **kwargs):
+        raise RuntimeError("simulated Live cycle instrumentation failure")
+
+    monkeypatch.setattr(server, "record_completed_cognitive_cycle", fail_cycle)
+    provider = FakeGeminiLiveSocket()
+
+    @asynccontextmanager
+    async def fake_connection(websocket):
+        yield provider
+
+    monkeypatch.setattr(server, "supervised_gemini_connection", fake_connection)
+    client = FakeClientWebSocket()
+    ticket = server.live_ws_tickets.issue("creator")
+
+    asyncio.run(server.websocket_endpoint(client, ticket=ticket))
+
+    assert client.accepted
+    assert any(item.get("type") == "turn_complete" for item in client.sent)
+    with server.db_connection() as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM conversations "
+            "WHERE user_id=? AND content='Bonjour'",
+            ("creator",),
+        ).fetchone()[0] == 1
+        assert db.execute(
+            "SELECT COUNT(*) FROM journal "
+            "WHERE user_id=? AND kind='gemini_live'",
+            ("creator",),
+        ).fetchone()[0] == 1
+        assert db.execute(
+            "SELECT COUNT(*) FROM cognitive_cycle_runs WHERE user_id=?",
+            ("creator",),
+        ).fetchone()[0] == 0

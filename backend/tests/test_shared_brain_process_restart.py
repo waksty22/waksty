@@ -216,6 +216,9 @@ class FakeResponse:
         return {"candidates": [{"content": {"parts": [{"text": "zorbital"}]}}]}
 
 class FakeAsyncClient:
+    def __init__(self, *args, **kwargs):
+        pass
+
     async def __aenter__(self):
         return self
 

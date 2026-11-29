@@ -171,3 +171,80 @@ db.close()
     assert '"events": 2' in second.stdout
     assert '"dialogue_links": 1' in second.stdout
     assert '"assistant_context": true' in second.stdout
+
+
+def test_real_chat_handler_receives_shared_brain_context_after_process_restart(tmp_path):
+    """The actual Chat route rebuilds its provider context from durable learning in a new OS process."""
+    database = tmp_path / "chat-context-restart.sqlite3"
+    writer = r'''
+import os, sys
+os.environ["CHAPPIE_STORAGE_BACKEND"] = "sqlite"
+os.environ["CHAPPIE_SQLITE_PATH"] = sys.argv[1]
+os.environ.pop("TURSO_DATABASE_URL", None)
+os.environ.pop("TURSO_AUTH_TOKEN", None)
+import server
+from learning.language import record_heard_word
+
+server.init_db()
+with server.db_connection() as db:
+    record_heard_word(
+        db, "creator", "zorbital",
+        "Mot entendu et confirmé dans le processus précédent.",
+    )
+    db.commit()
+'''
+    first = _run_python(writer, database)
+    assert first.returncode == 0, first.stdout + first.stderr
+
+    reader = r'''
+import asyncio, json, os, sys
+os.environ["CHAPPIE_STORAGE_BACKEND"] = "sqlite"
+os.environ["CHAPPIE_SQLITE_PATH"] = sys.argv[1]
+os.environ["GEMINI_API_KEY"] = "test-only-provider-key"
+os.environ.pop("TURSO_DATABASE_URL", None)
+os.environ.pop("TURSO_AUTH_TOKEN", None)
+import server
+
+server.init_db()
+captured = {}
+
+class FakeResponse:
+    status_code = 200
+    text = ""
+
+    def json(self):
+        return {"candidates": [{"content": {"parts": [{"text": "Je retrouve zorbital."}]}}]}
+
+class FakeAsyncClient:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return False
+
+    async def post(self, url, *, params, json):
+        captured["provider_context"] = json["contents"][0]["parts"][0]["text"]
+        return FakeResponse()
+
+server.httpx.AsyncClient = FakeAsyncClient
+result = asyncio.run(
+    server.api_chat(
+        server.ChatRequest(message="Rappelle-moi le mot appris."),
+        auth="creator",
+    )
+)
+assert result["reply"] == "Je retrouve zorbital.", result
+context = captured["provider_context"]
+assert "zorbital" in context, context
+assert "ESPACE COGNITIF COMMUN" in context, context
+print(json.dumps({
+    "chat_route": "executed",
+    "restarted_process": True,
+    "persisted_word_reached_provider": "zorbital" in context,
+    "shared_brain_context": "ESPACE COGNITIF COMMUN" in context,
+}))
+'''
+    second = _run_python(reader, database)
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert '"persisted_word_reached_provider": true' in second.stdout
+    assert '"shared_brain_context": true' in second.stdout

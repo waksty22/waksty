@@ -42,7 +42,7 @@ def test_statistics_report_no_measured_confidence_when_all_values_are_invalid():
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
     init_cognition_tables(db)
-    for value in ("unknown", float("nan"), float("inf")):
+    for value in ("unknown", float("inf"), 1.5):
         db.execute(
             """
             INSERT INTO cognitive_traces (

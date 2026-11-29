@@ -291,7 +291,20 @@ def record_completed_cognitive_cycle(
             continue
         if run["status"] == "completed":
             raise ValueError("Completed cognitive cycle is missing persisted stage evidence.")
-        run = advance_cognitive_cycle(
-            db, user_id, run["id"], stage, evidence_by_stage[stage]
-        )
+        try:
+            run = advance_cognitive_cycle(
+                db, user_id, run["id"], stage, evidence_by_stage[stage]
+            )
+        except ValueError:
+            # A parallel Chat/Live retry may have persisted this exact stage
+            # after our initial event snapshot. Treat only identical durable
+            # evidence as success; conflicting or unrelated errors still fail.
+            latest = get_cognitive_cycle(db, user_id, run["id"])
+            persisted = {
+                event["stage"]: event["evidence"]
+                for event in latest["events"]
+            }
+            if stage not in persisted or _json_object(persisted[stage]) != evidence_json:
+                raise
+            run = latest
     return run

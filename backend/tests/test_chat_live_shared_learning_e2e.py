@@ -105,6 +105,9 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
     database_path = tmp_path / "shared-chat-live.sqlite3"
     database_path.parent.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    # Exercise the opt-in cognitive-cycle instrumentation on real Chat and
+    # Live handlers while keeping every write inside this isolated test DB.
+    monkeypatch.setenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE", "1")
     monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
     monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
     monkeypatch.delenv("CHAPPIE_ALLOW_TURSO_MIGRATION", raising=False)
@@ -147,6 +150,19 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
         server.api_chat(server.ChatRequest(message="zorbital"), auth="creator")
     )
     assert chat_one["reply"] == "zorbital"
+    with server.db_connection() as cycle_db:
+        chat_cycles = cycle_db.execute(
+            "SELECT id, status, current_stage FROM cognitive_cycle_runs "
+            "WHERE user_id=?",
+            ("creator",),
+        ).fetchall()
+        assert len(chat_cycles) == 1
+        assert chat_cycles[0]["status"] == "completed"
+        assert chat_cycles[0]["current_stage"] == "consolidation"
+        assert cycle_db.execute(
+            "SELECT COUNT(*) FROM cognitive_cycle_events WHERE run_id=?",
+            (chat_cycles[0]["id"],),
+        ).fetchone()[0] == 7
 
     # Close and reopen the database connection before inspecting shared memory.
     with server.db_connection() as reopened:
@@ -183,6 +199,22 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
         item.get("type") == "text" and item.get("text") == "zorbital"
         for item in live_messages
     )
+    with server.db_connection() as cycle_db:
+        live_cycles = cycle_db.execute(
+            "SELECT id, status, current_stage FROM cognitive_cycle_runs "
+            "WHERE user_id=? ORDER BY id",
+            ("creator",),
+        ).fetchall()
+        assert len(live_cycles) == 2
+        assert all(row["status"] == "completed" for row in live_cycles)
+        assert all(row["current_stage"] == "consolidation" for row in live_cycles)
+        assert all(
+            cycle_db.execute(
+                "SELECT COUNT(*) FROM cognitive_cycle_events WHERE run_id=?",
+                (row["id"],),
+            ).fetchone()[0] == 7
+            for row in live_cycles
+        )
 
     with server.db_connection() as reopened:
         snapshot_after_live = get_shared_brain_snapshot(reopened, "creator")
@@ -207,6 +239,11 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
         )
     )
     assert chat_two["reply"] == "velociraptor"
+    with server.db_connection() as cycle_db:
+        assert cycle_db.execute(
+            "SELECT COUNT(*) FROM cognitive_cycle_runs WHERE user_id=?",
+            ("creator",),
+        ).fetchone()[0] == 3
 
     # A second real Live endpoint session reconstructs its initial context
     # from the reopened database and sees both confirmed words.

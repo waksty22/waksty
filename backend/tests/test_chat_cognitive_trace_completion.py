@@ -197,3 +197,32 @@ def test_manual_metacognitive_audit_preserves_requested_filter_metadata(
     assert filtered["findings"]["thought_types_filter"] == ["memory_doubt"]
     assert filtered["trace_count"] == 1
 
+
+
+def test_cycle_instrumentation_failure_does_not_lose_saved_chat_reply(
+    monkeypatch, tmp_path
+):
+    server = _prepare_isolated_server(monkeypatch, tmp_path)
+    monkeypatch.setenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE", "1")
+
+    async def successful_provider(contents, user_id, query=""):
+        return {"parts": [{"text": "réponse durable"}]}
+
+    def fail_cycle(*args, **kwargs):
+        raise RuntimeError("simulated cycle instrumentation failure")
+
+    monkeypatch.setattr(server, "call_gemini", successful_provider)
+    monkeypatch.setattr(server, "record_completed_cognitive_cycle", fail_cycle)
+
+    result = asyncio.run(server.run_brain("creator", "question de test"))
+    assert result["reply"] == "réponse durable"
+
+    with server.db_connection() as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM conversations WHERE user_id=?",
+            ("creator",),
+        ).fetchone()[0] == 2
+        assert db.execute(
+            "SELECT COUNT(*) FROM cognitive_cycle_runs WHERE user_id=?",
+            ("creator",),
+        ).fetchone()[0] == 0

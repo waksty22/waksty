@@ -2541,13 +2541,13 @@ def save_conversation_turn(
     user_text: str,
     assistant_text: str,
     source: str = "conversation",
-) -> None:
-    """Commit source messages and a durable finalization job atomically."""
+) -> int | None:
+    """Commit a turn and return its final conversation-row ID for idempotent follow-up."""
     user_id = valid_user(user_id)
     user_text = re.sub(r"\s+", " ", str(user_text)).strip()[:MAX_MESSAGE_CHARS]
     assistant_text = re.sub(r"\s+", " ", str(assistant_text)).strip()[:MAX_MESSAGE_CHARS]
     if not user_text and not assistant_text:
-        return
+        return None
 
     now = utc_now()
     diagnostic_source = (
@@ -2617,6 +2617,7 @@ def save_conversation_turn(
         diagnostic_source, len(user_text), len(assistant_text),
     )
     finalize_conversation_turn(user_id)
+    return source_conversation_ids[-1] if source_conversation_ids else None
 
 
 def finalize_conversation_turn(user_id: str) -> dict[str, int]:
@@ -4593,7 +4594,7 @@ async def run_brain(
         "heard_word_count=%s",
         len(reply), reply_mode, len(repeatable_words),
     )
-    save_conversation_turn(
+    saved_turn_id = save_conversation_turn(
         user_id,
         message,
         reply,
@@ -4609,7 +4610,7 @@ async def run_brain(
                     record_completed_cognitive_cycle(
                         cycle_db,
                         user_id,
-                        f"chat:{uuid.uuid4().hex}",
+                        f"chat:{saved_turn_id}",
                         {
                             "perception": {
                                 "operation": "written_message_received",
@@ -7935,6 +7936,7 @@ async def websocket_endpoint(
 
                         live_learning = {"heard": [], "taught": []}
                         live_turn_persisted = False
+                        live_turn_id: int | None = None
                         if confirmed_user_text:
                             try:
                                 live_emotions = update_emotions_once(
@@ -8002,13 +8004,13 @@ async def websocket_endpoint(
                             )
 
                             try:
-                                save_conversation_turn(
+                                live_turn_id = save_conversation_turn(
                                     user_id,
                                     live_turn_state["user"],
                                     assistant_text if lexical_gate_passed else "",
                                     source="gemini_live",
                                 )
-                                live_turn_persisted = True
+                                live_turn_persisted = live_turn_id is not None
                                 log.info(
                                     "[V34] Tour Live enregistré dans le cerveau commun "
                                     "(utilisateur=%s, user_chars=%s, assistant_chars=%s, audio_chunks=%s)",
@@ -8130,7 +8132,7 @@ async def websocket_endpoint(
                                     record_completed_cognitive_cycle(
                                         cycle_db,
                                         user_id,
-                                        f"live:{live_turn_state['live_session_id']}:{uuid.uuid4().hex}",
+                                        f"live:{live_turn_state['live_session_id']}:{live_turn_id}",
                                         {
                                             "perception": {
                                                 "operation": "confirmed_live_transcript_received",

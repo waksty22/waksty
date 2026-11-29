@@ -1152,3 +1152,63 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
         row.get("content") != "Souvenir strictement privé."
         for row in autobiographical_events
     )
+
+
+def test_live_camera_stale_frame_is_not_persisted_as_semantic_analysis(
+    monkeypatch, tmp_path
+):
+    """A received but stale frame remains a receipt, never a visual analysis."""
+    import server
+
+    database_path = tmp_path / "live-camera-stale-frame.sqlite3"
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("CHAPPIE_ALLOW_TURSO_MIGRATION", raising=False)
+    monkeypatch.setattr(server, "DB_PATH", database_path)
+    monkeypatch.setattr(server, "STORAGE_MIGRATION_PENDING_CUTOVER", False)
+    monkeypatch.setattr(server, "GEMINI_API_KEY", "test-only-provider-key")
+    server.init_db()
+
+    provider = FakeGeminiLiveSocket(
+        user_text="Que vois-tu ?",
+        assistant_text="Je distingue une forme dans l'image.",
+    )
+
+    @asynccontextmanager
+    async def fake_connection(websocket):
+        yield provider
+
+    monkeypatch.setattr(server, "supervised_gemini_connection", fake_connection)
+    actual_freshness_check = server.live_visual_frame_is_fresh
+    monkeypatch.setattr(
+        server,
+        "live_visual_frame_is_fresh",
+        lambda now, last_frame_at: actual_freshness_check(
+            last_frame_at + 16.0, last_frame_at
+        ),
+    )
+
+    fake_client = FakeClientWebSocket([{
+        "action": "video_frame",
+        "data": "aGVsbG8tdmlzaW9uLWZyYW1l",
+        "mime_type": "image/jpeg",
+    }])
+    ticket = server.live_ws_tickets.issue("creator")
+    asyncio.run(server.websocket_endpoint(fake_client, ticket=ticket))
+
+    assert any(item.get("type") == "turn_complete" for item in fake_client.sent)
+    with server.db_connection() as db:
+        receipt_count = db.execute(
+            """SELECT COUNT(*) FROM sensory_observations
+               WHERE user_id=? AND source='live_camera_frame_received_by_server'""",
+            ("creator",),
+        ).fetchone()[0]
+        analysis_count = db.execute(
+            """SELECT COUNT(*) FROM sensory_observations
+               WHERE user_id=? AND source='gemini_live_visual_analysis'""",
+            ("creator",),
+        ).fetchone()[0]
+
+    assert receipt_count == 1
+    assert analysis_count == 0

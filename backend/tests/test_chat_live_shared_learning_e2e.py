@@ -942,6 +942,43 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
             confidence=0.0,
             metadata={"test_fixture": True},
         )
+        # A model-generated Live visual analysis must survive process restart
+        # with its provenance and review gate intact; it is never a learned fact.
+        from learning.live_visual_observation import build_live_visual_analysis_observation
+        visual_analysis = build_live_visual_analysis_observation(
+            "Une forme bleue est visible.",
+            "gemini-live-test",
+            "Que vois-tu ?",
+            "live-session-restart-1",
+            7,
+        )
+        assert visual_analysis is not None
+        server.record_observation(
+            db,
+            "creator",
+            visual_analysis["modality"],
+            visual_analysis["content"],
+            visual_analysis["source"],
+            confidence=visual_analysis["confidence"],
+            metadata=visual_analysis["metadata"],
+        )
+        other_visual_analysis = build_live_visual_analysis_observation(
+            "Analyse visuelle privée.",
+            "gemini-live-test",
+            "Que vois-tu ?",
+            "private-live-session",
+            8,
+        )
+        assert other_visual_analysis is not None
+        server.record_observation(
+            db,
+            "another-user",
+            other_visual_analysis["modality"],
+            other_visual_analysis["content"],
+            other_visual_analysis["source"],
+            confidence=other_visual_analysis["confidence"],
+            metadata=other_visual_analysis["metadata"],
+        )
         # Vocabulary is a second persisted cognitive domain, not just sensory history.
         from learning.language import record_heard_word
         record_heard_word(
@@ -1096,6 +1133,20 @@ def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(
     )
     assert expected_memory in sensory_text
     assert "secret isolé autre utilisateur" not in sensory_text
+    live_visual_rows = [
+        row for row in child_snapshot.get("sensory_observations", [])
+        if row.get("source") == "gemini_live_visual_analysis"
+    ]
+    assert len(live_visual_rows) == 1
+    persisted_visual = live_visual_rows[0]
+    assert persisted_visual.get("content") == "Une forme bleue est visible."
+    visual_metadata = persisted_visual.get("metadata", {})
+    assert visual_metadata.get("session_id") == "live-session-restart-1"
+    assert visual_metadata.get("frame_sequence") == 7
+    assert visual_metadata.get("semantic_understanding_confirmed") is False
+    assert visual_metadata.get("human_review_required") is True
+    assert visual_metadata.get("is_learned_fact") is False
+    assert "Analyse visuelle privée." not in sensory_text
     vocabulary_words = {
         row["word"] for row in child_snapshot.get("vocabulary", [])
     }

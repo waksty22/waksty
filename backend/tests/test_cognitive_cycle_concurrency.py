@@ -54,7 +54,7 @@ def test_only_one_concurrent_caller_can_advance_the_same_stage(tmp_path):
 
     barrier = Barrier(8)
 
-    def advance(_):
+    def advance(caller_id):
         with _connect(path) as db:
             barrier.wait(timeout=10)
             try:
@@ -63,7 +63,7 @@ def test_only_one_concurrent_caller_can_advance_the_same_stage(tmp_path):
                     "creator",
                     run["id"],
                     "perception",
-                    {"operation": "observation_saved", "frame": 17},
+                    {"operation": "observation_saved", "frame": 17, "caller": caller_id},
                 )
                 return ("advanced", state["current_stage"])
             except ValueError as exc:

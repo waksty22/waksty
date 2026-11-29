@@ -13,6 +13,9 @@ from datetime import datetime, timezone
 import unicodedata
 from typing import Any
 
+# Match Python str.strip() for all Unicode White_Space characters.
+_SQL_STRIP_CHARSET = "char(9)||char(10)||char(11)||char(12)||char(13)||char(28)||char(29)||char(30)||char(31)||char(133)||char(160)||char(5760)||char(8192)||char(8193)||char(8194)||char(8195)||char(8196)||char(8197)||char(8198)||char(8199)||char(8200)||char(8201)||char(8202)||char(8232)||char(8233)||char(8239)||char(8287)||char(12288)||' '"
+
 
 def _validated_user_id(value: Any) -> str:
     if not isinstance(value, str):
@@ -145,14 +148,14 @@ def _source_provenance_filter(db: sqlite3.Connection) -> str:
     ).fetchone()
     if table is None:
         return ""
-    return """
+    return f"""
         AND EXISTS (
             SELECT 1 FROM conversations source_message
             WHERE source_message.id=autobiographical_events.source_conversation_id
               AND source_message.user_id=autobiographical_events.user_id
               AND source_message.role=autobiographical_events.actor
               AND typeof(source_message.content)='text'
-              AND substr(trim(source_message.content, char(9)||char(10)||char(11)||char(12)||char(13)||' '), 1, 8000)=autobiographical_events.content
+              AND substr(trim(source_message.content, {_SQL_STRIP_CHARSET}), 1, 8000)=autobiographical_events.content
               AND source_message.created_at=autobiographical_events.happened_at
         )
     """
@@ -242,8 +245,8 @@ def sync_autobiographical_events(
         WHERE c.user_id=? AND e.id IS NULL
           AND typeof(c.id)='integer' AND c.id > 0
           AND c.role IN ('user', 'assistant')
-          AND typeof(c.content)='text' AND length(trim(c.content)) > 0
-          AND typeof(c.created_at)='text' AND length(trim(c.created_at)) > 0
+          AND typeof(c.content)='text' AND length(trim(c.content, {_SQL_STRIP_CHARSET})) > 0
+          AND typeof(c.created_at)='text' AND length(trim(c.created_at, {_SQL_STRIP_CHARSET})) > 0
           AND julianday(c.created_at) IS NOT NULL
           {source_filter}
         ORDER BY c.id ASC
@@ -327,7 +330,7 @@ def sync_autobiographical_events(
                 AND user_source.user_id=u.user_id
                 AND user_source.role=u.actor
                 AND typeof(user_source.content)='text'
-                AND substr(trim(user_source.content, char(9)||char(10)||char(11)||char(12)||char(13)||' '), 1, 8000)=u.content
+                AND substr(trim(user_source.content, {_SQL_STRIP_CHARSET}), 1, 8000)=u.content
                 AND user_source.created_at=u.happened_at
           )
           AND EXISTS (
@@ -336,7 +339,7 @@ def sync_autobiographical_events(
                 AND assistant_source.user_id=a.user_id
                 AND assistant_source.role=a.actor
                 AND typeof(assistant_source.content)='text'
-                AND substr(trim(assistant_source.content, char(9)||char(10)||char(11)||char(12)||char(13)||' '), 1, 8000)=a.content
+                AND substr(trim(assistant_source.content, {_SQL_STRIP_CHARSET}), 1, 8000)=a.content
                 AND assistant_source.created_at=a.happened_at
           )
           AND COALESCE((
@@ -410,8 +413,8 @@ def list_autobiographical_events(
           AND typeof(id)='integer' AND id > 0
           AND typeof(source_conversation_id)='integer' AND source_conversation_id > 0
           AND actor IN ('user', 'assistant')
-          AND typeof(event_type)='text' AND length(trim(event_type)) > 0
-          AND typeof(content)='text' AND length(trim(content)) > 0
+          AND typeof(event_type)='text' AND length(trim(event_type, {_SQL_STRIP_CHARSET})) > 0
+          AND typeof(content)='text' AND length(trim(content, {_SQL_STRIP_CHARSET})) > 0
           AND typeof(happened_at)='text' AND julianday(happened_at) IS NOT NULL
           AND typeof(importance)='integer' AND importance BETWEEN 1 AND 5
         ORDER BY julianday(happened_at) DESC, id DESC
@@ -753,8 +756,8 @@ def autobiographical_statistics(
               AND typeof(source_conversation_id)='integer'
               AND source_conversation_id > 0
               AND actor IN ('user', 'assistant')
-              AND typeof(event_type)='text' AND length(trim(event_type)) > 0
-              AND typeof(content)='text' AND length(trim(content)) > 0
+              AND typeof(event_type)='text' AND length(trim(event_type, {_SQL_STRIP_CHARSET})) > 0
+              AND typeof(content)='text' AND length(trim(content, {_SQL_STRIP_CHARSET})) > 0
               AND typeof(happened_at)='text'
               AND julianday(happened_at) IS NOT NULL
               AND typeof(importance)='integer' AND importance BETWEEN 1 AND 5
@@ -777,8 +780,8 @@ def autobiographical_statistics(
               AND typeof(source_conversation_id)='integer'
               AND source_conversation_id > 0
               AND actor IN ('user', 'assistant')
-              AND typeof(event_type)='text' AND length(trim(event_type)) > 0
-              AND typeof(content)='text' AND length(trim(content)) > 0
+              AND typeof(event_type)='text' AND length(trim(event_type, {_SQL_STRIP_CHARSET})) > 0
+              AND typeof(content)='text' AND length(trim(content, {_SQL_STRIP_CHARSET})) > 0
               AND typeof(happened_at)='text'
               AND julianday(happened_at) IS NOT NULL
               AND typeof(importance)='integer' AND importance BETWEEN 1 AND 5

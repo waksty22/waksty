@@ -138,6 +138,13 @@ def begin_cognitive_cycle(db, user_id: str, idempotency_key: str) -> dict[str, A
     ).fetchone()
     if row is None:
         raise RuntimeError("Cognitive cycle could not be created or loaded.")
+    if row["cycle_version"] != CYCLE_VERSION:
+        # Never resume an older journal with a newer stage contract. Mixing
+        # evidence from two orchestrator versions would make the run appear
+        # complete without proving that every stage used the same semantics.
+        raise ValueError(
+            "Cognitive cycle version mismatch; the existing run cannot be resumed."
+        )
     return dict(row)
 
 

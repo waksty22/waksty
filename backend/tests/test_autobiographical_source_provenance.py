@@ -210,7 +210,7 @@ def test_related_event_search_batches_source_provenance_checks_per_page():
 
 
 
-def test_sql_provenance_accepts_ascii_whitespace_removed_during_indexing():
+def test_sql_provenance_accepts_unicode_whitespace_removed_during_indexing():
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
     db.executescript("""
@@ -226,7 +226,7 @@ def test_sql_provenance_accepts_ascii_whitespace_removed_during_indexing():
     timestamp = "2026-11-28T08:00:00Z"
     db.execute(
         "INSERT INTO conversations VALUES (1, 'creator', 'user', ?, ?)",
-        ("\tSouvenir horloge rouge\n", timestamp),
+        ("\u00a0\tSouvenir horloge rouge\n\u2003", timestamp),
     )
     db.execute(
         """
@@ -248,5 +248,54 @@ def test_sql_provenance_accepts_ascii_whitespace_removed_during_indexing():
 
     assert [item["source_conversation_id"] for item in listed] == [1]
     assert [item["source_conversation_id"] for item in searched] == [1]
+    assert stats["total_events"] == 1
+    db.close()
+
+
+def test_unicode_whitespace_only_legacy_events_do_not_starve_valid_recall():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE conversations (
+            id INTEGER PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+    """)
+    init_autobiographical_tables(db)
+    timestamps = [
+        "2026-11-28T10:00:00Z",
+        "2026-11-28T11:00:00Z",
+        "2026-11-28T12:00:00Z",
+    ]
+    db.executemany(
+        "INSERT INTO conversations VALUES (?, 'creator', 'user', ?, ?)",
+        [
+            (1, "Souvenir valide", timestamps[0]),
+            (2, "\u00a0\u2003", timestamps[1]),
+            (3, "Autre source valide", timestamps[2]),
+        ],
+    )
+    db.executemany(
+        """
+        INSERT INTO autobiographical_events
+            (user_id, source_conversation_id, actor, event_type, content,
+             happened_at, importance, created_at)
+        VALUES ('creator', ?, 'user', ?, ?, ?, 3, ?)
+        """,
+        [
+            (1, "user_statement", "Souvenir valide", timestamps[0], timestamps[0]),
+            (2, "user_statement", "\u00a0\u2003", timestamps[1], timestamps[1]),
+            (3, "\u00a0\u2003", "Autre source valide", timestamps[2], timestamps[2]),
+        ],
+    )
+    db.commit()
+
+    listed = list_autobiographical_events(db, "creator", limit=1)
+    stats = autobiographical_statistics(db, "creator")
+
+    assert [item["source_conversation_id"] for item in listed] == [1]
     assert stats["total_events"] == 1
     db.close()

@@ -521,6 +521,8 @@ def test_simultaneous_conversation_save_failures_leave_no_partial_turns(
     database = tmp_path / "outbox-concurrent-save-failures.sqlite3"
     _isolate_database(monkeypatch, database)
     with server.db_connection() as db:
+        init_conversation_finalization_outbox(db)
+        db.commit()
         db.execute(
             """
             CREATE TRIGGER reject_all_concurrent_turns

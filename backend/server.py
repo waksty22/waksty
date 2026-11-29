@@ -7401,6 +7401,7 @@ async def websocket_endpoint(
         "live_session_id": secrets.token_urlsafe(12),
         "visual_frame_sequence": 0,
         "last_visual_analysis_frame_sequence": 0,
+        "last_visual_analysis_session_id": None,
         "last_camera_mime_type": "image/jpeg",
         "last_camera_frame_at": 0.0,
         "repeatable_words": set(),
@@ -7917,6 +7918,9 @@ async def websocket_endpoint(
                                     live_turn_state[
                                         "last_visual_analysis_frame_sequence"
                                     ] = current_frame_sequence
+                                    live_turn_state[
+                                        "last_visual_analysis_session_id"
+                                    ] = live_turn_state["live_session_id"]
                                     log.info(
                                         "[GEMINI LIVE] Analyse visuelle explicitement demandée "
                                         "enregistrée (session=%s, frame=%s)",
@@ -8135,6 +8139,10 @@ async def websocket_endpoint(
                                                     current_frame_sequence,
                                                     live_turn_state[
                                                         "last_visual_analysis_frame_sequence"
+                                                    ],
+                                                    live_turn_state["live_session_id"],
+                                                    live_turn_state[
+                                                        "last_visual_analysis_session_id"
                                                     ],
                                                 ),
                                             },

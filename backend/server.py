@@ -4604,7 +4604,7 @@ async def run_brain(
     # Persist a complete, evidence-backed Chat cycle only after the source turn
     # is committed. Instrumentation failures never invalidate the saved reply.
     if cognitive_cycle_storage_enabled(os.getenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE")):
-        if learning_succeeded:
+        if learning_succeeded and saved_turn_id is not None:
             try:
                 with db_connection() as cycle_db:
                     record_completed_cognitive_cycle(

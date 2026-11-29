@@ -386,3 +386,69 @@ def test_user_scoped_pending_outbox_uses_composite_index():
         assert creator_jobs[0]["user_id"] == "creator"
     finally:
         db.close()
+
+
+
+def test_process_interruption_after_turn_commit_recovers_pending_finalization(
+    tmp_path, monkeypatch
+):
+    """A crash after source commit but before consolidation must be recoverable."""
+    database = tmp_path / "outbox-post-commit-crash.sqlite3"
+    _isolate_database(monkeypatch, database)
+    for index in range(4):
+        server.save_conversation_turn(
+            "creator",
+            f"Message avant interruption {index}.",
+            f"Réponse avant interruption {index}.",
+        )
+
+    real_finalize = server.finalize_conversation_turn
+
+    def simulate_process_interruption(_user_id: str):
+        raise RuntimeError("simulated process interruption after source commit")
+
+    monkeypatch.setattr(
+        server, "finalize_conversation_turn", simulate_process_interruption
+    )
+    with pytest.raises(
+        RuntimeError, match="simulated process interruption"
+    ):
+        server.save_conversation_turn(
+            "creator",
+            "Dernier message avant interruption.",
+            "Dernière réponse avant interruption.",
+        )
+
+    # The source turn and outbox marker committed before the interrupted work.
+    with server.db_connection() as db:
+        source_rows = db.execute(
+            "SELECT role, content FROM conversations WHERE user_id=? ORDER BY id",
+            ("creator",),
+        ).fetchall()
+        pending = list_pending_conversation_finalizations(
+            db, user_id="creator"
+        )
+    assert len(source_rows) == 10
+    assert source_rows[-2]["content"] == "Dernier message avant interruption."
+    assert source_rows[-1]["content"] == "Dernière réponse avant interruption."
+    assert len(pending) == 1
+    assert pending[0]["through_conversation_id"] == 10
+
+    # A new recovery pass (as on process restart) completes the durable work.
+    monkeypatch.setattr(server, "finalize_conversation_turn", real_finalize)
+    report = server.recover_pending_conversation_finalizations()
+    assert report == {
+        "users_checked": 1,
+        "jobs_completed": 1,
+        "jobs_still_pending": 0,
+    }
+    with server.db_connection() as db:
+        summary = db.execute(
+            "SELECT through_conversation_id FROM conversation_summaries "
+            "WHERE user_id=? ORDER BY id DESC LIMIT 1",
+            ("creator",),
+        ).fetchone()
+        assert list_pending_conversation_finalizations(
+            db, user_id="creator"
+        ) == []
+    assert summary["through_conversation_id"] == 10

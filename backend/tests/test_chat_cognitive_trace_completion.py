@@ -206,7 +206,7 @@ def test_cycle_instrumentation_failure_does_not_lose_saved_chat_reply(
     monkeypatch.setenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE", "1")
 
     async def successful_provider(contents, user_id, query=""):
-        return {"parts": [{"text": "réponse durable"}]}
+        return {"parts": [{"text": "zorbital"}]}
 
     def fail_cycle(*args, **kwargs):
         raise RuntimeError("simulated cycle instrumentation failure")
@@ -214,8 +214,8 @@ def test_cycle_instrumentation_failure_does_not_lose_saved_chat_reply(
     monkeypatch.setattr(server, "call_gemini", successful_provider)
     monkeypatch.setattr(server, "record_completed_cognitive_cycle", fail_cycle)
 
-    result = asyncio.run(server.run_brain("creator", "question de test"))
-    assert result["reply"] == "réponse durable"
+    result = asyncio.run(server.run_brain("creator", "zorbital"))
+    assert result["reply"] == "zorbital"
 
     with server.db_connection() as db:
         assert db.execute(

@@ -61,3 +61,20 @@ def test_audit_reports_insufficient_confidence_when_every_value_is_malformed():
     assert result["findings"]["doubt_ratio"] == 0.0
     assert any("confiance explicitement mesurée" in item for item in result["recommendations"])
     db.close()
+
+
+def test_invalid_traces_do_not_shift_the_chronological_trend_boundary():
+    db = make_db()
+    # Oldest four traces contain only one valid value; newest four contain
+    # four valid high values. Compacting valid samples first falsely creates
+    # two comparable halves and reports an increasing trend.
+    for confidence in (0.1, "bad", "bad", "bad", 0.9, 0.9, 0.9, 0.9):
+        insert_trace(db, confidence)
+
+    result = run_metacognitive_audit(db, "creator")
+
+    assert result["trace_count"] == 8
+    assert result["findings"]["confidence_sample_count"] == 5
+    assert result["findings"]["invalid_confidence_count"] == 3
+    assert result["confidence_trend"] == "insufficient_data"
+    db.close()

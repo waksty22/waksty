@@ -676,30 +676,29 @@ def run_metacognitive_audit(
         if confidence < DEFAULT_DOUBT_THRESHOLD
     )
 
-    # Les traces sont récupérées de la plus récente
-    # à la plus ancienne. On inverse pour analyser
-    # l'évolution chronologique.
-    chronological = list(reversed(confidences))
+    # Preserve the original trace positions when comparing time windows.
+    # Dropping malformed samples before splitting would shift the boundary and
+    # could manufacture a trend across periods that were not comparable.
+    chronological_traces = list(reversed(traces))
+    middle = len(chronological_traces) // 2
+    first_half = []
+    second_half = []
+    for index, trace in enumerate(chronological_traces):
+        raw_confidence = trace.get("confidence")
+        if isinstance(raw_confidence, bool) or not isinstance(raw_confidence, (int, float)):
+            continue
+        value = float(raw_confidence)
+        if not math.isfinite(value) or not MIN_CONFIDENCE <= value <= MAX_CONFIDENCE:
+            continue
+        (first_half if index < middle else second_half).append(value)
 
-    if len(chronological) < 4:
-
+    # At least two valid measurements in each original time window are
+    # required; otherwise the audit must not infer a temporal direction.
+    if len(first_half) < 2 or len(second_half) < 2:
         confidence_trend = "insufficient_data"
-
     else:
-
-        middle = len(chronological) // 2
-
-        first_half = chronological[:middle]
-        second_half = chronological[middle:]
-
-        first_average = (
-            sum(first_half) / len(first_half)
-        )
-
-        second_average = (
-            sum(second_half) / len(second_half)
-        )
-
+        first_average = sum(first_half) / len(first_half)
+        second_average = sum(second_half) / len(second_half)
         difference = second_average - first_average
 
         if difference > 0.05:

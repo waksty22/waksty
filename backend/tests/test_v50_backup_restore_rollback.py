@@ -313,3 +313,71 @@ def test_restore_interruption_at_atomic_replace_preserves_target_and_cleans_stag
     assert not list(tmp_path.glob("active.sqlite3.rollback-*.sqlite3"))
     assert not list(tmp_path.glob("active.sqlite3.rollback-*.sqlite3.sha256"))
     assert not list(tmp_path.glob(".active.sqlite3.restore-*.tmp"))
+
+
+def test_restore_interruption_while_copying_current_database_preserves_target(
+    tmp_path, monkeypatch
+):
+    import storage.backup as backup_module
+
+    database = tmp_path / "active.sqlite3"
+    backup = tmp_path / "known-good.sqlite3"
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute(
+            "CREATE TABLE app_state (id INTEGER PRIMARY KEY, value TEXT NOT NULL)"
+        )
+        connection.execute("INSERT INTO app_state VALUES (1, 'current-state')")
+        connection.commit()
+    finally:
+        connection.close()
+    create_verified_backup(database, backup)
+    _write_value(database, "state-before-restore")
+
+    def interrupted_copy(source, destination):
+        if Path(source).resolve() == database.resolve():
+            raise OSError("simulated interruption while creating rollback")
+        raise AssertionError(f"unexpected copy source: {source}")
+
+    monkeypatch.setattr(backup_module, "_copy_database", interrupted_copy)
+    with pytest.raises(OSError, match="simulated interruption"):
+        restore_verified_backup(backup, database)
+
+    assert _read_value(database) == "state-before-restore"
+    assert not list(tmp_path.glob("active.sqlite3.rollback-*.sqlite3"))
+    assert not list(tmp_path.glob("active.sqlite3.rollback-*.sqlite3.sha256"))
+    assert not list(tmp_path.glob(".active.sqlite3.restore-*.tmp"))
+
+
+def test_restore_interruption_while_publishing_rollback_checksum_preserves_target(
+    tmp_path, monkeypatch
+):
+    import storage.backup as backup_module
+
+    database = tmp_path / "active.sqlite3"
+    backup = tmp_path / "known-good.sqlite3"
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute(
+            "CREATE TABLE app_state (id INTEGER PRIMARY KEY, value TEXT NOT NULL)"
+        )
+        connection.execute("INSERT INTO app_state VALUES (1, 'current-state')")
+        connection.commit()
+    finally:
+        connection.close()
+    create_verified_backup(database, backup)
+    _write_value(database, "state-before-restore")
+
+    def interrupted_checksum(path, digest):
+        raise OSError("simulated interruption while publishing rollback checksum")
+
+    monkeypatch.setattr(
+        backup_module, "_write_checksum_no_clobber", interrupted_checksum
+    )
+    with pytest.raises(OSError, match="simulated interruption"):
+        restore_verified_backup(backup, database)
+
+    assert _read_value(database) == "state-before-restore"
+    assert not list(tmp_path.glob("active.sqlite3.rollback-*.sqlite3"))
+    assert not list(tmp_path.glob("active.sqlite3.rollback-*.sqlite3.sha256"))
+    assert not list(tmp_path.glob(".active.sqlite3.restore-*.tmp"))

@@ -509,3 +509,56 @@ def test_concurrent_turn_save_failure_is_atomic_and_does_not_block_success(
     assert len(journal) == 1
     assert "source : conversation" in journal[0]["entry"]
     assert len(pending) == 0
+
+
+
+def test_simultaneous_conversation_save_failures_leave_no_partial_turns(
+    tmp_path, monkeypatch
+):
+    """Two concurrent failed saves must both roll back all source and outbox writes."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    database = tmp_path / "outbox-concurrent-save-failures.sqlite3"
+    _isolate_database(monkeypatch, database)
+    with server.db_connection() as db:
+        db.execute(
+            """
+            CREATE TRIGGER reject_all_concurrent_turns
+            BEFORE INSERT ON journal
+            WHEN NEW.entry LIKE '%fail concurrent turn%'
+            BEGIN
+                SELECT RAISE(ABORT, 'injected concurrent source failure');
+            END
+            """
+        )
+        db.commit()
+
+    def save(text: str, source: str):
+        return server.save_conversation_turn(
+            "creator", text, f"Réponse à {text}.", source=source
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(save, "first fail concurrent turn", "fail concurrent turn one")
+        second = pool.submit(save, "second fail concurrent turn", "fail concurrent turn two")
+        for future in (first, second):
+            with pytest.raises(
+                sqlite3.IntegrityError, match="injected concurrent source failure"
+            ):
+                future.result(timeout=10)
+
+    with server.db_connection() as db:
+        conversation_count = db.execute(
+            "SELECT COUNT(*) FROM conversations WHERE user_id=?", ("creator",)
+        ).fetchone()[0]
+        journal_count = db.execute(
+            "SELECT COUNT(*) FROM journal WHERE user_id=?", ("creator",)
+        ).fetchone()[0]
+        outbox_count = db.execute(
+            "SELECT COUNT(*) FROM conversation_finalization_outbox WHERE user_id=?",
+            ("creator",),
+        ).fetchone()[0]
+
+    assert conversation_count == 0
+    assert journal_count == 0
+    assert outbox_count == 0

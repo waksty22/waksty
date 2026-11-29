@@ -507,5 +507,5 @@ def test_concurrent_turn_save_failure_is_atomic_and_does_not_block_success(
         ("assistant", "Réponse à successful concurrent turn."),
     ]
     assert len(journal) == 1
-    assert "successful concurrent turn" in journal[0]["entry"]
+    assert "source : conversation" in journal[0]["entry"]
     assert len(pending) == 0

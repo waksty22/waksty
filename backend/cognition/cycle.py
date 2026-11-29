@@ -265,6 +265,26 @@ def record_completed_cognitive_cycle(
     if not isinstance(evidence_by_stage, dict) or tuple(evidence_by_stage) != CYCLE_STAGES:
         raise ValueError("Evidence must cover all cognitive-cycle stages in order.")
     run = begin_cognitive_cycle(db, user_id, idempotency_key)
+    if run["status"] == "failed":
+        raise ValueError("A failed cognitive cycle cannot be resumed.")
+
+    # Existing stage evidence is immutable. A retry may skip an already
+    # persisted stage only when the canonical JSON evidence is identical.
+    existing_events = {
+        event["stage"]: event["evidence"]
+        for event in get_cognitive_cycle(db, user_id, run["id"])["events"]
+    }
     for stage in CYCLE_STAGES:
-        run = advance_cognitive_cycle(db, user_id, run["id"], stage, evidence_by_stage[stage])
+        evidence_json = _json_object(evidence_by_stage[stage])
+        if stage in existing_events:
+            if _json_object(existing_events[stage]) != evidence_json:
+                raise ValueError(
+                    "Evidence differs from the already persisted cognitive-cycle stage."
+                )
+            continue
+        if run["status"] == "completed":
+            raise ValueError("Completed cognitive cycle is missing persisted stage evidence.")
+        run = advance_cognitive_cycle(
+            db, user_id, run["id"], stage, evidence_by_stage[stage]
+        )
     return run

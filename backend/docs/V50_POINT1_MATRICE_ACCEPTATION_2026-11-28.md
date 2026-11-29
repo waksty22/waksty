@@ -44,13 +44,13 @@
 
 Ces preuves ferment des sous-critères précis. Elles ne démontrent pas encore la robustesse aux pannes et à la concurrence, la compréhension visuelle réelle ni les essais matériels micro/caméra.
 
-## Ordre de réalisation
+## Prochaines étapes restantes
 
-1. **Contrat du cycle cognitif** : définir une unité de traitement commune, les entrées/sorties, les identifiants de corrélation, les états et les erreurs récupérables.
-2. **Intégration Chat / Live** : faire passer les tours terminés par ce contrat sans dupliquer l'apprentissage ni enregistrer les tours interrompus comme faits confirmés.
-3. **Perception multimodale** : assurer la provenance et le rattachement session/trame ; conserver la séparation observation, interprétation, validation et connaissance.
-4. **Rappel et consolidation** : prouver le rappel des apprentissages confirmés au tour suivant et après redémarrage.
-5. **Évaluation** : ajouter des scénarios de bout en bout, puis des essais réels micro/caméra et exploitation.
+1. **Robustesse du cycle** : tester les échecs à chaque étape, les reprises, l'idempotence et les accès concurrents ; conserver le stockage opt-in et les tours interrompus hors des faits confirmés.
+2. **Perception multimodale** : renforcer le rattachement session/trame et la provenance ; maintenir la séparation observation, interprétation, validation humaine et connaissance.
+3. **Continuité complète** : étendre les tests inter-processus aux observations sensorielles/visuelles et au contexte Chat/Live ; couvrir restauration et interruption du stockage.
+4. **Métacognition** : mesurer les faux positifs/négatifs des audits et vérifier que leurs recommandations améliorent effectivement les réponses sans promouvoir des hypothèses en faits.
+5. **Essais matériels et exploitation** : documenter micro/caméra réels, latence, ressources, coûts et reprise opérationnelle avant toute validation finale.
 
 ## Règles de clôture du point 1
 

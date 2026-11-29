@@ -1212,3 +1212,70 @@ def test_live_camera_stale_frame_is_not_persisted_as_semantic_analysis(
 
     assert receipt_count == 1
     assert analysis_count == 0
+
+
+def test_live_visual_analysis_persistence_failure_fails_closed(
+    monkeypatch, tmp_path
+):
+    """A failed visual-analysis write must not release an uncommitted Live reply."""
+    import server
+
+    database_path = tmp_path / "live-visual-persistence-failure.sqlite3"
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("CHAPPIE_ALLOW_TURSO_MIGRATION", raising=False)
+    monkeypatch.setattr(server, "DB_PATH", database_path)
+    monkeypatch.setattr(server, "STORAGE_MIGRATION_PENDING_CUTOVER", False)
+    monkeypatch.setattr(server, "GEMINI_API_KEY", "test-only-provider-key")
+    server.init_db()
+
+    provider = FakeGeminiLiveSocket(
+        user_text="Que vois-tu ?",
+        assistant_text="Je distingue une forme dans l'image.",
+    )
+
+    @asynccontextmanager
+    async def fake_connection(websocket):
+        yield provider
+
+    monkeypatch.setattr(server, "supervised_gemini_connection", fake_connection)
+    original_record_observation = server.record_observation
+
+    def fail_visual_analysis(db, user_id, modality, content, source, **kwargs):
+        if source == "gemini_live_visual_analysis":
+            raise RuntimeError("simulated visual-analysis persistence failure")
+        return original_record_observation(
+            db, user_id, modality, content, source, **kwargs
+        )
+
+    monkeypatch.setattr(server, "record_observation", fail_visual_analysis)
+    fake_client = FakeClientWebSocket([{
+        "action": "video_frame",
+        "data": "aGVsbG8tdmlzaW9uLWZyYW1l",
+        "mime_type": "image/jpeg",
+    }])
+    ticket = server.live_ws_tickets.issue("creator")
+    asyncio.run(server.websocket_endpoint(fake_client, ticket=ticket))
+
+    assert any(item.get("type") == "error" for item in fake_client.sent)
+    assert not any(item.get("type") == "turn_complete" for item in fake_client.sent)
+    assert not any(
+        item.get("type") == "text"
+        and item.get("text") == "Je distingue une forme dans l'image."
+        for item in fake_client.sent
+    )
+    with server.db_connection() as db:
+        receipt_count = db.execute(
+            """SELECT COUNT(*) FROM sensory_observations
+               WHERE user_id=? AND source='live_camera_frame_received_by_server'""",
+            ("creator",),
+        ).fetchone()[0]
+        analysis_count = db.execute(
+            """SELECT COUNT(*) FROM sensory_observations
+               WHERE user_id=? AND source='gemini_live_visual_analysis'""",
+            ("creator",),
+        ).fetchone()[0]
+
+    assert receipt_count == 1
+    assert analysis_count == 0

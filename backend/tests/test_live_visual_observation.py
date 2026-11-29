@@ -333,6 +333,14 @@ class LiveVisualObservationTests(unittest.TestCase):
         self.assertIsNone(cross_session["visual_frame_sequence"])
         self.assertIsNone(cross_session["visual_session_id"])
 
+        # A session with no persisted visual analysis is valid; it simply
+        # contributes no visual evidence to the cognitive cycle.
+        no_analysis = build_live_visual_cycle_perception_evidence(
+            "bonjour", 12, 0, "session-a", None
+        )
+        self.assertFalse(no_analysis["visual_analysis_persisted"])
+        self.assertIsNone(no_analysis["visual_session_id"])
+
         receipt_only = build_live_visual_cycle_perception_evidence(
             "bonjour", 12, 0, "session-a", "session-a"
         )
@@ -356,7 +364,8 @@ class LiveVisualObservationTests(unittest.TestCase):
                 build_live_visual_cycle_perception_evidence(
                     *args, "session-a", "session-a"
                 )
-        for sessions in ((None, "session-a"), ("session-a", ""), ("x" * 129, "session-a")):
+        for sessions in ((None, "session-a"), ("", "session-a"), ("x" * 129, "session-a"),
+                         ("session-a", ""), ("session-a", "x" * 129)):
             with self.subTest(sessions=sessions), self.assertRaises(ValueError):
                 build_live_visual_cycle_perception_evidence(
                     "hello", 1, 1, *sessions

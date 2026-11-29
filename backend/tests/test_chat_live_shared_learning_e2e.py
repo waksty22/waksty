@@ -857,6 +857,22 @@ def test_live_audio_can_search_older_shared_sensory_observations_via_read_only_t
                 "UPDATE sensory_observations SET created_at=? WHERE observation_id=?",
                 (f"2025-01-{index + 1:02d}T00:00:00+00:00", observation["observation_id"]),
             )
+        # A Live model description is searchable, but remains explicitly unverified.
+        from learning.live_visual_observation import build_live_visual_analysis_observation
+        unverified_visual = build_live_visual_analysis_observation(
+            "Le cristal nebulaire bleu semble posé sur une table.",
+            "gemini-live-test",
+            "Que vois-tu ?",
+            "live-sensory-search-session",
+            3,
+        )
+        assert unverified_visual is not None
+        server.record_observation(
+            db, "creator", unverified_visual["modality"],
+            unverified_visual["content"], unverified_visual["source"],
+            confidence=unverified_visual["confidence"],
+            metadata=unverified_visual["metadata"],
+        )
         server.record_observation(
             db, "another-user", "vision",
             "souvenir du cristal nebulaire secret autre utilisateur",
@@ -902,6 +918,18 @@ def test_live_audio_can_search_older_shared_sensory_observations_via_read_only_t
     encoded = json.dumps(result, ensure_ascii=False)
     assert unique_memory in encoded
     assert "secret autre utilisateur" not in encoded
+    visual_results = [
+        item for item in result["observations"]
+        if item.get("source") == "gemini_live_visual_analysis"
+    ]
+    assert len(visual_results) == 1
+    visual_metadata = visual_results[0].get("metadata", {})
+    assert visual_metadata.get("session_id") == "live-sensory-search-session"
+    assert visual_metadata.get("frame_sequence") == 3
+    assert visual_metadata.get("semantic_understanding_confirmed") is False
+    assert visual_metadata.get("human_review_required") is True
+    assert visual_metadata.get("is_learned_fact") is False
+    assert result["model_generated_descriptions_require_review"] is True
     assert any(item.get("type") == "turn_complete" for item in fake_client.sent)
 
 

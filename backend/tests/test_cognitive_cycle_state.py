@@ -270,3 +270,42 @@ def test_cycle_refuses_to_resume_a_run_from_another_cycle_version():
         (run["id"],),
     ).fetchone()
     assert tuple(stored) == ("legacy-version", "running", "")
+
+
+
+def test_final_stage_and_completion_status_roll_back_together_on_storage_failure():
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "turn-terminal-atomic")
+    for stage in CYCLE_STAGES[:-1]:
+        run = advance_cognitive_cycle(
+            db, "creator", run["id"], stage,
+            {"operation": f"{stage}_completed"},
+        )
+
+    db.execute("""
+        CREATE TRIGGER reject_cycle_completion
+        BEFORE UPDATE OF status ON cognitive_cycle_runs
+        WHEN NEW.status = 'completed'
+        BEGIN
+            SELECT RAISE(ABORT, 'simulated terminal-state failure');
+        END;
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="terminal-state failure"):
+        advance_cognitive_cycle(
+            db, "creator", run["id"], "consolidation",
+            {"operation": "consolidation_completed"},
+        )
+
+    restored = get_cognitive_cycle(db, "creator", run["id"])
+    assert restored["status"] == "running"
+    assert restored["current_stage"] == "reasoning"
+    assert [event["stage"] for event in restored["events"]] == list(CYCLE_STAGES[:-1])
+
+    db.execute("DROP TRIGGER reject_cycle_completion")
+    completed = advance_cognitive_cycle(
+        db, "creator", run["id"], "consolidation",
+        {"operation": "consolidation_completed"},
+    )
+    assert completed["status"] == "completed"
+    assert completed["current_stage"] == "consolidation"
+    assert [event["stage"] for event in get_cognitive_cycle(db, "creator", run["id"])["events"]] == list(CYCLE_STAGES)

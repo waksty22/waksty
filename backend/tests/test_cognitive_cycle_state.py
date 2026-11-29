@@ -251,3 +251,22 @@ def test_completed_cycle_rejects_missing_or_reordered_stage_evidence():
     reordered = dict(reversed(list(evidence.items())))
     with pytest.raises(ValueError, match="all cognitive-cycle stages"):
         record_completed_cognitive_cycle(db, "creator", "chat:reordered", reordered)
+
+
+def test_cycle_refuses_to_resume_a_run_from_another_cycle_version():
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "versioned-turn")
+    db.execute(
+        "UPDATE cognitive_cycle_runs SET cycle_version=? WHERE id=?",
+        ("legacy-version", run["id"]),
+    )
+
+    with pytest.raises(ValueError, match="version mismatch"):
+        begin_cognitive_cycle(db, "creator", "versioned-turn")
+
+    # The incompatible run remains untouched for explicit migration/recovery.
+    stored = db.execute(
+        "SELECT cycle_version, status, current_stage FROM cognitive_cycle_runs WHERE id=?",
+        (run["id"],),
+    ).fetchone()
+    assert tuple(stored) == ("legacy-version", "running", "")

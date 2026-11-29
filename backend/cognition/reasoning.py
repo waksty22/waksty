@@ -873,24 +873,42 @@ def get_cognition_statistics(
     db,
     user_id: str
 ) -> dict[str, Any]:
-    """Retourne les statistiques cognitives d'un utilisateur."""
+    """Retourne des statistiques qui ne transforment pas les traces corrompues en mesures."""
 
     user_id = _normalize_user_id(user_id)
 
-    trace_row = db.execute(
+    trace_count_row = db.execute(
         """
-        SELECT
-            COUNT(*) AS total_traces,
-            AVG(confidence) AS average_confidence,
-            MIN(confidence) AS minimum_confidence,
-            MAX(confidence) AS maximum_confidence
+        SELECT COUNT(*) AS total_traces
         FROM cognitive_traces
         WHERE user_id = ?
         """,
         (user_id,)
     ).fetchone()
+    total_traces = int(_row_to_dict(trace_count_row).get("total_traces") or 0)
 
-    trace_stats = _row_to_dict(trace_row)
+    confidence_rows = db.execute(
+        """
+        SELECT confidence
+        FROM cognitive_traces
+        WHERE user_id = ?
+        ORDER BY id ASC
+        """,
+        (user_id,)
+    ).fetchall()
+
+    valid_confidences = []
+    invalid_confidence_count = 0
+    for row in confidence_rows:
+        raw = _row_to_dict(row).get("confidence")
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            invalid_confidence_count += 1
+            continue
+        value = float(raw)
+        if not math.isfinite(value) or not MIN_CONFIDENCE <= value <= MAX_CONFIDENCE:
+            invalid_confidence_count += 1
+            continue
+        valid_confidences.append(value)
 
     audit_row = db.execute(
         """
@@ -903,47 +921,23 @@ def get_cognition_statistics(
         """,
         (user_id,)
     ).fetchone()
-
     audit_stats = _row_to_dict(audit_row)
 
     return {
         "user_id": user_id,
-
         "version": COGNITION_VERSION,
-
-        "total_traces": int(
-            trace_stats.get("total_traces") or 0
-        ),
-
+        "total_traces": total_traces,
+        "confidence_sample_count": len(valid_confidences),
+        "invalid_confidence_count": invalid_confidence_count,
         "average_confidence": round(
-            float(trace_stats.get("average_confidence") or 0.0),
-            4
-        ),
-
-        "minimum_confidence": round(
-            float(trace_stats.get("minimum_confidence") or 0.0),
-            4
-        ),
-
-        "maximum_confidence": round(
-            float(trace_stats.get("maximum_confidence") or 0.0),
-            4
-        ),
-
-        "total_audits": int(
-            audit_stats.get("total_audits") or 0
-        ),
-
+            sum(valid_confidences) / len(valid_confidences), 4
+        ) if valid_confidences else 0.0,
+        "minimum_confidence": round(min(valid_confidences), 4) if valid_confidences else 0.0,
+        "maximum_confidence": round(max(valid_confidences), 4) if valid_confidences else 0.0,
+        "total_audits": int(audit_stats.get("total_audits") or 0),
         "average_audit_confidence": round(
-            float(
-                audit_stats.get("average_audit_confidence") or 0.0
-            ),
-            4
+            float(audit_stats.get("average_audit_confidence") or 0.0), 4
         ),
-
-        "total_doubts": int(
-            audit_stats.get("total_doubts") or 0
-        ),
-
+        "total_doubts": int(audit_stats.get("total_doubts") or 0),
         "confidence_is_not_accuracy": True
     }

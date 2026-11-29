@@ -484,7 +484,7 @@ def test_concurrent_turn_save_failure_is_atomic_and_does_not_block_success(
     with ThreadPoolExecutor(max_workers=2) as pool:
         failed = pool.submit(save, "fail concurrent turn")
         succeeded = pool.submit(save, "successful concurrent turn")
-        with pytest.raises(Exception, match="injected concurrent source failure"):
+        with pytest.raises(sqlite3.IntegrityError, match="injected concurrent source failure"):
             failed.result(timeout=10)
         saved_turn_id = succeeded.result(timeout=10)
 

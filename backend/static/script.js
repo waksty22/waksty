@@ -1384,34 +1384,40 @@ async function toggleLive() {
         liveProcessor.onaudioprocess = event => {
           const processingStartedAt = performance.now();
           if (liveAudioDiagnostics) liveAudioDiagnostics.callbacks += 1;
-          if (
-            !liveActive ||
-            socket !== liveSocket ||
-            socket.readyState !== WebSocket.OPEN
-          ) return;
 
-          const pcm = resample(
-            event.inputBuffer.getChannelData(0),
-            liveCtx.sampleRate,
-            LIVE_INPUT_RATE
-          );
-
-          if (!pcm.length) return;
-          if (liveAudioDiagnostics) liveAudioDiagnostics.processedCallbacks += 1;
+          let processed = false;
 
           try {
+            if (
+              !liveActive ||
+              socket !== liveSocket ||
+              socket.readyState !== WebSocket.OPEN
+            ) return;
+
+            const pcm = resample(
+              event.inputBuffer.getChannelData(0),
+              liveCtx.sampleRate,
+              LIVE_INPUT_RATE
+            );
+
+            if (!pcm.length) return;
+            processed = true;
+            if (liveAudioDiagnostics) liveAudioDiagnostics.processedCallbacks += 1;
+
             if (liveAudioDiagnostics) {
               liveAudioDiagnostics.bufferedAmountMax = Math.max(
                 liveAudioDiagnostics.bufferedAmountMax,
                 socket.bufferedAmount || 0
               );
             }
+
             socket.send(
               JSON.stringify({
                 action: 'audio_chunk',
                 pcm_data: floatToPcm16Base64(pcm)
               })
             );
+
             if (liveAudioDiagnostics) liveAudioDiagnostics.sentChunks += 1;
           } catch (error) {
             console.warn(
@@ -1419,7 +1425,7 @@ async function toggleLive() {
               error.message
             );
           } finally {
-            if (liveAudioDiagnostics) {
+            if (processed && liveAudioDiagnostics) {
               const processingMs = performance.now() - processingStartedAt;
               liveAudioDiagnostics.processingTotalMs += processingMs;
               liveAudioDiagnostics.processingMaxMs = Math.max(

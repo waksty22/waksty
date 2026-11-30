@@ -65,6 +65,7 @@ def test_restarted_server_reads_memory_from_restored_encrypted_archive(tmp_path)
     assert report["destination_path"] == str(restored.resolve())
     backend = Path(__file__).resolve().parents[1]
     code = (
+        "import server; "
         "from storage.connection_factory import open_storage_connection, StorageSettings; "
         "c=open_storage_connection(StorageSettings(backend='sqlite', sqlite_path="
         + repr(str(restored.resolve()))

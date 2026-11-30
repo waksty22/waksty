@@ -31,6 +31,7 @@ def test_statistics_exclude_invalid_confidence_without_losing_trace_count():
 
     assert stats["total_traces"] == 6
     assert stats["confidence_sample_count"] == 2
+    assert stats["confidence_available"] is True
     assert stats["invalid_confidence_count"] == 4
     assert stats["average_confidence"] == 0.5
     assert stats["minimum_confidence"] == 0.2
@@ -57,6 +58,7 @@ def test_statistics_report_no_measured_confidence_when_all_values_are_invalid():
 
     assert stats["total_traces"] == 3
     assert stats["confidence_sample_count"] == 0
+    assert stats["confidence_available"] is False
     assert stats["invalid_confidence_count"] == 3
     assert stats["average_confidence"] == 0.0
     assert stats["minimum_confidence"] == 0.0

@@ -50,7 +50,12 @@ def build_live_visual_observation(
         decoded_image = base64.b64decode(image_data, validate=True)
     except (binascii.Error, ValueError):
         return None
-    if not decoded_image:
+    # Require canonical RFC 4648 base64: validate=True alone accepts extra padding
+    # and non-zero pad bits, which can make malformed frames look valid.
+    if (
+        not decoded_image
+        or base64.b64encode(decoded_image).decode("ascii") != image_data
+    ):
         return None
     if not isinstance(mime_type, str) or mime_type not in ALLOWED_LIVE_IMAGE_MIME_TYPES:
         return None

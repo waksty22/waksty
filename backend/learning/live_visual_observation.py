@@ -5,13 +5,36 @@ that the image was semantically understood.
 """
 from __future__ import annotations
 
-import base64
-import binascii
+import re
 import math
 from typing import Any
 
 LIVE_VISUAL_OBSERVATION_INTERVAL_SECONDS = 5.0
 ALLOWED_LIVE_IMAGE_MIME_TYPES = frozenset({"image/jpeg", "image/png"})
+
+_BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+_BASE64_PATTERN = re.compile(
+    r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?"
+)
+
+
+def is_valid_live_camera_base64(image_data: Any) -> bool:
+    """Validate canonical RFC 4648 base64 without allocating decoded image bytes."""
+    if (
+        not isinstance(image_data, str)
+        or not image_data
+        or len(image_data) % 4 != 0
+        or _BASE64_PATTERN.fullmatch(image_data) is None
+    ):
+        return False
+
+    # RFC 4648 requires unused pad bits to be zero. A regex alone cannot
+    # distinguish encodings such as YQ== from the non-canonical YR==.
+    if image_data.endswith("=="):
+        return (_BASE64_ALPHABET.index(image_data[-3]) & 0x0F) == 0
+    if image_data.endswith("="):
+        return (_BASE64_ALPHABET.index(image_data[-2]) & 0x03) == 0
+    return True
 
 
 def live_visual_observation_due(now: Any, last_recorded_at: Any) -> bool:
@@ -42,20 +65,7 @@ def build_live_visual_observation(
     frame_sequence: Any = None,
 ) -> dict[str, Any] | None:
     """Describe a frame receipt and its session provenance, never its content."""
-    if not isinstance(image_data, str) or not image_data:
-        return None
-    # The Live WebSocket contract carries raw base64, not a data URL.
-    # Reject malformed encodings before recording a receipt or forwarding it.
-    try:
-        decoded_image = base64.b64decode(image_data, validate=True)
-    except (binascii.Error, ValueError):
-        return None
-    # Require canonical RFC 4648 base64: validate=True alone accepts extra padding
-    # and non-zero pad bits, which can make malformed frames look valid.
-    if (
-        not decoded_image
-        or base64.b64encode(decoded_image).decode("ascii") != image_data
-    ):
+    if not is_valid_live_camera_base64(image_data):
         return None
     if not isinstance(mime_type, str) or mime_type not in ALLOWED_LIVE_IMAGE_MIME_TYPES:
         return None

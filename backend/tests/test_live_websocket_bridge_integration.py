@@ -813,6 +813,31 @@ def test_websocket_bridge_persists_rate_limited_video_frame_receipt_with_provena
     assert metadata["semantic_analysis_performed"] is False
 
 
+def test_websocket_bridge_rejects_malformed_camera_frames_before_provider_relay(
+    live_bridge, monkeypatch
+):
+    run, calls, client = live_bridge
+    client.incoming_payloads = [
+        {"action": "video_frame", "data": "YWJj=", "mime_type": "image/jpeg"},
+        {"action": "video_frame", "data": "YR==", "mime_type": "image/jpeg"},
+    ]
+    monkeypatch.setattr(server, "live_visual_observation_due", lambda *_args: True)
+
+    provider = run([{"serverContent": {"turnComplete": True}}])
+
+    relayed_video = [
+        message for message in provider.sent
+        if message.get("realtimeInput", {}).get("video") is not None
+    ]
+    visual_receipts = [
+        item for item in calls["observations"]
+        if item[1] == "vision"
+        and item[3] == "live_camera_frame_received_by_server"
+    ]
+    assert relayed_video == []
+    assert visual_receipts == []
+
+
 def test_live_turn_storage_failure_never_releases_uncommitted_assistant_audio(
     live_bridge, monkeypatch, caplog
 ):

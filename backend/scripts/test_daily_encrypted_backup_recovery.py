@@ -32,7 +32,7 @@ from storage.logical_backup import (  # noqa: E402
 )
 
 
-def restore_daily_artifact(artifact_dir: str | Path, encryption_key: str) -> dict[str, Any]:
+def restore_daily_artifact(artifact_dir: str | Path, encryption_key: str, destination_path: str | Path | None = None) -> dict[str, Any]:
     """Authenticate and restore exactly one daily archive into disposable SQLite."""
     root = Path(artifact_dir).expanduser().resolve()
     archives = sorted(path for path in root.glob("*.zip") if path.is_file())
@@ -57,15 +57,24 @@ def restore_daily_artifact(artifact_dir: str | Path, encryption_key: str) -> dic
 
         # In-memory SQLite is the only restore destination. No production or
         # secondary Turso credentials are loaded by this script.
-        connection = sqlite3.connect(":memory:")
+        if destination_path is None:
+            destination = ":memory:"
+            connection = sqlite3.connect(":memory:")
+        else:
+            destination = Path(destination_path).expanduser().resolve()
+            if destination.exists() or destination.name == "chappie_v16.sqlite3":
+                raise ValueError("Recovery destination must be a new disposable SQLite file.")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination = str(destination)
+            connection = sqlite3.connect(destination)
         try:
             connection.execute("PRAGMA foreign_keys = ON")
             restored = restore_encrypted_logical_backup(
                 connection,
                 encrypted_path,
                 encryption_key,
-                target_identity="isolated-local-sqlite-memory",
-                expected_target_identity="isolated-local-sqlite-memory",
+                target_identity="isolated-local-sqlite",
+                expected_target_identity="isolated-local-sqlite",
                 production_identity="production-turso",
             )
             integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
@@ -86,7 +95,8 @@ def restore_daily_artifact(artifact_dir: str | Path, encryption_key: str) -> dic
                 "schema_object_count": int(object_count),
                 "integrity_check": integrity,
                 "foreign_key_violations": len(foreign_key_violations),
-                "destination": "disposable in-memory SQLite",
+                "destination": "disposable SQLite",
+                "destination_path": str(destination) if destination != ":memory:" else None,
                 "production_database_contacted": False,
             }
         finally:
@@ -96,13 +106,14 @@ def restore_daily_artifact(artifact_dir: str | Path, encryption_key: str) -> dic
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--artifact-dir", required=True)
+    parser.add_argument("--destination-path")
     args = parser.parse_args()
     key = os.getenv("BACKUP_ENCRYPTION_KEY", "")
     if len(key) < 12:
         print("Recovery drill refused: encryption key is missing or invalid.", file=sys.stderr)
         return 2
     try:
-        report = restore_daily_artifact(args.artifact_dir, key)
+        report = restore_daily_artifact(args.artifact_dir, key, args.destination_path)
         print(json.dumps(report, ensure_ascii=False, sort_keys=True))
         return 0
     except Exception as exc:

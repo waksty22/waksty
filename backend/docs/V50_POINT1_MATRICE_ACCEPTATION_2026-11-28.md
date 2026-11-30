@@ -38,6 +38,7 @@
 
 - PR #467 : audit métacognitif limité aux traces de l’utilisateur authentifié, traces sources inchangées et indicateur reasoning_quality_verified=false ; CI complète réussie sur le SHA ec2f5f9d81996347538b91d36a84bb988dacc477, fusion squash eb83d575cf4c8d815b40e4995efc1647c8cfddd4.
 - PR #468 : confidence_available et confidence_sample_count distinguent les mesures valides de l’absence de mesure dans l’audit et les statistiques ; tests avec mesures valides et données invalides. CI complète réussie sur le SHA 842f200449cf49a2456afafa2cdadf20bfd2f6fb, fusion squash 8f6b0ff002bdcc121f6d56195b9a1173ab73d133.
+- PR #470 : le contrat de l’API d’audit vérifie au niveau du résultat retourné la disponibilité et le nombre d’échantillons, avec une mesure valide puis sans aucune trace ; `confidence_available=false`, zéro échantillon et `insufficient_data` sont explicitement confirmés. CI complète réussie sur le SHA `1a7bb21973d173e89e9bde80827edd99ecec6f06`, fusion squash `c25c109343b3ec29f01b7fb1146fcfc4f879d1e2`.
 
 
 - `backend/tests/test_chat_live_shared_learning_e2e.py` : parcours Chat → Live → Chat, reconnexion, séparation utilisateur et non-apprentissage des tours interrompus, sur stockage local isolé avec fournisseur simulé.

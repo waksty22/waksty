@@ -37,6 +37,14 @@ def is_valid_live_camera_base64(image_data: Any) -> bool:
     return True
 
 
+def live_camera_base64_decoded_size(image_data: Any) -> int | None:
+    """Return decoded byte count for canonical base64 without allocating it."""
+    if not is_valid_live_camera_base64(image_data):
+        return None
+    padding = 2 if image_data.endswith("==") else 1 if image_data.endswith("=") else 0
+    return (len(image_data) // 4) * 3 - padding
+
+
 def live_visual_observation_due(now: Any, last_recorded_at: Any) -> bool:
     """Rate-limit technical frame receipts without relying on client timestamps."""
     if (

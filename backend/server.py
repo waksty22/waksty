@@ -104,6 +104,7 @@ from learning.sensory import (
 from learning.live_visual_observation import (
     build_live_visual_observation,
     is_valid_live_camera_base64,
+    live_camera_base64_decoded_size,
     build_live_visual_cycle_perception_evidence,
     build_gemini_visual_observation,
     build_live_visual_analysis_observation,
@@ -7631,6 +7632,7 @@ async def websocket_endpoint(
                             or not image_data
                             or len(image_data) > max_encoded_image_chars
                             or not is_valid_live_camera_base64(image_data)
+                            or live_camera_base64_decoded_size(image_data) > MAX_CAMERA_IMAGE_BYTES
                             or not isinstance(mime_type, str)
                             or mime_type not in {"image/jpeg", "image/png"}
                         ):

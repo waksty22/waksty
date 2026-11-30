@@ -813,6 +813,34 @@ def test_websocket_bridge_persists_rate_limited_video_frame_receipt_with_provena
     assert metadata["semantic_analysis_performed"] is False
 
 
+def test_websocket_bridge_enforces_exact_decoded_camera_byte_limit(
+    live_bridge, monkeypatch
+):
+    run, calls, client = live_bridge
+    monkeypatch.setattr(server, "MAX_CAMERA_IMAGE_BYTES", 2)
+    monkeypatch.setattr(server, "live_visual_observation_due", lambda *_args: True)
+    client.incoming_payloads = [
+        {"action": "video_frame", "data": "YWI=", "mime_type": "image/jpeg"},
+        {"action": "video_frame", "data": "YWJj", "mime_type": "image/jpeg"},
+    ]
+
+    provider = run([{"serverContent": {"turnComplete": True}}])
+
+    relayed = [
+        message["realtimeInput"]["video"]["data"]
+        for message in provider.sent
+        if message.get("realtimeInput", {}).get("video") is not None
+    ]
+    assert relayed == ["YWI="]
+    receipts = [
+        item for item in calls["observations"]
+        if item[1] == "vision"
+        and item[3] == "live_camera_frame_received_by_server"
+    ]
+    assert len(receipts) == 1
+    assert receipts[0][4]["metadata"]["frame_sequence"] == 1
+
+
 def test_websocket_bridge_rejects_malformed_camera_frames_before_provider_relay(
     live_bridge, monkeypatch
 ):

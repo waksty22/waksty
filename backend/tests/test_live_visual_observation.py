@@ -38,6 +38,23 @@ class LiveVisualObservationTests(unittest.TestCase):
         self.assertIsNotNone(build_live_visual_observation("YWJj", "image/jpeg"))
         self.assertIsNotNone(build_live_visual_observation("YQ==", "image/jpeg"))
 
+    def test_live_camera_base64_decoded_size_is_exact_without_decoding(self):
+        from learning.live_visual_observation import live_camera_base64_decoded_size
+
+        expected = {
+            "": None,
+            "YQ==": 1,
+            "YWI=": 2,
+            "YWJj": 3,
+            "AAAA": 3,
+            "YWJjZA==": 4,
+            "YWJjZA": None,
+            "YR==": None,
+        }
+        for payload, size in expected.items():
+            with self.subTest(payload=payload):
+                self.assertEqual(live_camera_base64_decoded_size(payload), size)
+
     def test_live_camera_base64_accepts_only_canonical_rfc4648_padding(self):
         for payload in ("YWJj", "YQ==", "YWI=", "AAAA"):
             with self.subTest(payload=payload):

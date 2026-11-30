@@ -1416,6 +1416,15 @@ async function toggleLive() {
               'Envoi micro :',
               error.message
             );
+          } finally {
+            if (liveAudioDiagnostics) {
+              const processingMs = performance.now() - processingStartedAt;
+              liveAudioDiagnostics.processingTotalMs += processingMs;
+              liveAudioDiagnostics.processingMaxMs = Math.max(
+                liveAudioDiagnostics.processingMaxMs,
+                processingMs
+              );
+            }
           }
         };
 
@@ -1694,6 +1703,10 @@ function stopLive(closeSocket = true) {
       durationMs: Math.max(0, Date.now() - diagnostics.startedAt),
       callbacks: diagnostics.callbacks,
       sentChunks: diagnostics.sentChunks,
+      processingAverageMs: diagnostics.callbacks
+        ? Number((diagnostics.processingTotalMs / diagnostics.callbacks).toFixed(3))
+        : 0,
+      processingMaxMs: Number(diagnostics.processingMaxMs.toFixed(3)),
       maxBufferedAmountBytes: diagnostics.bufferedAmountMax
     });
     liveAudioDiagnostics = null;

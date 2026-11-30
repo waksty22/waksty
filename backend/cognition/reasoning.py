@@ -634,6 +634,8 @@ def run_metacognitive_audit(
             "audit_type": audit_type.strip(),
             "trace_count": 0,
             "confidence_average": 0.0,
+            "confidence_available": False,
+            "confidence_sample_count": 0,
             "confidence_trend": "insufficient_data",
             "doubt_count": 0,
             "findings": {
@@ -738,6 +740,8 @@ def run_metacognitive_audit(
             4
         ),
 
+        "confidence_available": bool(confidences),
+        "confidence_sample_count": len(confidences),
         "confidence_trend": confidence_trend,
 
         "doubt_count": doubt_count,
@@ -929,6 +933,7 @@ def get_cognition_statistics(
         "total_traces": total_traces,
         "confidence_sample_count": len(valid_confidences),
         "invalid_confidence_count": invalid_confidence_count,
+        "confidence_available": bool(valid_confidences),
         "average_confidence": round(
             sum(valid_confidences) / len(valid_confidences), 4
         ) if valid_confidences else 0.0,

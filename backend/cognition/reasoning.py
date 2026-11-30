@@ -751,8 +751,6 @@ def run_metacognitive_audit(
             4
         ) if confidences else 0.0,
 
-        "confidence_sample_count": len(confidences),
-
         "invalid_confidence_count": invalid_confidence_count,
 
         "thought_types": thought_types,
@@ -856,6 +854,10 @@ def run_metacognitive_audit(
             confidence_average,
             4
         ),
+
+        "confidence_available": bool(confidences),
+
+        "confidence_sample_count": len(confidences),
 
         "confidence_trend": confidence_trend,
 

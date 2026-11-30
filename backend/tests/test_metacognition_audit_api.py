@@ -34,6 +34,8 @@ def test_cognition_audit_route_uses_database_and_persists_audit(
 
     assert response["audit"]["user_id"] == "creator"
     assert response["audit"]["trace_count"] == 1
+    assert response["audit"]["confidence_available"] is True
+    assert response["audit"]["confidence_sample_count"] == 1
     assert response["audit"]["findings"]["reasoning_quality_verified"] is False
 
     with server.db_connection() as db:
@@ -97,3 +99,27 @@ def test_cognition_audit_is_user_scoped_and_does_not_rewrite_source_traces(
         assert audit_rows[0]["user_id"] == "creator"
         assert audit_rows[0]["trace_count"] == 1
         assert '"reasoning_quality_verified": false' in audit_rows[0]["findings"]
+
+
+def test_cognition_audit_reports_confidence_unavailable_without_traces(
+    monkeypatch, tmp_path
+):
+    import server
+
+    database_path = tmp_path / "metacognition-empty-audit.sqlite3"
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("CHAPPIE_SQLITE_PATH", str(database_path))
+    monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("CHAPPIE_ALLOW_TURSO_MIGRATION", raising=False)
+    monkeypatch.setattr(server, "DB_PATH", database_path)
+    monkeypatch.setattr(server, "STORAGE_MIGRATION_PENDING_CUTOVER", False)
+
+    server.init_db()
+    response = asyncio.run(server.api_cognition_audit(auth="creator"))
+
+    assert response["audit"]["trace_count"] == 0
+    assert response["audit"]["confidence_available"] is False
+    assert response["audit"]["confidence_sample_count"] == 0
+    assert response["audit"]["confidence_average"] == 0.0
+    assert response["audit"]["confidence_trend"] == "insufficient_data"

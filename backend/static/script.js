@@ -37,6 +37,7 @@ let liveSource = null;
 let liveSilentGain = null;
 let liveNextTime = 0;
 let liveActive = false;
+let liveAudioDiagnostics = null;
 let liveAudioSources = new Set();
 
 const $ = id => document.getElementById(id);
@@ -1349,6 +1350,14 @@ async function toggleLive() {
       if (socket !== liveSocket) return;
 
       liveActive = true;
+      liveAudioDiagnostics = {
+        startedAt: Date.now(),
+        callbacks: 0,
+        sentChunks: 0,
+        processingTotalMs: 0,
+        processingMaxMs: 0,
+        bufferedAmountMax: 0
+      };
 
       if ($('liveBtn')) {
         $('liveBtn').textContent =
@@ -1372,6 +1381,8 @@ async function toggleLive() {
         liveSilentGain.gain.value = 0;
 
         liveProcessor.onaudioprocess = event => {
+          const processingStartedAt = performance.now();
+          if (liveAudioDiagnostics) liveAudioDiagnostics.callbacks += 1;
           if (
             !liveActive ||
             socket !== liveSocket ||
@@ -1387,12 +1398,19 @@ async function toggleLive() {
           if (!pcm.length) return;
 
           try {
+            if (liveAudioDiagnostics) {
+              liveAudioDiagnostics.bufferedAmountMax = Math.max(
+                liveAudioDiagnostics.bufferedAmountMax,
+                socket.bufferedAmount || 0
+              );
+            }
             socket.send(
               JSON.stringify({
                 action: 'audio_chunk',
                 pcm_data: floatToPcm16Base64(pcm)
               })
             );
+            if (liveAudioDiagnostics) liveAudioDiagnostics.sentChunks += 1;
           } catch (error) {
             console.warn(
               'Envoi micro :',
@@ -1668,6 +1686,17 @@ function stopLive(closeSocket = true) {
         );
       }
     } catch (_) {}
+  }
+
+  if (liveAudioDiagnostics) {
+    const diagnostics = liveAudioDiagnostics;
+    console.info('[Chappie Live] Diagnostic audio local (sans contenu audio) :', {
+      durationMs: Math.max(0, Date.now() - diagnostics.startedAt),
+      callbacks: diagnostics.callbacks,
+      sentChunks: diagnostics.sentChunks,
+      maxBufferedAmountBytes: diagnostics.bufferedAmountMax
+    });
+    liveAudioDiagnostics = null;
   }
 
   if (liveProcessor) {

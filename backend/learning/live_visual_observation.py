@@ -5,6 +5,8 @@ that the image was semantically understood.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import math
 from typing import Any
 
@@ -41,6 +43,19 @@ def build_live_visual_observation(
 ) -> dict[str, Any] | None:
     """Describe a frame receipt and its session provenance, never its content."""
     if not isinstance(image_data, str) or not image_data:
+        return None
+    # The Live WebSocket contract carries raw base64, not a data URL.
+    # Reject malformed encodings before recording a receipt or forwarding it.
+    try:
+        decoded_image = base64.b64decode(image_data, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    # Require canonical RFC 4648 base64: validate=True alone accepts extra padding
+    # and non-zero pad bits, which can make malformed frames look valid.
+    if (
+        not decoded_image
+        or base64.b64encode(decoded_image).decode("ascii") != image_data
+    ):
         return None
     if not isinstance(mime_type, str) or mime_type not in ALLOWED_LIVE_IMAGE_MIME_TYPES:
         return None

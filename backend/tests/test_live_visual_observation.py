@@ -31,10 +31,11 @@ class LiveVisualObservationTests(unittest.TestCase):
         self.assertIsNone(build_live_visual_observation(b"abc", "image/jpeg"))
 
     def test_rejects_malformed_or_empty_base64_camera_payload(self):
-        for payload in ("!", "YWJj=", "====", "   ", ""):
+        for payload in ("!", "YWJj=", "====", "YR==", "   ", ""):
             with self.subTest(payload=payload):
                 self.assertIsNone(build_live_visual_observation(payload, "image/jpeg"))
         self.assertIsNotNone(build_live_visual_observation("YWJj", "image/jpeg"))
+        self.assertIsNotNone(build_live_visual_observation("YQ==", "image/jpeg"))
 
     def test_rate_limit_requires_full_interval(self):
         interval = LIVE_VISUAL_OBSERVATION_INTERVAL_SECONDS

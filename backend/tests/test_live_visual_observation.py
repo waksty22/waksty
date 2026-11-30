@@ -5,6 +5,7 @@ from learning.sensory import init_sensory_tables, list_observations, record_obse
 from learning.live_visual_observation import (
     LIVE_VISUAL_OBSERVATION_INTERVAL_SECONDS,
     build_live_visual_observation,
+    is_valid_live_camera_base64,
     build_gemini_visual_observation,
     build_live_visual_analysis_observation,
     is_explicit_live_visual_question,
@@ -36,6 +37,14 @@ class LiveVisualObservationTests(unittest.TestCase):
                 self.assertIsNone(build_live_visual_observation(payload, "image/jpeg"))
         self.assertIsNotNone(build_live_visual_observation("YWJj", "image/jpeg"))
         self.assertIsNotNone(build_live_visual_observation("YQ==", "image/jpeg"))
+
+    def test_live_camera_base64_accepts_only_canonical_rfc4648_padding(self):
+        for payload in ("YWJj", "YQ==", "YWI=", "AAAA"):
+            with self.subTest(payload=payload):
+                self.assertTrue(is_valid_live_camera_base64(payload))
+        for payload in ("!", "YWJj=", "====", "YR==", "YQ=", "AB==", "AAB=", "   ", ""):
+            with self.subTest(payload=payload):
+                self.assertFalse(is_valid_live_camera_base64(payload))
 
     def test_rate_limit_requires_full_interval(self):
         interval = LIVE_VISUAL_OBSERVATION_INTERVAL_SECONDS

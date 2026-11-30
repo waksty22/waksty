@@ -1353,6 +1353,7 @@ async function toggleLive() {
       liveAudioDiagnostics = {
         startedAt: Date.now(),
         callbacks: 0,
+        processedCallbacks: 0,
         sentChunks: 0,
         processingTotalMs: 0,
         processingMaxMs: 0,
@@ -1396,6 +1397,7 @@ async function toggleLive() {
           );
 
           if (!pcm.length) return;
+          if (liveAudioDiagnostics) liveAudioDiagnostics.processedCallbacks += 1;
 
           try {
             if (liveAudioDiagnostics) {
@@ -1702,9 +1704,10 @@ function stopLive(closeSocket = true) {
     console.info('[Chappie Live] Diagnostic audio local (sans contenu audio) :', {
       durationMs: Math.max(0, Date.now() - diagnostics.startedAt),
       callbacks: diagnostics.callbacks,
+      processedCallbacks: diagnostics.processedCallbacks,
       sentChunks: diagnostics.sentChunks,
-      processingAverageMs: diagnostics.callbacks
-        ? Number((diagnostics.processingTotalMs / diagnostics.callbacks).toFixed(3))
+      processingAverageMs: diagnostics.processedCallbacks
+        ? Number((diagnostics.processingTotalMs / diagnostics.processedCallbacks).toFixed(3))
         : 0,
       processingMaxMs: Number(diagnostics.processingMaxMs.toFixed(3)),
       maxBufferedAmountBytes: diagnostics.bufferedAmountMax

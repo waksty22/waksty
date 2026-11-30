@@ -1489,3 +1489,53 @@ print(json.dumps({
     assert second.returncode == 0, second.stdout + second.stderr
     assert '"persisted_word_reached_provider": true' in second.stdout
     assert '"shared_brain_context": true' in second.stdout
+
+
+
+def test_autobiographical_recall_rejects_events_when_source_message_changes():
+    """An indexed episode is not recalled after its durable source is altered."""
+    from memory.autobiographical import (
+        autobiographical_statistics,
+        init_autobiographical_tables,
+        list_autobiographical_events,
+        search_autobiographical_events,
+        sync_autobiographical_events,
+    )
+
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.execute(
+        """
+        CREATE TABLE conversations (
+            id INTEGER PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    db.execute(
+        """
+        INSERT INTO conversations (id, user_id, role, content, created_at)
+        VALUES (1, 'creator', 'user', 'J’ai vu un cristal bleu.', '2026-11-30T10:00:00+00:00')
+        """
+    )
+    init_autobiographical_tables(db)
+    result = sync_autobiographical_events(db, "creator")
+    assert result["inserted"] == 1
+    assert len(list_autobiographical_events(db, "creator")) == 1
+    assert len(search_autobiographical_events(db, "creator", "cristal bleu")) == 1
+
+    # Simulate a source correction/deletion mismatch without touching the
+    # autobiographical index. Stale copies must never be presented as memory.
+    db.execute(
+        "UPDATE conversations SET content=? WHERE id=1",
+        ("Le souvenir source a été corrigé.",),
+    )
+    db.commit()
+
+    assert list_autobiographical_events(db, "creator") == []
+    assert search_autobiographical_events(db, "creator", "cristal bleu") == []
+    assert autobiographical_statistics(db, "creator")["total_events"] == 0
+    db.close()

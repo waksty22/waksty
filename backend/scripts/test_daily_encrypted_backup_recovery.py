@@ -59,13 +59,14 @@ def restore_daily_artifact(artifact_dir: str | Path, encryption_key: str, destin
         # secondary Turso credentials are loaded by this script.
         if destination_path is None:
             destination = ":memory:"
+            connection = sqlite3.connect(":memory:")
         else:
             destination = Path(destination_path).expanduser().resolve()
             if destination.exists() or destination.name == "chappie_v16.sqlite3":
                 raise ValueError("Recovery destination must be a new disposable SQLite file.")
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination = str(destination)
-        connection = sqlite3.connect(destination)
+            connection = sqlite3.connect(destination)
         try:
             connection.execute("PRAGMA foreign_keys = ON")
             restored = restore_encrypted_logical_backup(

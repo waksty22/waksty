@@ -7631,6 +7631,7 @@ async def websocket_endpoint(
                             or not image_data
                             or len(image_data) > max_encoded_image_chars
                             or not is_valid_live_camera_base64(image_data)
+                            or live_camera_base64_decoded_size(image_data) > MAX_CAMERA_IMAGE_BYTES
                             or not isinstance(mime_type, str)
                             or mime_type not in {"image/jpeg", "image/png"}
                         ):

@@ -42,7 +42,6 @@ def test_actual_encrypted_daily_archive_restores_into_disposable_sqlite(tmp_path
     source.close()
 
 
-
 def test_restarted_server_reads_memory_from_restored_encrypted_archive(tmp_path):
     import os
     import subprocess
@@ -67,9 +66,13 @@ def test_restarted_server_reads_memory_from_restored_encrypted_archive(tmp_path)
     code = (
         "import server; "
         "from storage.connection_factory import open_storage_connection, StorageSettings; "
-        "c=open_storage_connection(StorageSettings(backend='sqlite', sqlite_path="
+        "settings=StorageSettings.from_env(); "
+        "assert settings.backend=='sqlite'; "
+        "assert str(server.DB_PATH) == "
         + repr(str(restored.resolve()))
-        + ")); "
+        + "; "
+        "assert settings.sqlite_path == str(server.DB_PATH); "
+        "c=open_storage_connection(settings); "
         "r=c.execute('SELECT detail FROM recovery_probe WHERE id=42').fetchone(); "
         "assert r[0]=='remembered-after-restart'; print(r[0]); c.close()"
     )

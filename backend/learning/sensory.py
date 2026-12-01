@@ -163,12 +163,30 @@ def associate_word_with_observation(
     if not evidence or len(evidence) > 500:
         raise ValueError("Décris la validation visuelle (1 à 500 caractères).")
     observation = db.execute(
-        """SELECT observation_id FROM sensory_observations
+        """SELECT observation_id, source, metadata_json
+           FROM sensory_observations
            WHERE observation_id=? AND user_id=? AND modality='vision'""",
         (observation_id, user_id),
     ).fetchone()
     if observation is None:
         raise ValueError("Observation visuelle introuvable pour cet utilisateur.")
+    # A transport receipt proves only that bytes reached the server. It is not
+    # a semantic visual observation and must never advance vocabulary state.
+    if observation["source"] == "live_camera_frame_received_by_server":
+        raise ValueError(
+            "Une simple réception de trame caméra ne constitue pas une observation visuelle analysée."
+        )
+    try:
+        observation_metadata = json.loads(observation["metadata_json"] or "{}")
+    except (TypeError, ValueError, json.JSONDecodeError):
+        observation_metadata = {}
+    if (
+        isinstance(observation_metadata, dict)
+        and observation_metadata.get("semantic_analysis_performed") is False
+    ):
+        raise ValueError(
+            "Une trame caméra non analysée ne peut pas servir à reconnaître un mot."
+        )
     vocabulary = db.execute(
         "SELECT state FROM personal_vocabulary WHERE user_id=? AND word=?",
         (user_id, word),

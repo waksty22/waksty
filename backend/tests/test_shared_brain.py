@@ -1365,3 +1365,56 @@ def test_object_experience_query_searches_each_evidence_field_with_accent_foldin
         assert all(row["user_id"] == "creator" for row in experiences), query
 
     db.close()
+
+def test_place_memory_query_searches_all_text_fields_with_accent_and_consent():
+    db = make_db()
+    db.executescript("""
+        CREATE TABLE spatial_sessions (
+            session_id TEXT PRIMARY KEY, user_id TEXT, device_label TEXT,
+            consented INTEGER, started_at TEXT, ended_at TEXT, created_at TEXT
+        );
+        CREATE TABLE place_memories (
+            place_id TEXT PRIMARY KEY, user_id TEXT, label TEXT, description TEXT,
+            visual_signature TEXT, session_id TEXT, latitude REAL, longitude REAL,
+            confidence REAL, identity_status TEXT, candidate_place_id TEXT,
+            similarity_score REAL, confirmation_evidence TEXT, confirmed_at TEXT,
+            first_seen_at TEXT, last_seen_at TEXT, observations_count INTEGER,
+            created_at TEXT, updated_at TEXT
+        );
+    """)
+    db.executemany(
+        "INSERT INTO spatial_sessions VALUES (?,?,?,?,?,?,?)",
+        [
+            ("allowed", "creator", "phone", 1, "2000-01-01", None, "2000-01-01"),
+            ("denied", "creator", "phone", 0, "2099-01-01", None, "2099-01-01"),
+            ("other", "other-user", "phone", 1, "2099-01-01", None, "2099-01-01"),
+        ],
+    )
+    places = [
+        ("allowed-place", "creator", "Mairie", "Bâtiment ancien",
+         "façade en pierre", "allowed", "Nom vérifié", "2000-01-01"),
+        ("denied-place", "creator", "Mairie", "Bâtiment ancien",
+         "façade en pierre", "denied", "Nom vérifié", "2099-01-01"),
+        ("other-place", "other-user", "Mairie", "Bâtiment ancien",
+         "façade en pierre", "other", "Nom vérifié", "2099-01-01"),
+    ]
+    for place_id, user_id, label, description, signature, session_id, evidence, stamp in places:
+        db.execute(
+            """INSERT INTO place_memories
+               (place_id,user_id,label,description,visual_signature,session_id,
+                confidence,identity_status,similarity_score,confirmation_evidence,
+                first_seen_at,last_seen_at,observations_count,created_at,updated_at)
+               VALUES (?,?,?,?,?,?,0.8,'unconfirmed',0.5,?,?,?,1,?,?)""",
+            (place_id, user_id, label, description, signature, session_id,
+             evidence, stamp, stamp, stamp, stamp),
+        )
+
+    for query in ("mairie", "batiment", "facade", "pierre", "verifie"):
+        snapshot = get_shared_brain_snapshot(db, "creator", limit=8, query=query)
+        places = snapshot["place_memories"]
+        assert places, query
+        assert places[0]["place_id"] == "allowed-place", query
+        assert all(row["user_id"] == "creator" for row in places), query
+        assert all(row["place_id"] != "denied-place" for row in places), query
+
+    db.close()

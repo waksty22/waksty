@@ -161,13 +161,13 @@ describe('Live audio bridge integration', () => {
             assert.equal(socket.sent[0].pcm_data, socket.sent[2].pcm_data, 'the first and third chunks are the two speech frames');
             const encodesAtHangoverEnd = base64Encodes;
 
-            clock = 2001;
+            clock = 3001;
             process(silence);
             assert.equal(socket.sent.length, 3);
             assert.equal(base64Encodes, encodesAtHangoverEnd, 'silence after the hangover must not be encoded');
             assert.equal(FakeRecognition.instance.startCalls, 2, 'silence must not restart local recognition');
 
-            clock = 2100;
+            clock = 3100;
             process(speech);
             assert.equal(FakeRecognition.instance.startCalls, 3, 'new speech should restart local recognition');
 
@@ -180,10 +180,10 @@ describe('Live audio bridge integration', () => {
             FakeRecognition.instance.onend();
             controller.handleServerMessage({ type: 'audio_context_ready' });
             assert.equal(FakeRecognition.instance.startCalls, 3, 'server readiness must not restart recognition during silence');
-            clock = 2200;
+            clock = 3200;
             process(silence);
             assert.equal(FakeRecognition.instance.startCalls, 3, 'silence after server readiness must stay gated');
-            clock = 2300;
+            clock = 3300;
             process(speech);
             assert.equal(FakeRecognition.instance.startCalls, 4, 'a new voiced frame may start the next recognition pass');
 

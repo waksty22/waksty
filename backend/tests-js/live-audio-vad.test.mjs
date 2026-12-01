@@ -96,9 +96,10 @@ describe('Live audio bridge integration', () => {
         install('window', { AudioContext: FakeAudioContext });
         install('WebSocket', { OPEN: 1 });
         install('performance', { now: () => clock });
+        const nativeBtoa = globalThis.btoa.bind(globalThis);
         install('btoa', value => {
             base64Encodes += 1;
-            return globalThis.Buffer.from(value, 'binary').toString('base64');
+            return nativeBtoa(value);
         });
 
         try {

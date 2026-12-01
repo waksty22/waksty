@@ -1539,3 +1539,53 @@ def test_autobiographical_recall_rejects_events_when_source_message_changes():
     assert search_autobiographical_events(db, "creator", "cristal bleu") == []
     assert autobiographical_statistics(db, "creator")["total_events"] == 0
     db.close()
+
+
+
+def test_live_confirmed_audio_transcript_persists_its_session_provenance(
+    monkeypatch, tmp_path
+):
+    """The actual Live route stamps confirmed audio with its current session ID."""
+    import server
+
+    database_path = tmp_path / "live-audio-session-provenance.sqlite3"
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("CHAPPIE_ALLOW_TURSO_MIGRATION", raising=False)
+    monkeypatch.delenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE", raising=False)
+    monkeypatch.setattr(server, "DB_PATH", database_path)
+    monkeypatch.setattr(server, "STORAGE_MIGRATION_PENDING_CUTOVER", False)
+    monkeypatch.setattr(server, "GEMINI_API_KEY", "test-only-provider-key")
+    server.init_db()
+
+    provider = FakeGeminiLiveSocket(
+        user_text="J'entends une clochette.",
+        assistant_text="J'ai entendu une clochette.",
+    )
+
+    @asynccontextmanager
+    async def fake_connection(websocket):
+        yield provider
+
+    monkeypatch.setattr(server, "supervised_gemini_connection", fake_connection)
+    fake_client = FakeClientWebSocket([
+        {"action": "audio_chunk", "pcm_data": "AQID"}
+    ])
+    ticket = server.live_ws_tickets.issue("creator")
+    asyncio.run(server.websocket_endpoint(fake_client, ticket=ticket))
+
+    with server.db_connection() as db:
+        row = db.execute(
+            """SELECT metadata_json FROM sensory_observations
+               WHERE user_id=? AND source='gemini_live_transcription'
+               ORDER BY created_at DESC LIMIT 1""",
+            ("creator",),
+        ).fetchone()
+
+    assert row is not None
+    metadata = json.loads(row["metadata_json"])
+    assert metadata["language"] == "fr"
+    assert isinstance(metadata["session_id"], str)
+    assert metadata["session_id"].strip()
+    assert len(metadata["session_id"]) <= 128

@@ -90,24 +90,43 @@ def _query_terms(query: str) -> list[str]:
     ))[:12]
 
 
-def _accent_folded_sql(column: str) -> str:
-    expression = f"LOWER({column})"
-    for accented, plain in (
-        ("à", "a"), ("á", "a"), ("â", "a"), ("ä", "a"),
-        ("À", "a"), ("Á", "a"), ("Â", "a"), ("Ä", "a"),
-        ("ç", "c"), ("Ç", "c"),
-        ("è", "e"), ("é", "e"), ("ê", "e"), ("ë", "e"),
-        ("È", "e"), ("É", "e"), ("Ê", "e"), ("Ë", "e"),
-        ("ì", "i"), ("í", "i"), ("î", "i"), ("ï", "i"),
-        ("Ì", "i"), ("Í", "i"), ("Î", "i"), ("Ï", "i"),
-        ("ò", "o"), ("ó", "o"), ("ô", "o"), ("ö", "o"),
-        ("Ò", "o"), ("Ó", "o"), ("Ô", "o"), ("Ö", "o"),
-        ("ù", "u"), ("ú", "u"), ("û", "u"), ("ü", "u"),
-        ("Ù", "u"), ("Ú", "u"), ("Û", "u"), ("Ü", "u"),
-        ("ÿ", "y"), ("Ÿ", "y"),
-    ):
-        expression = f"REPLACE({expression}, '{accented}', '{plain}')"
-    return expression
+_ACCENT_GLOB_CLASSES = {
+    "a": "[aàáâäÀÁÂÄ]",
+    "c": "[cçÇ]",
+    "e": "[eèéêëÈÉÊË]",
+    "i": "[iìíîïÌÍÎÏ]",
+    "o": "[oòóôöÒÓÔÖ]",
+    "u": "[uùúûüÙÚÛÜ]",
+    "y": "[yÿŸ]",
+    "æ": "[æÆ]",
+    "œ": "[œŒ]",
+}
+
+
+def _accent_glob_pattern(term: str, *, substring: bool = True) -> str:
+    """Build a shallow SQLite GLOB pattern with accent-aware character classes.
+
+    Keeping normalization in the pattern avoids dozens of nested REPLACE()
+    calls, which overflow the SQL parser used by the remote Hrana/libSQL path.
+    Query terms come from _query_terms(), whose token grammar excludes GLOB
+    metacharacters.
+    """
+    if not isinstance(term, str) or not term:
+        raise ValueError("Le terme de recherche doit être un texte non vide.")
+    if any(character in "*?[]" for character in term):
+        raise ValueError("Le terme de recherche contient un caractère GLOB interdit.")
+    pattern = "".join(
+        _ACCENT_GLOB_CLASSES.get(character, character) for character in term
+    )
+    return f"*{pattern}*" if substring else pattern
+
+
+def _accent_glob_patterns(
+    terms: list[str], *, substring: bool = True
+) -> tuple[str, ...]:
+    return tuple(
+        _accent_glob_pattern(term, substring=substring) for term in terms
+    )
 
 
 def _rows(
@@ -144,12 +163,16 @@ def _rows(
             "preference_evidence", "skills", "competency_tests", "affective_history",
         } else []
         if query_terms:
-            placeholders = ",".join("?" for _ in query_terms)
+            contains_patterns = _accent_glob_patterns(query_terms, substring=True)
+            exact_patterns = _accent_glob_patterns(query_terms, substring=False)
             if table == "sensory_observations":
-                folded_word = _accent_folded_sql("association.word")
-                folded_content = _accent_folded_sql("observation.content")
+                association_match = " OR ".join(
+                    "LOWER(CAST(association.word AS TEXT)) GLOB ?"
+                    for _ in query_terms
+                )
                 content_match = " OR ".join(
-                    f"INSTR({folded_content}, ?) > 0" for _ in query_terms
+                    "LOWER(CAST(observation.content AS TEXT)) GLOB ?"
+                    for _ in query_terms
                 )
                 rows = db.execute(
                     "SELECT observation.* FROM sensory_observations AS observation "
@@ -157,40 +180,40 @@ def _rows(
                     "SELECT 1 FROM word_visual_associations AS association "
                     "WHERE association.user_id=observation.user_id "
                     "AND association.observation_id=observation.observation_id "
-                    f"AND {folded_word} IN ({placeholders})"
+                    f"AND ({association_match})"
                     f") THEN 0 WHEN ({content_match}) THEN 1 ELSE 2 END, "
                     f"{order_by} LIMIT ?",
-                    (user_id, *query_terms, *query_terms, limit),
+                    (user_id, *exact_patterns, *contains_patterns, limit),
                 ).fetchall()
             elif table in {"personal_vocabulary", "word_visual_associations"}:
-                folded_word = _accent_folded_sql("word")
+                word_match = " OR ".join(
+                    "LOWER(CAST(word AS TEXT)) GLOB ?" for _ in query_terms
+                )
                 rows = db.execute(
                     f"SELECT * FROM {table} WHERE user_id=? "
-                    f"ORDER BY CASE WHEN {folded_word} IN ({placeholders}) "
+                    f"ORDER BY CASE WHEN ({word_match}) "
                     f"THEN 0 ELSE 1 END, {order_by} LIMIT ?",
-                    (user_id, *query_terms, limit),
+                    (user_id, *exact_patterns, limit),
                 ).fetchall()
             elif table == "perception_fusion_candidates":
-                folded_evidence = _accent_folded_sql("evidence_json")
                 match = " OR ".join(
-                    f"INSTR({folded_evidence}, ?) > 0" for _ in query_terms
+                    "LOWER(CAST(evidence_json AS TEXT)) GLOB ?"
+                    for _ in query_terms
                 )
                 rows = db.execute(
                     f"SELECT * FROM {table} WHERE user_id=? "
                     f"ORDER BY CASE WHEN ({match}) THEN 0 ELSE 1 END, "
                     f"{order_by} LIMIT ?",
-                    (user_id, *query_terms, limit),
+                    (user_id, *contains_patterns, limit),
                 ).fetchall()
             elif table == "world_entities":
-                folded_properties = _accent_folded_sql("properties_json")
-                folded_type = _accent_folded_sql("entity_type")
                 match = " OR ".join(
-                    f"INSTR({folded_properties}, ?) > 0 OR "
-                    f"INSTR({folded_type}, ?) > 0"
+                    "LOWER(CAST(properties_json AS TEXT)) GLOB ? OR "
+                    "LOWER(CAST(entity_type AS TEXT)) GLOB ?"
                     for _ in query_terms
                 )
                 parameters = tuple(
-                    value for term in query_terms for value in (term, term)
+                    pattern for pattern in contains_patterns for _ in range(2)
                 )
                 rows = db.execute(
                     f"SELECT * FROM {table} WHERE user_id=? "
@@ -199,45 +222,39 @@ def _rows(
                     (user_id, *parameters, limit),
                 ).fetchall()
             elif table == "object_experiences":
-                folded_action = _accent_folded_sql("experience.action")
-                folded_outcome = _accent_folded_sql("experience.outcome")
-                folded_evidence = _accent_folded_sql("experience.evidence")
                 has_autobiographical_events = db.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' "
                     "AND name='autobiographical_events'"
                 ).fetchone() is not None
                 if has_autobiographical_events:
-                    folded_episode = _accent_folded_sql("episode.content")
                     match = " OR ".join(
                         "("
-                        f"INSTR({folded_action}, ?) > 0 OR "
-                        f"INSTR({folded_outcome}, ?) > 0 OR "
-                        f"INSTR({folded_evidence}, ?) > 0 OR "
+                        "LOWER(CAST(experience.action AS TEXT)) GLOB ? OR "
+                        "LOWER(CAST(experience.outcome AS TEXT)) GLOB ? OR "
+                        "LOWER(CAST(experience.evidence AS TEXT)) GLOB ? OR "
                         "EXISTS (SELECT 1 FROM autobiographical_events AS episode "
                         "WHERE episode.id=experience.autobiographical_event_id "
                         "AND episode.user_id=experience.user_id "
-                        f"AND INSTR({folded_episode}, ?) > 0)"
+                        "AND LOWER(CAST(episode.content AS TEXT)) GLOB ?)"
                         ")"
                         for _ in query_terms
                     )
                     parameters = tuple(
-                        value for term in query_terms
-                        for value in (term, term, term, term)
+                        pattern for pattern in contains_patterns for _ in range(4)
                     )
                 else:
                     # Older/test databases can have object experiences before
                     # autobiographical episode indexing was introduced.
                     match = " OR ".join(
                         "("
-                        f"INSTR({folded_action}, ?) > 0 OR "
-                        f"INSTR({folded_outcome}, ?) > 0 OR "
-                        f"INSTR({folded_evidence}, ?) > 0"
+                        "LOWER(CAST(experience.action AS TEXT)) GLOB ? OR "
+                        "LOWER(CAST(experience.outcome AS TEXT)) GLOB ? OR "
+                        "LOWER(CAST(experience.evidence AS TEXT)) GLOB ?"
                         ")"
                         for _ in query_terms
                     )
                     parameters = tuple(
-                        value for term in query_terms
-                        for value in (term, term, term)
+                        pattern for pattern in contains_patterns for _ in range(3)
                     )
                 rows = db.execute(
                     "SELECT experience.* FROM object_experiences AS experience "
@@ -247,18 +264,16 @@ def _rows(
                     (user_id, *parameters, limit),
                 ).fetchall()
             elif table == "autobiographical_events":
-                folded_content = _accent_folded_sql("content")
-                folded_type = _accent_folded_sql("event_type")
                 # Prefer events that cover more of the user's query terms.
                 # A single common word must not outrank a precise multiword
                 # autobiographical match solely because it has higher importance.
                 relevance = " + ".join(
-                    f"(CASE WHEN INSTR({folded_content}, ?) > 0 OR "
-                    f"INSTR({folded_type}, ?) > 0 THEN 1 ELSE 0 END)"
+                    "(CASE WHEN LOWER(CAST(content AS TEXT)) GLOB ? OR "
+                    "LOWER(CAST(event_type AS TEXT)) GLOB ? THEN 1 ELSE 0 END)"
                     for _ in query_terms
                 )
                 parameters = tuple(
-                    value for term in query_terms for value in (term, term)
+                    pattern for pattern in contains_patterns for _ in range(2)
                 )
                 rows = db.execute(
                     f"SELECT * FROM {table} WHERE user_id=? "
@@ -275,17 +290,16 @@ def _rows(
                 ).fetchall()
             elif table == "place_memories":
                 searchable = [
-                    _accent_folded_sql("label"),
-                    _accent_folded_sql("description"),
-                    _accent_folded_sql("visual_signature"),
-                    _accent_folded_sql("confirmation_evidence"),
+                    "label", "description", "visual_signature", "confirmation_evidence",
                 ]
                 match = " OR ".join(
-                    " OR ".join(f"INSTR({column}, ?) > 0" for column in searchable)
+                    " OR ".join(
+                        f"LOWER(CAST({column} AS TEXT)) GLOB ?" for column in searchable
+                    )
                     for _ in query_terms
                 )
                 parameters = tuple(
-                    term for term in query_terms for _column in searchable
+                    pattern for pattern in contains_patterns for _column in searchable
                 )
                 rows = db.execute(
                     f"SELECT * FROM {table} WHERE user_id=? "
@@ -312,18 +326,18 @@ def _rows(
                     from_clause = "spatial_visits AS visit"
                     selected = "visit.*"
                     timestamp = order_by.replace("recorded_at", "visit.recorded_at")
-                folded_fields = [
-                    _accent_folded_sql("place.label"),
-                    _accent_folded_sql("place.description"),
-                    _accent_folded_sql("place.visual_signature"),
-                    _accent_folded_sql("place.confirmation_evidence"),
+                searchable = [
+                    "place.label", "place.description", "place.visual_signature",
+                    "place.confirmation_evidence",
                 ]
                 match = " OR ".join(
-                    " OR ".join(f"INSTR({column}, ?) > 0" for column in folded_fields)
+                    " OR ".join(
+                        f"LOWER(CAST({column} AS TEXT)) GLOB ?" for column in searchable
+                    )
                     for _ in query_terms
                 )
                 parameters = tuple(
-                    term for term in query_terms for _column in folded_fields
+                    pattern for pattern in contains_patterns for _column in searchable
                 )
                 rows = db.execute(
                     f"SELECT {selected} FROM {from_clause} "
@@ -364,17 +378,14 @@ def _rows(
                     "competency_tests": ("test_name", "details"),
                     "affective_history": ("source", "event_label", "state_json"),
                 }[table]
-                folded_columns = [
-                    _accent_folded_sql(column) for column in searchable_columns
-                ]
                 match = " OR ".join(
                     "(" + " OR ".join(
-                        f"INSTR({column}, ?) > 0" for column in folded_columns
+                        f"LOWER(CAST({column} AS TEXT)) GLOB ?" for column in searchable_columns
                     ) + ")"
                     for _ in query_terms
                 )
                 parameters = tuple(
-                    term for term in query_terms for _column in folded_columns
+                    pattern for pattern in contains_patterns for _column in searchable_columns
                 )
                 rows = db.execute(
                     f"SELECT * FROM {table} WHERE user_id=? "
@@ -383,18 +394,16 @@ def _rows(
                     (user_id, *parameters, limit),
                 ).fetchall()
             elif table == "world_relations":
-                folded_predicate = _accent_folded_sql("relation.predicate")
-                folded_properties = _accent_folded_sql("entity.properties_json")
                 match = " OR ".join(
-                    f"INSTR({folded_predicate}, ?) > 0 OR "
-                    f"EXISTS (SELECT 1 FROM world_entities AS entity "
-                    f"WHERE entity.user_id=relation.user_id "
-                    f"AND entity.id IN (relation.subject_id, relation.object_id) "
-                    f"AND INSTR({folded_properties}, ?) > 0)"
+                    "LOWER(CAST(relation.predicate AS TEXT)) GLOB ? OR "
+                    "EXISTS (SELECT 1 FROM world_entities AS entity "
+                    "WHERE entity.user_id=relation.user_id "
+                    "AND entity.id IN (relation.subject_id, relation.object_id) "
+                    "AND LOWER(CAST(entity.properties_json AS TEXT)) GLOB ?)"
                     for _ in query_terms
                 )
                 parameters = tuple(
-                    value for term in query_terms for value in (term, term)
+                    pattern for pattern in contains_patterns for _ in range(2)
                 )
                 rows = db.execute(
                     f"SELECT relation.* FROM {table} AS relation "
@@ -493,15 +502,14 @@ def _rows(
         ):
             # Legacy databases may lack the optional association table. They
             # can still retrieve historical observations by their own content.
-            folded_content = _accent_folded_sql("content")
             content_match = " OR ".join(
-                f"INSTR({folded_content}, ?) > 0" for _ in query_terms
+                "LOWER(CAST(content AS TEXT)) GLOB ?" for _ in query_terms
             )
             rows = db.execute(
                 f"SELECT * FROM {table} WHERE user_id=? "
                 f"ORDER BY CASE WHEN ({content_match}) THEN 0 ELSE 1 END, "
                 f"{order_by} LIMIT ?",
-                (user_id, *query_terms, limit),
+                (user_id, *_accent_glob_patterns(query_terms, substring=True), limit),
             ).fetchall()
         elif _is_missing_table_error(exc, table):
             return []

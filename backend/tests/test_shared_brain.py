@@ -1242,3 +1242,37 @@ def test_query_accent_ranking_covers_each_memories_v19_searchable_field():
         assert all(row["user_id"] == "creator" for row in memories)
 
     db.close()
+
+def test_query_accent_ranking_prefers_linked_sensory_word_associations():
+    db = make_db()
+    db.execute("""
+        CREATE TABLE word_visual_associations (
+            id INTEGER PRIMARY KEY, user_id TEXT, word TEXT,
+            observation_id TEXT, evidence TEXT, created_at TEXT
+        )
+    """)
+    db.execute(
+        "INSERT INTO sensory_observations VALUES "
+        "('linked-old','creator','vision','Un objet près de la porte','camera',0.0,'{}','2000-01-01')"
+    )
+    db.execute(
+        "INSERT INTO sensory_observations VALUES "
+        "('recent-content','creator','vision','Un éléphant gris dans le jardin','camera',0.0,'{}','2026-11-30')"
+    )
+    db.execute(
+        "INSERT INTO sensory_observations VALUES "
+        "('other-user','other-user','vision','Un éléphant dans une pièce','camera',0.0,'{}','2026-11-30')"
+    )
+    db.execute(
+        "INSERT INTO word_visual_associations VALUES "
+        " (1,'creator','éléphant','linked-old','association enseignée','2000-01-01'),"
+        " (2,'other-user','éléphant','other-user','association privée','2026-11-30')"
+    )
+
+    snapshot = get_shared_brain_snapshot(
+        db, "creator", limit=8, query="Parle-moi de elephant"
+    )
+    observations = snapshot["sensory_observations"]
+    assert observations[0]["observation_id"] == "linked-old"
+    assert all(row["user_id"] == "creator" for row in observations)
+    db.close()

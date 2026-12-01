@@ -101,8 +101,7 @@ export async function initLiveAudioStream(socket) {
     const sendChunk = (pcmData) => {
         if (!socket || socket.readyState !== WebSocket.OPEN) return false;
         try {
-            socket.send({ action: 'audio_chunk', pcm_data: pcmData });
-            return true;
+            return socket.send({ action: 'audio_chunk', pcm_data: pcmData }) !== false;
         } catch (error) {
             console.warn("Envoi audio Live impossible :", error);
             return false;

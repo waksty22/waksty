@@ -32,6 +32,11 @@ def _boot_import_mark(stage: str) -> None:
         flush=True,
     )
 
+_boot_import_mark("begin:faulthandler")
+import faulthandler
+faulthandler.dump_traceback_later(60, repeat=True)
+_boot_import_mark("done:faulthandler")
+
 _boot_import_mark("begin:tempfile")
 import tempfile
 _boot_import_mark("done:tempfile")
@@ -1471,6 +1476,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 _boot_import_mark("done:fastapi_app_construction")
+faulthandler.cancel_dump_traceback_later()
 
 app.add_middleware(RequestBodyLimitMiddleware, max_bytes=MAX_BODY_BYTES)
 

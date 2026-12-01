@@ -103,7 +103,7 @@ Aucun pourcentage n'est recalculé par ce document. Aucun changement de schéma,
 
 ### Vérifications restantes liées à ces changements
 
-- Ajouter une validation d'intégration sur un environnement Hrana/libSQL de test isolé avant de considérer la compatibilité distante de la recherche mémoire comme démontrée. Ne jamais utiliser la base Turso de production pour ce test.
+- La PR #500 valide désormais le snapshot cognitif partagé avec le pilote natif libSQL local sur une base fichier temporaire. Il reste à ajouter une validation réseau Hrana/libSQL distante dans un environnement de test isolé avant de considérer la compatibilité distante comme démontrée. Ne jamais utiliser la base Turso de production pour ce test.
 - Les tests de recherche couvrent maintenant les familles cognitives génériques et leurs champs (#484–#486), les souvenirs autobiographiques V19 (#487), les associations sensorielles (#488) ainsi que les types d'entités et prédicats de relations (#489). Restent à prouver les chemins non couverts par ces tests et l'exécution sur Hrana/libSQL réel.
 - La fermeture du critère « rappel Live avant audio » reste bloquée tant que la transcription n'est pas disponible avant traitement fournisseur ou qu'une stratégie ciblée sûre n'est pas démontrée.
 - Les essais réels micro/caméra, la mesure de latence et la vérification des ressources restent obligatoires pour la clôture matérielle du point 1.
@@ -126,3 +126,7 @@ Ces trois PR ajoutent des tests sur SQLite isolée. Elles ne démontrent ni l'ex
 - **PR #497 — vocabulaire et association visuelle** : recherche accentuée `elephant` → `éléphant`, priorité du résultat pertinent malgré un distracteur plus récent, maintien de l'état `heard` (le rappel ne prouve pas la compréhension) et isolation utilisateur pour le vocabulaire et les associations visuelles. CI complète réussie sur le SHA exact `8d153dcc92824ae12105deea342f2cffe732a91b`, fusion squash `f092793e620834996504477e9c98b7c5ee96d6d3`.
 
 Ces preuves supplémentaires couvrent des chemins de recherche sur SQLite isolée. Elles ne remplacent pas la validation d'intégration Hrana/libSQL réelle, ni les essais matériels micro/caméra.
+
+
+- **PR #499 — fermeture sûre des snapshots cognitifs** : si le commit de fin d'une lecture cohérente échoue, le code tente maintenant un rollback et préserve l'exception initiale même si le rollback échoue. Le test vérifie que la connexion SQLite isolée ne reste pas dans une transaction. CI complète réussie sur le SHA exact `f2f3ff77fe71bdda98be0720ce94b25620e1c7ed`, fusion squash `3de44347568983039fce6f266e0baa32d32474aa`.
+- **PR #500 — intégration réelle du snapshot avec libSQL local** : le test utilise le paquet natif `libsql` installé explicitement dans le workflow CI, une base fichier temporaire et l'adaptateur de production. Il vérifie le rappel accentué `elephant` → `éléphant`, l'association visuelle, le rappel de l'observation liée, le maintien de l'état `heard` et la fermeture de la transaction de lecture. CI complète réussie sur le SHA exact `5c1a826d54a9cdbb4390143dff854887dd0bb7a8`, fusion squash `34e4443181a6c92af7c32ab2225bd4e24254910d`. **Limite explicite :** il s'agit du pilote libSQL natif local, pas d'une connexion réseau Hrana ni de Turso distant/production.

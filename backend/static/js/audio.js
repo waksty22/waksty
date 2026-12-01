@@ -261,7 +261,8 @@ export async function initLiveAudioStream(socket) {
                 if (data?.type !== 'audio_context_ready' || !awaitingContext || stopped) return;
                 awaitingContext = false;
                 flushPending();
-                startRecognition();
+                // Wait for a genuinely voiced frame before starting the next
+                // local recognition pass; server readiness alone is not speech.
             },
             stop() {
                 stopped = true;

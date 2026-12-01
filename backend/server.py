@@ -7961,7 +7961,10 @@ async def websocket_endpoint(
                                         confirmed_user_text,
                                         "gemini_live_transcription",
                                         confidence=0.8,
-                                        metadata={"language": "fr"},
+                                        metadata={
+                                            "language": "fr",
+                                            "session_id": live_turn_state["live_session_id"],
+                                        },
                                     )
                                     link_temporally_cooccurring_observation(
                                         sensory_db, user_id,

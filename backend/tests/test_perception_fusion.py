@@ -228,3 +228,59 @@ def test_fusion_listing_orders_mixed_timezone_timestamps_by_instant(db):
 
     assert listed[0]["audio_observation_id"] == "audio-later"
     assert listed[1]["audio_observation_id"] == audio["observation_id"]
+
+
+
+def test_live_perception_fusion_requires_matching_session_provenance(db):
+    audio = record_observation(
+        db, "creator", "audio", "J'entends une clochette.",
+        "gemini_live_transcription", metadata={"session_id": "live-session-A"},
+    )
+    vision = record_observation(
+        db, "creator", "vision", "Une clochette est visible.",
+        "gemini_live_visual_analysis", metadata={"session_id": "live-session-A"},
+    )
+
+    result = link_temporally_cooccurring_observation(
+        db, "creator", audio["observation_id"]
+    )
+
+    assert len(result) == 1
+    assert result[0]["audio_observation_id"] == audio["observation_id"]
+    assert result[0]["vision_observation_id"] == vision["observation_id"]
+
+
+def test_live_perception_fusion_never_bridges_distinct_sessions(db):
+    audio = record_observation(
+        db, "creator", "audio", "J'entends une clochette.",
+        "gemini_live_transcription", metadata={"session_id": "live-session-A"},
+    )
+    vision = record_observation(
+        db, "creator", "vision", "Une clochette est visible.",
+        "gemini_live_visual_analysis", metadata={"session_id": "live-session-B"},
+    )
+
+    result = link_temporally_cooccurring_observation(
+        db, "creator", audio["observation_id"]
+    )
+
+    assert result == []
+    assert list_perception_fusions(db, "creator") == []
+
+
+def test_live_perception_fusion_rejects_partial_session_provenance(db):
+    audio = record_observation(
+        db, "creator", "audio", "J'entends une clochette.",
+        "gemini_live_transcription", metadata={"session_id": "live-session-A"},
+    )
+    vision = record_observation(
+        db, "creator", "vision", "Une clochette est visible.",
+        "camera_snapshot",
+    )
+
+    result = link_temporally_cooccurring_observation(
+        db, "creator", audio["observation_id"]
+    )
+
+    assert result == []
+    assert list_perception_fusions(db, "creator") == []

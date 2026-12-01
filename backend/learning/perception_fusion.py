@@ -59,7 +59,8 @@ def link_temporally_cooccurring_observation(
         raise ValueError("La fenêtre temporelle doit être au moins égale à une seconde.")
     window = min(window_seconds, MAX_WINDOW_SECONDS)
     current = db.execute(
-        """SELECT observation_id, modality, content, source, created_at
+        """SELECT observation_id, modality, content, source, created_at,
+                  metadata_json
            FROM sensory_observations
            WHERE observation_id=? AND user_id=?""",
         (observation_id, user_id),
@@ -73,6 +74,24 @@ def link_temporally_cooccurring_observation(
     if current["source"] == "live_camera_frame_received_by_server":
         return []
 
+    def session_id(row: Any) -> str | None:
+        try:
+            metadata = json.loads(row["metadata_json"] or "{}")
+        except (TypeError, ValueError):
+            return ""
+        if not isinstance(metadata, dict) or "session_id" not in metadata:
+            return None
+        value = metadata["session_id"]
+        if not isinstance(value, str) or not value.strip() or len(value) > 128:
+            return ""
+        return value
+
+    current_session_id = session_id(current)
+    # Invalid or incomplete session provenance is not enough to associate
+    # observations from separate Live sessions.
+    if current_session_id == "":
+        return []
+
     try:
         current_time = datetime.fromisoformat(current["created_at"])
         if current_time.tzinfo is None:
@@ -84,7 +103,8 @@ def link_temporally_cooccurring_observation(
     upper = (current_time + timedelta(seconds=window)).isoformat()
     other_modality = "vision" if current["modality"] == "audio" else "audio"
     rows = db.execute(
-        """SELECT observation_id, modality, content, source, created_at
+        """SELECT observation_id, modality, content, source, created_at,
+                  metadata_json
            FROM sensory_observations
            WHERE user_id=? AND modality=?
              AND julianday(created_at) BETWEEN julianday(?) - (1.0 / 86400.0)
@@ -97,6 +117,16 @@ def link_temporally_cooccurring_observation(
     created = []
     for other in rows:
         if other["source"] == "live_camera_frame_received_by_server":
+            continue
+        other_session_id = session_id(other)
+        if other_session_id == "":
+            continue
+        # If either side belongs to a Live session, both observations must
+        # carry the same session ID. Temporal proximity alone cannot bridge
+        # separate sessions or attach an unscoped observation to a Live turn.
+        if (current_session_id is None) != (other_session_id is None):
+            continue
+        if current_session_id is not None and current_session_id != other_session_id:
             continue
         try:
             other_time = datetime.fromisoformat(other["created_at"])

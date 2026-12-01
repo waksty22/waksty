@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 
 class FakeClientWebSocket:
     def __init__(self):
-        self.payloads = [{"action": "audio_chunk", "pcm_data": "AQID"}]
+        self.payloads = [{"action": "audio_chunk", "pcm_data": "AQI="}]
         self.sent: list[dict] = []
         self.accepted = False
         self.closed = False
@@ -65,7 +65,7 @@ class FakeGeminiLiveSocket:
                         {
                             "inlineData": {
                                 "mimeType": "audio/pcm;rate=24000",
-                                "data": "AQID",
+                                "data": "AQI=",
                             }
                         },
                     ]

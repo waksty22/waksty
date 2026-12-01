@@ -249,9 +249,9 @@ from cognition.cycle import (
     record_completed_cognitive_cycle,
 )
 _boot_import_mark("done:cognition.cycle")
-_boot_import_mark("begin:cognition.cycle")
+_boot_import_mark("begin:cognition.cycle.tables")
 from cognition.cycle import init_cognitive_cycle_tables
-_boot_import_mark("done:cognition.cycle")
+_boot_import_mark("done:cognition.cycle.tables")
 _boot_import_mark("begin:cognition.development")
 from cognition.development import (
     init_development_tables,

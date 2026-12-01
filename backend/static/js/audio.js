@@ -230,9 +230,6 @@ export async function initLiveAudioStream(socket) {
         processor.onaudioprocess = (event) => {
             if (!socket || socket.readyState !== WebSocket.OPEN || stopped) return;
             const input = event.inputBuffer.getChannelData(0);
-            // Retry any buffered fallback chunks as soon as the socket is writable,
-            // even if this callback contains silence.
-            if (fallbackFlushPending && pendingChunks.length && !flushPending()) return;
             // Filter sustained silence before recognition startup, resampling,
             // PCM allocation and Base64 work. Keep the trailing VAD window.
             const activity = audioActivityGate(input, performance.now());
@@ -241,6 +238,15 @@ export async function initLiveAudioStream(socket) {
             const pcm16k = resampleFloat32(input, audioCtx.sampleRate, 16000);
             if (!pcm16k.length) return;
             const encoded = floatToPcm16Base64(pcm16k);
+
+            if (fallbackFlushPending) {
+                // Keep newer frames behind previously-unsent audio. Retry the
+                // ordered queue; never send a newer frame ahead of its tail.
+                pendingChunks.push(encoded);
+                pendingChars += encoded.length;
+                flushPending();
+                return;
+            }
 
             if (!preflightEnabled) {
                 sendChunk(encoded);

@@ -5,42 +5,42 @@ import { createLiveAudioActivityGate } from '../static/js/live-audio-vad.js';
 describe('Live microphone activity gate', () => {
     it('discards sustained silence before audio encoding', () => {
         const gate = createLiveAudioActivityGate();
-        assert.equal(gate(new Float32Array(128), 1000), false);
-        assert.equal(gate(new Float32Array(128), 2000), false);
+        assert.equal(gate(new Float32Array(128), 1000), 'silence');
+        assert.equal(gate(new Float32Array(128), 2000), 'silence');
     });
 
     it('passes speech and retains a bounded trailing-silence window', () => {
         const gate = createLiveAudioActivityGate({ threshold: 0.01, hangoverMs: 500 });
         const speech = new Float32Array(128).fill(0.05);
         const silence = new Float32Array(128);
-        assert.equal(gate(speech, 1000), true);
-        assert.equal(gate(silence, 1499), true);
-        assert.equal(gate(silence, 1500), false);
+        assert.equal(gate(speech, 1000), 'speech');
+        assert.equal(gate(silence, 1499), 'hangover');
+        assert.equal(gate(silence, 1500), 'silence');
     });
 
     it('does not open for quiet background noise below the RMS threshold', () => {
         const gate = createLiveAudioActivityGate({ threshold: 0.01 });
-        assert.equal(gate(new Float32Array(128).fill(0.002), 1000), false);
+        assert.equal(gate(new Float32Array(128).fill(0.002), 1000), 'silence');
     });
 
     it('treats non-finite samples as silence', () => {
         const gate = createLiveAudioActivityGate();
-        assert.equal(gate([Number.NaN, Number.POSITIVE_INFINITY], 1000), false);
+        assert.equal(gate([Number.NaN, Number.POSITIVE_INFINITY], 1000), 'silence');
     });
 
     it('uses safe defaults for invalid gate configuration', () => {
         const gate = createLiveAudioActivityGate({ threshold: Number.NaN, hangoverMs: -1 });
-        assert.equal(gate(new Float32Array(128).fill(0.002), 1000), false);
-        assert.equal(gate(new Float32Array(128).fill(0.05), 1100), true);
-        assert.equal(gate(new Float32Array(128), 1999), true);
-        assert.equal(gate(new Float32Array(128), 2000), false);
+        assert.equal(gate(new Float32Array(128).fill(0.002), 1000), 'silence');
+        assert.equal(gate(new Float32Array(128).fill(0.05), 1100), 'speech');
+        assert.equal(gate(new Float32Array(128), 1999), 'hangover');
+        assert.equal(gate(new Float32Array(128), 2000), 'silence');
     });
 
     it('rejects empty or invalid frames without changing state', () => {
         const gate = createLiveAudioActivityGate();
-        assert.equal(gate([], 1000), false);
-        assert.equal(gate(new Float32Array(128).fill(0.1), Number.NaN), false);
-        assert.equal(gate(new Float32Array(128), 1001), false);
+        assert.equal(gate([], 1000), 'silence');
+        assert.equal(gate(new Float32Array(128).fill(0.1), Number.NaN), 'silence');
+        assert.equal(gate(new Float32Array(128), 1001), 'silence');
     });
 });
 
@@ -51,6 +51,16 @@ describe('Live audio bridge integration', () => {
     it('does not send silence frames but sends speech and its silence tail', async () => {
         const previous = new Map();
         let base64Encodes = 0;
+        class FakeRecognition {
+            constructor() {
+                this.processLocally = false;
+                this.startCalls = 0;
+                this.stopCalls = 0;
+                FakeRecognition.instance = this;
+            }
+            start() { this.startCalls += 1; }
+            stop() { this.stopCalls += 1; }
+        }
         const install = (name, value) => {
             previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
             Object.defineProperty(globalThis, name, {
@@ -93,7 +103,7 @@ describe('Live audio bridge integration', () => {
         };
 
         install('navigator', { mediaDevices: { getUserMedia: async () => stream } });
-        install('window', { AudioContext: FakeAudioContext });
+        install('window', { AudioContext: FakeAudioContext, SpeechRecognition: FakeRecognition });
         install('WebSocket', { OPEN: 1 });
         install('performance', { now: () => clock });
         const nativeBtoa = globalThis.btoa.bind(globalThis);
@@ -114,15 +124,21 @@ describe('Live audio bridge integration', () => {
             process(silence);
             assert.equal(socket.sent.length, 0);
             assert.equal(base64Encodes, 0, 'silence must be filtered before Base64 encoding');
+            assert.equal(FakeRecognition.instance.startCalls, 0, 'silence must not start local recognition');
 
             clock = 1100;
             process(speech);
+            assert.equal(FakeRecognition.instance.startCalls, 1, 'voiced audio should start local recognition');
             assert.equal(socket.sent.length, 1);
             assert.equal(socket.sent[0].action, 'audio_chunk');
             assert.equal(base64Encodes, 1, 'speech should be encoded once');
 
+            // A recognizer that ends during the silence tail must not be
+            // restarted until another genuinely voiced frame arrives.
+            FakeRecognition.instance.onend();
             clock = 1999;
             process(silence);
+            assert.equal(FakeRecognition.instance.startCalls, 1);
             assert.equal(socket.sent.length, 2);
             assert.ok(base64Encodes > 1, 'the trailing silence window should be transmitted');
             const encodesAtHangoverEnd = base64Encodes;
@@ -131,8 +147,14 @@ describe('Live audio bridge integration', () => {
             process(silence);
             assert.equal(socket.sent.length, 2);
             assert.equal(base64Encodes, encodesAtHangoverEnd, 'silence after the hangover must not be encoded');
+            assert.equal(FakeRecognition.instance.startCalls, 1, 'silence must not restart local recognition');
+
+            clock = 2100;
+            process(speech);
+            assert.equal(FakeRecognition.instance.startCalls, 2, 'new speech should restart local recognition');
 
             controller.stop();
+            assert.equal(FakeRecognition.instance.stopCalls, 1);
         } finally {
             for (const [name, descriptor] of previous) {
                 if (descriptor) Object.defineProperty(globalThis, name, descriptor);

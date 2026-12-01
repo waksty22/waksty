@@ -133,14 +133,15 @@ describe('Live audio bridge integration', () => {
             assert.equal(socket.sent[0].action, 'audio_chunk');
             assert.equal(base64Encodes, 1, 'speech should be encoded once');
 
-            // A recognizer that ends during the silence tail must not be
-            // restarted until another genuinely voiced frame arrives.
-            FakeRecognition.instance.onend();
             clock = 1999;
             process(silence);
+            assert.ok(base64Encodes > 1, 'the trailing silence window should be encoded');
+
+            // A recognizer that ends after the speech tail flushes captured
+            // audio to Gemini but must not restart during subsequent silence.
+            FakeRecognition.instance.onend();
             assert.equal(FakeRecognition.instance.startCalls, 1);
-            assert.equal(socket.sent.length, 2);
-            assert.ok(base64Encodes > 1, 'the trailing silence window should be transmitted');
+            assert.equal(socket.sent.length, 2, 'speech and trailing silence should flush on fallback');
             const encodesAtHangoverEnd = base64Encodes;
 
             clock = 2000;

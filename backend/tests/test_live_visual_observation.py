@@ -285,6 +285,9 @@ class LiveVisualObservationTests(unittest.TestCase):
         self.assertFalse(is_explicit_live_visual_question("Regarde, j'ai une question."))
         self.assertFalse(is_explicit_live_visual_question("La caméra fonctionne-t-elle ?"))
         self.assertFalse(is_explicit_live_visual_question("Décris ta journée."))
+        self.assertFalse(is_explicit_live_visual_question("Que se passe-t-il autour de toi ?"))
+        self.assertFalse(is_explicit_live_visual_question("Describe what happened yesterday."))
+        self.assertFalse(is_explicit_live_visual_question("Look around for a minute."))
         self.assertFalse(is_explicit_live_visual_question(""))
 
     def test_live_visual_analysis_has_session_frame_and_review_provenance(self):

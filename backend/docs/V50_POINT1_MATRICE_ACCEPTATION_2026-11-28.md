@@ -107,3 +107,8 @@ Aucun pourcentage n'est recalculé par ce document. Aucun changement de schéma,
 - Compléter les tests de recherche par branche de données (observations sensorielles, entités, expériences d'objets, épisodes autobiographiques, lieux et traces cognitives) afin de vérifier que le classement accentué conserve les mêmes résultats utiles sur chaque famille.
 - La fermeture du critère « rappel Live avant audio » reste bloquée tant que la transcription n'est pas disponible avant traitement fournisseur ou qu'une stratégie ciblée sûre n'est pas démontrée.
 - Les essais réels micro/caméra, la mesure de latence et la vérification des ressources restent obligatoires pour la clôture matérielle du point 1.
+
+
+- **PR #483 — documentation des preuves récentes** : référence les tests de l'échec du rappel mémoire avant audio Live (#481) et la correction du classement accentué de la recherche partagée (`47b6eb2`). La limite Hrana/libSQL réel et le rappel sémantique avant traitement audio restent explicitement ouverts.
+- **PR #484 — familles cognitives génériques** : test sur onze familles de traces cognitives. Vérifie le rappel accentué, le classement avant les distracteurs et l'isolation utilisateur. Test uniquement, SQLite en mémoire.
+- **PR #485 — couverture champ par champ** : étend la preuve à chaque champ textuel déclaré recherchable dans ces onze familles, avec distracteurs plus récents ou ayant un identifiant supérieur. Vérifie que le bon enregistrement est retrouvé et classé avant les non-correspondances. CI qualité réussie sur le SHA exact `3b55e3c9e927728698b8ee1ee111c9673814d70f`, fusion squash `5f2a44260d78791e67d9eea274e3913c67f8e4e7`. Test SQLite en mémoire ; aucune preuve d'exécution réelle Hrana/libSQL.

@@ -1,7 +1,7 @@
 'use strict';
 
 const DEFAULT_RMS_THRESHOLD = 0.008;
-const DEFAULT_HANGOVER_MS = 500;
+const DEFAULT_HANGOVER_MS = 900;
 
 /**
  * Return a stateful microphone activity gate. Active speech frames and a short

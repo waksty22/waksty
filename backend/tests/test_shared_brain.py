@@ -1082,8 +1082,12 @@ def test_query_accent_ranking_covers_all_generic_cognitive_record_families():
             db.execute(f"CREATE TABLE {table} ({', '.join(columns)})")
 
         columns = ["id", "user_id", *fields, *ordering_columns.get(table, ())]
-        for row_id, searchable_value in ((1, "Un vélo rouge"), (2, "Cuisine ancienne")):
-            values = [row_id, "creator"]
+        for row_id, user_id, searchable_value in (
+            (1, "creator", "Un vélo rouge"),
+            (2, "creator", "Cuisine ancienne"),
+            (3, "other-user", "Un vélo rouge"),
+        ):
+            values = [row_id, user_id]
             values.extend(
                 searchable_value if index == 0 else None
                 for index, _field in enumerate(fields)
@@ -1107,6 +1111,6 @@ def test_query_accent_ranking_covers_all_generic_cognitive_record_families():
             f"{table} must rank the older accent-matching record ahead "
             "of the newer or higher-ID unrelated record"
         )
-        assert snapshot[table][0]["user_id"] == "creator"
+        assert all(row["user_id"] == "creator" for row in snapshot[table])
 
     db.close()

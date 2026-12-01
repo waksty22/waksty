@@ -175,9 +175,7 @@ def test_cycle_rejects_excessively_nested_evidence_without_mutating_state(contai
     evidence = {"nested": None}
     value = None
     for _ in range(1500):
-        value = [] if container is list else {"nested": value}
-        if container is list:
-            value.append(None)
+        value = [value] if container is list else {"nested": value}
     evidence["nested"] = value
 
     with pytest.raises(ValueError, match="too deeply nested"):

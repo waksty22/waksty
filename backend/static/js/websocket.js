@@ -109,10 +109,16 @@ export function initWebSocket(url, onMessageCallback, onStateCallback) {
     return {
         send(data) {
             if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(typeof data === 'string' ? data : JSON.stringify(data));
-            } else {
-                console.warn("Impossible d'envoyer : le WebSocket n'est pas ouvert.");
+                try {
+                    ws.send(typeof data === 'string' ? data : JSON.stringify(data));
+                    return true;
+                } catch (error) {
+                    console.warn("Impossible d'envoyer : le WebSocket a changé d'état.", error);
+                    return false;
+                }
             }
+            console.warn("Impossible d'envoyer : le WebSocket n'est pas ouvert.");
+            return false;
         },
         close() {
             stopReconnect();

@@ -1,5 +1,7 @@
 'use strict';
 
+import { createLiveAudioActivityGate } from './live-audio-vad.js';
+
 let sharedAudioCtx = null;
 let nextPlayTime = 0;
 const activeAudioSources = new Set();
@@ -89,14 +91,17 @@ export async function initLiveAudioStream(socket) {
     let stopped = false;
     let pendingChunks = [];
     let pendingChars = 0;
+    let fallbackFlushPending = false;
+    let fallbackOverflowWarned = false;
+    const audioActivityGate = createLiveAudioActivityGate();
+    let socketWasOpen = socket?.readyState === WebSocket.OPEN;
     const MAX_PREFLIGHT_CHUNKS = 256;
     const MAX_PREFLIGHT_CHARS = 8_000_000;
 
     const sendChunk = (pcmData) => {
         if (!socket || socket.readyState !== WebSocket.OPEN) return false;
         try {
-            socket.send({ action: 'audio_chunk', pcm_data: pcmData });
-            return true;
+            return socket.send({ action: 'audio_chunk', pcm_data: pcmData }) !== false;
         } catch (error) {
             console.warn("Envoi audio Live impossible :", error);
             return false;
@@ -104,12 +109,19 @@ export async function initLiveAudioStream(socket) {
     };
 
     const flushPending = () => {
-        const chunks = pendingChunks;
+        for (let index = 0; index < pendingChunks.length; index++) {
+            if (!sendChunk(pendingChunks[index])) {
+                // Keep the failed chunk and everything after it for the next
+                // audio callback; never silently discard unsent microphone data.
+                pendingChunks = pendingChunks.slice(index);
+                pendingChars = pendingChunks.reduce((total, chunk) => total + chunk.length, 0);
+                fallbackFlushPending = true;
+                return false;
+            }
+        }
         pendingChunks = [];
         pendingChars = 0;
-        for (const chunk of chunks) {
-            if (!sendChunk(chunk)) return false;
-        }
+        fallbackFlushPending = false;
         return true;
     };
 
@@ -201,10 +213,10 @@ export async function initLiveAudioStream(socket) {
                     recognition.onend = () => {
                         recognitionStarted = false;
                         if (!preflightEnabled || stopped || awaitingContext) return;
-                        // No finalized transcript: send the captured audio through
-                        // the legacy VAD path rather than silently losing speech.
+                        // No finalized transcript: flush captured audio through
+                        // Gemini's VAD fallback. Wait for the next voiced frame
+                        // before restarting local recognition.
                         flushPending();
-                        startRecognition();
                     };
                 } else {
                     preflightEnabled = false;
@@ -217,12 +229,45 @@ export async function initLiveAudioStream(socket) {
         }
 
         processor.onaudioprocess = (event) => {
-            if (!socket || socket.readyState !== WebSocket.OPEN || stopped) return;
-            startRecognition();
+            if (!socket || stopped) return;
+            if (socket.readyState !== WebSocket.OPEN) {
+                socketWasOpen = false;
+                // A transcript acknowledgement can be lost when the transport
+                // drops. Do not leave local preflight waiting forever for a
+                // server event that belonged to the previous socket.
+                awaitingContext = false;
+                return;
+            }
+            if (!socketWasOpen) {
+                socketWasOpen = true;
+                awaitingContext = false;
+            }
             const input = event.inputBuffer.getChannelData(0);
+            // Filter sustained silence before recognition startup, resampling,
+            // PCM allocation and Base64 work. Keep the trailing VAD window.
+            const activity = audioActivityGate(input, performance.now());
+            if (activity === 'silence') return;
+            if (activity === 'speech') startRecognition();
             const pcm16k = resampleFloat32(input, audioCtx.sampleRate, 16000);
             if (!pcm16k.length) return;
             const encoded = floatToPcm16Base64(pcm16k);
+
+            if (fallbackFlushPending && !flushPending()) {
+                // Retry the older unsent tail before considering this frame.
+                // Keep the retry queue bounded if the socket remains broken;
+                // preserve older audio and drop only newer frames at capacity.
+                if (
+                    pendingChunks.length < MAX_PREFLIGHT_CHUNKS &&
+                    pendingChars + encoded.length <= MAX_PREFLIGHT_CHARS
+                ) {
+                    pendingChunks.push(encoded);
+                    pendingChars += encoded.length;
+                } else if (!fallbackOverflowWarned) {
+                    fallbackOverflowWarned = true;
+                    console.warn("File audio Live saturée : les nouvelles trames sont ignorées jusqu'au rétablissement de l'envoi.");
+                }
+                return;
+            }
 
             if (!preflightEnabled) {
                 sendChunk(encoded);
@@ -250,16 +295,28 @@ export async function initLiveAudioStream(socket) {
             (preflightEnabled ? " Rappel mémoire préalable activable." : " VAD direct (prétranscription indisponible).")
         );
         return {
+            handleSocketState(state) {
+                if (state === 'close') {
+                    socketWasOpen = false;
+                    // The acknowledgement may have been lost with this socket.
+                    awaitingContext = false;
+                } else if (state === 'open') {
+                    socketWasOpen = true;
+                    awaitingContext = false;
+                }
+            },
             handleServerMessage(data) {
                 if (data?.type !== 'audio_context_ready' || !awaitingContext || stopped) return;
                 awaitingContext = false;
                 flushPending();
-                startRecognition();
+                // Wait for a genuinely voiced frame before starting the next
+                // local recognition pass; server readiness alone is not speech.
             },
             stop() {
                 stopped = true;
                 pendingChunks = [];
                 pendingChars = 0;
+                fallbackFlushPending = false;
                 if (recognition) {
                     recognition.onresult = null;
                     recognition.onerror = null;

@@ -20,7 +20,11 @@ function harness(urlFactory) {
     class FakeWebSocket {
         static OPEN = 1;
         static CLOSED = 3;
-        constructor(url) { this.url = url; this.readyState = 0; sockets.push(this); }
+        constructor(url) { this.url = url; this.readyState = 0; this.sent = []; sockets.push(this); }
+        send(payload) {
+            if (this.readyState !== FakeWebSocket.OPEN) throw new Error("socket is not open");
+            this.sent.push(payload);
+        }
         close(code = 1000) {
             this.readyState = FakeWebSocket.CLOSED;
             this.onclose?.({ code });
@@ -56,6 +60,19 @@ function harness(urlFactory) {
         }
     };
 }
+
+test("reports whether the WebSocket transport accepted a send", async () => {
+    const h = harness(async () => "wss://example.test/live");
+    try {
+        await h.flush();
+        assert.equal(h.client.send({ action: "audio_chunk" }), false);
+        h.sockets[0].open();
+        assert.equal(h.client.send({ action: "audio_chunk" }), true);
+        assert.deepEqual(h.sockets[0].sent, ['{"action":"audio_chunk"}']);
+        h.sockets[0].close(1006);
+        assert.equal(h.client.send({ action: "audio_chunk" }), false);
+    } finally { h.restore(); }
+});
 
 test("retries transient ticket errors with bounded backoff and obtains a fresh ticket", async () => {
     let calls = 0;

@@ -951,6 +951,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         }, (state, detail) => {
             if (sessionGeneration !== liveStartGeneration) return;
+            liveRecorder?.handleSocketState?.(state);
             if (state === "open" && liveStatus) liveStatus.textContent = "Mode Live actif. Parle à Chappie.";
             if (state === "error") {
                 if (liveStatus) liveStatus.textContent = "Connexion Live impossible : " + (detail?.message || "ticket indisponible");

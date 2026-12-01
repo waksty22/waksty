@@ -27,8 +27,5 @@ def test_live_audio_base64_decoded_size_requires_canonical_pcm16(
 
 
 def test_live_audio_base64_size_is_computed_without_decoding():
-    payload = "AA==" * 1_000
-    # The payload is syntactically valid base64 but represents 1,000 bytes
-    # only if decoded; it is deliberately not PCM16 because of padding
-    # on every quartet, so validation rejects it without decoding.
-    assert live_audio_base64_decoded_size(payload) is None
+    payload = "AAAA" * 1_000
+    assert live_audio_base64_decoded_size(payload) == 3_000

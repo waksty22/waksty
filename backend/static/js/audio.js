@@ -239,12 +239,12 @@ export async function initLiveAudioStream(socket) {
             if (!pcm16k.length) return;
             const encoded = floatToPcm16Base64(pcm16k);
 
-            if (fallbackFlushPending) {
-                // Keep newer frames behind previously-unsent audio. Retry the
-                // ordered queue; never send a newer frame ahead of its tail.
+            if (fallbackFlushPending && !flushPending()) {
+                // Retry the older unsent tail before considering this frame.
+                // If delivery still fails, append this frame behind that tail;
+                // otherwise let normal preflight buffering handle it below.
                 pendingChunks.push(encoded);
                 pendingChars += encoded.length;
-                flushPending();
                 return;
             }
 

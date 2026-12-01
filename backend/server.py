@@ -1462,7 +1462,6 @@ class RequestBodyLimitMiddleware:
 
 _boot_import_mark("begin:fastapi_app_construction")
 app = FastAPI(
-_boot_import_mark("done:fastapi_app_construction")
     title=APP_NAME,
     version=CHAPPIE_VERSION,
     description=(
@@ -1471,6 +1470,7 @@ _boot_import_mark("done:fastapi_app_construction")
     ),
     lifespan=lifespan,
 )
+_boot_import_mark("done:fastapi_app_construction")
 
 app.add_middleware(RequestBodyLimitMiddleware, max_bytes=MAX_BODY_BYTES)
 

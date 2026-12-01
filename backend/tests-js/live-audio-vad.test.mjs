@@ -95,7 +95,8 @@ describe('Live audio bridge integration', () => {
             }
         }
 
-        const stream = { getTracks: () => [{ stop() {} }] };
+        let trackStopCalls = 0;
+        const stream = { getTracks: () => [{ stop() { trackStopCalls += 1; } }] };
         const socket = {
             readyState: 1,
             sent: [],
@@ -185,6 +186,8 @@ describe('Live audio bridge integration', () => {
 
             controller.stop();
             assert.equal(FakeRecognition.instance.stopCalls, 1);
+            assert.equal(trackStopCalls, 1, 'stopping Live must release the microphone track');
+            assert.equal(processor.onaudioprocess, null, 'stopping Live must detach the audio callback');
         } finally {
             for (const [name, descriptor] of previous) {
                 if (descriptor) Object.defineProperty(globalThis, name, descriptor);

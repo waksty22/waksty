@@ -204,10 +204,9 @@ export async function initLiveAudioStream(socket) {
                     recognition.onend = () => {
                         recognitionStarted = false;
                         if (!preflightEnabled || stopped || awaitingContext) return;
-                        // No finalized transcript: send the captured audio through
-                        // the legacy VAD path rather than silently losing speech.
-                        flushPending();
-                        startRecognition();
+                        // No finalized transcript: flush captured audio through
+                        // Gemini's VAD fallback. Wait for the next voiced frame
+                        // before restarting local recognition.
                     };
                 } else {
                     preflightEnabled = false;
@@ -221,11 +220,12 @@ export async function initLiveAudioStream(socket) {
 
         processor.onaudioprocess = (event) => {
             if (!socket || socket.readyState !== WebSocket.OPEN || stopped) return;
-            startRecognition();
             const input = event.inputBuffer.getChannelData(0);
-            // Avoid resampling, PCM allocation and Base64 work for sustained silence.
-            // Keep a short silence tail after speech so Gemini's VAD can close the turn.
-            if (!audioActivityGate(input, performance.now())) return;
+            // Filter sustained silence before recognition startup, resampling,
+            // PCM allocation and Base64 work. Keep the trailing VAD window.
+            const activity = audioActivityGate(input, performance.now());
+            if (activity === 'silence') return;
+            if (activity === 'speech') startRecognition();
             const pcm16k = resampleFloat32(input, audioCtx.sampleRate, 16000);
             if (!pcm16k.length) return;
             const encoded = floatToPcm16Base64(pcm16k);

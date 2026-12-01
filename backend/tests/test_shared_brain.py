@@ -1025,7 +1025,7 @@ def test_query_accent_matching_uses_shallow_glob_patterns_for_hrana_compatibilit
     ).fetchone()[0] == 1
     assert db.execute(
         "SELECT LOWER(?) GLOB ?",
-        ("éléphant", _accent_glob_pattern("elephant", substring=False)),
+        ("un éléphant", _accent_glob_pattern("elephant", substring=False)),
     ).fetchone()[0] == 0
     db.close()
 

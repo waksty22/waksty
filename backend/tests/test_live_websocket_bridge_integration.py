@@ -562,7 +562,7 @@ def test_websocket_bridge_refreshes_audio_memory_before_forwarding_pcm(
     run, calls, client = live_bridge
     client.incoming_payloads = [
         {"action": "audio_transcript_ready", "text": "Parle-moi du chien"},
-        {"action": "audio_chunk", "pcm_data": "cGNt"},
+        {"action": "audio_chunk", "pcm_data": "AAA="},
     ]
     refresh = {
         "clientContent": {
@@ -586,7 +586,7 @@ def test_websocket_bridge_refreshes_audio_memory_before_forwarding_pcm(
     refresh_index = provider.sent.index(refresh)
     audio_index = next(
         index for index, message in enumerate(provider.sent)
-        if message.get("realtimeInput", {}).get("audio", {}).get("data") == "cGNt"
+        if message.get("realtimeInput", {}).get("audio", {}).get("data") == "AAA="
     )
     assert refresh_index < audio_index
     assert {"type": "audio_context_ready"} in client.sent
@@ -601,7 +601,7 @@ def test_websocket_bridge_blocks_pcm_when_audio_memory_preflight_fails(
     run, _calls, client = live_bridge
     client.incoming_payloads = [
         {"action": "audio_transcript_ready", "text": "Parle-moi du chien"},
-        {"action": "audio_chunk", "pcm_data": "cGNt"},
+        {"action": "audio_chunk", "pcm_data": "AAA="},
     ]
 
     def fail_preflight(*_args, **_kwargs):
@@ -953,3 +953,28 @@ def test_live_turn_storage_failure_never_releases_uncommitted_assistant_audio(
     )
     assert any(item.get("type") == "error" for item in client.sent)
     assert "simulated completed-turn commit failure" in caplog.text
+
+
+
+def test_websocket_bridge_rejects_malformed_pcm_chunks_before_provider_relay(
+    live_bridge, monkeypatch
+):
+    run, _calls, client = live_bridge
+    monkeypatch.setattr(server, "MAX_LIVE_AUDIO_CHUNK_CHARS", 8)
+    client.incoming_payloads = [
+        {"action": "audio_chunk", "pcm_data": "AAAAAAAA"},       # 6 valid bytes
+        {"action": "audio_chunk", "pcm_data": "AA=="},            # 1 byte
+        {"action": "audio_chunk", "pcm_data": "AAAA"},            # 3 bytes
+        {"action": "audio_chunk", "pcm_data": "AB=="},             # non-canonical pad bits
+        {"action": "audio_chunk", "pcm_data": "AAA==="},           # malformed padding
+        {"action": "audio_chunk", "pcm_data": "AAAAAAAAAAA="},    # over encoded limit
+    ]
+
+    provider = run([{"serverContent": {"turnComplete": True}}])
+
+    relayed_audio = [
+        message["realtimeInput"]["audio"]["data"]
+        for message in provider.sent
+        if message.get("realtimeInput", {}).get("audio") is not None
+    ]
+    assert relayed_audio == ["AAAAAAAA"]

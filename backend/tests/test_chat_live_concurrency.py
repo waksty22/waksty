@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 
 class _ClientSocket:
     def __init__(self):
-        self.payloads = [{"action": "audio_chunk", "pcm_data": "AQID"}]
+        self.payloads = [{"action": "audio_chunk", "pcm_data": "AQI="}]
         self.sent = []
         self.accepted = False
 

@@ -1198,3 +1198,47 @@ def test_query_ranking_checks_every_searchable_field_in_generic_cognitive_tables
         ), f"{table} must rank every matching row ahead of unrelated rows"
 
     db.close()
+
+
+
+def test_query_accent_ranking_covers_each_memories_v19_searchable_field():
+    from memory.episodic_memory import init_memory_tables
+
+    db = make_db()
+    init_memory_tables(db)
+    rows = (
+        (1, "Un vélo rouge", "objet", "[]", 1, "2000-01-01"),
+        (2, "Un objet roulant", "bicyclette", "[]", 1, "2000-01-01"),
+        (3, "Un trajet à pédales", "objet", '["cycle ancien"]', 1, "2000-01-01"),
+        (4, "Cuisine ancienne", "recette", '["four"]', 5, "2026-11-30"),
+    )
+    for row_id, content, category, tags, importance, updated_at in rows:
+        db.execute(
+            """INSERT INTO memories_v19 (
+                id, user_id, content, category, tags, importance,
+                source_type, confidence, access_count, created_at, updated_at
+            ) VALUES (?, 'creator', ?, ?, ?, ?, 'taught', 0.9, 0,
+                      '2000-01-01T00:00:00+00:00', ?)""",
+            (row_id, content, category, tags, importance, updated_at),
+        )
+    db.execute(
+        """INSERT INTO memories_v19 (
+            id, user_id, content, category, tags, importance,
+            source_type, confidence, access_count, created_at, updated_at
+        ) VALUES (5, 'other-user', 'Un vélo rouge', 'objet', '[]', 5,
+                  'taught', 0.9, 0, '2026-11-30', '2026-11-30')"""
+    )
+
+    for query, expected_id in (
+        ("Parle-moi du velo", 1),
+        ("Parle-moi de la bicyclette", 2),
+        ("Parle-moi du cycle", 3),
+    ):
+        snapshot = get_shared_brain_snapshot(
+            db, "creator", limit=8, query=query
+        )
+        memories = snapshot["memories"]
+        assert memories[0]["id"] == expected_id
+        assert all(row["user_id"] == "creator" for row in memories)
+
+    db.close()

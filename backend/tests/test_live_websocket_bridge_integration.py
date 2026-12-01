@@ -177,9 +177,17 @@ def test_websocket_bridge_commits_cognitive_learning_once_after_merged_turn(live
 
     assert calls["emotions"] == [("creator", "Bonjour tout le monde")]
     assert len(calls["affective"]) == 1
-    assert calls["observations"] == [
-        ("creator", "audio", "Bonjour tout le monde", "gemini_live_transcription", {"confidence": 0.8, "metadata": {"language": "fr"}})
-    ]
+    assert len(calls["observations"]) == 1
+    observation = calls["observations"][0]
+    assert observation[:4] == (
+        "creator", "audio", "Bonjour tout le monde", "gemini_live_transcription"
+    )
+    assert observation[4]["confidence"] == 0.8
+    assert observation[4]["metadata"]["language"] == "fr"
+    # Session provenance is now required for safe audio/vision fusion.
+    session_id = observation[4]["metadata"]["session_id"]
+    assert isinstance(session_id, str) and session_id.strip()
+    assert len(session_id) <= 128
     assert calls["links"] == [("creator", "obs-1")]
     assert calls["learning"] == [("creator", "Bonjour tout le monde")]
     assert calls["conversations"] == [

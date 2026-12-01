@@ -157,6 +157,9 @@ describe('Live audio bridge integration', () => {
                 resultIndex: 0,
                 results: [{ 0: { transcript: 'bonjour' } }]
             });
+            // The browser emits onend after the final result for this
+            // non-continuous recognition session.
+            FakeRecognition.instance.onend();
             controller.handleServerMessage({ type: 'audio_context_ready' });
             assert.equal(FakeRecognition.instance.startCalls, 2, 'server readiness must not restart recognition during silence');
             clock = 2200;

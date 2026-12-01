@@ -94,6 +94,7 @@ export async function initLiveAudioStream(socket) {
     let fallbackFlushPending = false;
     let fallbackOverflowWarned = false;
     const audioActivityGate = createLiveAudioActivityGate();
+    let socketWasOpen = socket?.readyState === WebSocket.OPEN;
     const MAX_PREFLIGHT_CHUNKS = 256;
     const MAX_PREFLIGHT_CHARS = 8_000_000;
 
@@ -229,7 +230,19 @@ export async function initLiveAudioStream(socket) {
         }
 
         processor.onaudioprocess = (event) => {
-            if (!socket || socket.readyState !== WebSocket.OPEN || stopped) return;
+            if (!socket || stopped) return;
+            if (socket.readyState !== WebSocket.OPEN) {
+                socketWasOpen = false;
+                // A transcript acknowledgement can be lost when the transport
+                // drops. Do not leave local preflight waiting forever for a
+                // server event that belonged to the previous socket.
+                awaitingContext = false;
+                return;
+            }
+            if (!socketWasOpen) {
+                socketWasOpen = true;
+                awaitingContext = false;
+            }
             const input = event.inputBuffer.getChannelData(0);
             // Filter sustained silence before recognition startup, resampling,
             // PCM allocation and Base64 work. Keep the trailing VAD window.

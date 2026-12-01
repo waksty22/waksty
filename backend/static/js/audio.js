@@ -207,6 +207,7 @@ export async function initLiveAudioStream(socket) {
                         // No finalized transcript: flush captured audio through
                         // Gemini's VAD fallback. Wait for the next voiced frame
                         // before restarting local recognition.
+                        flushPending();
                     };
                 } else {
                     preflightEnabled = false;

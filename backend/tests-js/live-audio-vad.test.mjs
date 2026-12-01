@@ -99,7 +99,14 @@ describe('Live audio bridge integration', () => {
         const socket = {
             readyState: 1,
             sent: [],
-            send(payload) { this.sent.push(payload); }
+            failNextSend: false,
+            send(payload) {
+                if (this.failNextSend) {
+                    this.failNextSend = false;
+                    throw new Error('simulated transient send failure');
+                }
+                this.sent.push(payload);
+            }
         };
 
         install('navigator', { mediaDevices: { getUserMedia: async () => stream } });
@@ -138,12 +145,19 @@ describe('Live audio bridge integration', () => {
 
             // A recognizer that ends after the speech tail flushes captured
             // audio to Gemini but must not restart during subsequent silence.
+            socket.failNextSend = true;
             FakeRecognition.instance.onend();
             assert.equal(FakeRecognition.instance.startCalls, 1);
-            assert.equal(socket.sent.length, 2, 'speech and trailing silence should flush on fallback');
+            assert.equal(socket.sent.length, 0, 'a failed send must not be reported as delivered');
+
+            // The next audio callback retries the retained chunks, even though
+            // this callback contains only silence.
+            clock = 2000;
+            process(silence);
+            assert.equal(socket.sent.length, 2, 'unsent speech and tail must be retried without loss');
             const encodesAtHangoverEnd = base64Encodes;
 
-            clock = 2000;
+            clock = 2001;
             process(silence);
             assert.equal(socket.sent.length, 2);
             assert.equal(base64Encodes, encodesAtHangoverEnd, 'silence after the hangover must not be encoded');

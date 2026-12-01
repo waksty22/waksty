@@ -327,12 +327,6 @@ from diagnostics.conversation_persistence import (
 _boot_import_mark("done:diagnostics.conversation_persistence")
 
 
-_BOOT_IMPORT_STARTED = time.monotonic()
-    # Static phase names only: never include environment values or user data.
-    print(
-        f"[BOOT_DIAGNOSTIC] {stage} elapsed_seconds={time.monotonic() - _BOOT_IMPORT_STARTED:.2f}",
-        flush=True,
-    )
 
 load_dotenv(CURRENT_DIR / ".env", override=False)
 

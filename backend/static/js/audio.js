@@ -1,5 +1,7 @@
 'use strict';
 
+import { createLiveAudioActivityGate } from './live-audio-vad.js';
+
 let sharedAudioCtx = null;
 let nextPlayTime = 0;
 const activeAudioSources = new Set();
@@ -89,6 +91,7 @@ export async function initLiveAudioStream(socket) {
     let stopped = false;
     let pendingChunks = [];
     let pendingChars = 0;
+    const audioActivityGate = createLiveAudioActivityGate();
     const MAX_PREFLIGHT_CHUNKS = 256;
     const MAX_PREFLIGHT_CHARS = 8_000_000;
 
@@ -220,6 +223,9 @@ export async function initLiveAudioStream(socket) {
             if (!socket || socket.readyState !== WebSocket.OPEN || stopped) return;
             startRecognition();
             const input = event.inputBuffer.getChannelData(0);
+            // Avoid resampling, PCM allocation and Base64 work for sustained silence.
+            // Keep a short silence tail after speech so Gemini's VAD can close the turn.
+            if (!audioActivityGate(input, performance.now())) return;
             const pcm16k = resampleFloat32(input, audioCtx.sampleRate, 16000);
             if (!pcm16k.length) return;
             const encoded = floatToPcm16Base64(pcm16k);

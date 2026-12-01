@@ -112,6 +112,7 @@ from learning.live_visual_observation import (
     live_visual_frame_is_fresh,
     live_visual_observation_due,
 )
+from learning.live_audio_input import live_audio_base64_decoded_size
 from learning.object_learning import (
     init_object_learning_tables, teach_object_property, confirm_object_property, correct_object_property,
     list_known_objects, compare_known_objects, record_object_experience,
@@ -7612,7 +7613,13 @@ async def websocket_endpoint(
                         if (
                             not isinstance(pcm, str)
                             or not pcm
-                            or len(pcm) > 1_000_000
+                            or len(pcm) > MAX_LIVE_AUDIO_CHUNK_CHARS
+                        ):
+                            continue
+                        pcm_decoded_size = live_audio_base64_decoded_size(pcm)
+                        if (
+                            pcm_decoded_size is None
+                            or pcm_decoded_size > (MAX_LIVE_AUDIO_CHUNK_CHARS // 4) * 3
                         ):
                             continue
                         message = {

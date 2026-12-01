@@ -996,3 +996,53 @@ def test_snapshot_version_tracks_metacognitive_review_context():
     assert snapshot["snapshot_version"] == "35.0"
     assert "metacognitive_reviews" in snapshot
     db.close()
+
+
+
+class _NoNestedAccentSqlConnection(_TransactionCheckingConnection):
+    def execute(self, sql, parameters=()):
+        assert "REPLACE(" not in sql.upper(), (
+            "query-aware retrieval must not generate deeply nested accent SQL"
+        )
+        return super().execute(sql, parameters)
+
+
+def test_query_accent_matching_uses_shallow_glob_patterns_for_hrana_compatibility():
+    from cognition.shared_brain import _accent_glob_pattern
+
+    db = sqlite3.connect(":memory:")
+    assert db.execute(
+        "SELECT LOWER(?) GLOB ?",
+        ("Éléphant", _accent_glob_pattern("elephant")),
+    ).fetchone()[0] == 1
+    assert db.execute(
+        "SELECT LOWER(?) GLOB ?",
+        ("TRÉSOR", _accent_glob_pattern("tresor", substring=False)),
+    ).fetchone()[0] == 1
+    assert db.execute(
+        "SELECT LOWER(?) GLOB ?",
+        ("Un château ancien", _accent_glob_pattern("chateau")),
+    ).fetchone()[0] == 1
+    assert db.execute(
+        "SELECT LOWER(?) GLOB ?",
+        ("éléphant", _accent_glob_pattern("elephant", substring=False)),
+    ).fetchone()[0] == 0
+    db.close()
+
+
+def test_query_aware_snapshot_avoids_nested_replacements_and_keeps_accent_recall():
+    db = make_db()
+    db.execute(
+        "INSERT INTO personal_vocabulary VALUES "
+        "(1,'creator','trésor','objet précieux','understood',3,'validation','t0','2000-01-01')"
+    )
+
+    snapshot = get_shared_brain_snapshot(
+        _NoNestedAccentSqlConnection(db),
+        "creator",
+        limit=8,
+        query="Parle-moi du tresor",
+    )
+
+    assert snapshot["vocabulary"][0]["word"] == "trésor"
+    db.close()

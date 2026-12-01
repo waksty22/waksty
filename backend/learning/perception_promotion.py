@@ -65,7 +65,7 @@ def promote_confirmed_perception_fusion(
         raise ValueError("Ce rapprochement a déjà été transformé en apprentissage.")
 
     observations = db.execute(
-        """SELECT observation_id, modality, content, source
+        """SELECT observation_id, modality, content, source, metadata_json
            FROM sensory_observations
            WHERE user_id=? AND observation_id IN (?, ?)""",
         (user_id, candidate["audio_observation_id"], candidate["vision_observation_id"]),
@@ -75,6 +75,18 @@ def promote_confirmed_perception_fusion(
         raise ValueError("Les deux observations audio et vision ne sont plus disponibles.")
     if any(row["source"] == "live_camera_frame_received_by_server" for row in observations):
         raise ValueError("Une réception technique de caméra ne peut pas devenir un fait appris.")
+    for row in observations:
+        try:
+            metadata = json.loads(row["metadata_json"] or "{}")
+        except (TypeError, ValueError):
+            metadata = {}
+        if (
+            isinstance(metadata, dict)
+            and metadata.get("semantic_analysis_performed") is False
+        ):
+            raise ValueError(
+                "Une observation explicitement non analysée ne peut pas devenir un fait appris."
+            )
 
     original_evidence_json = candidate["evidence_json"] or "{}"
     object_id = _stable_entity_id(user_id, "object", object_label.casefold())

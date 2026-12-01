@@ -1418,3 +1418,42 @@ def test_place_memory_query_searches_all_text_fields_with_accent_and_consent():
         assert all(row["place_id"] != "denied-place" for row in places), query
 
     db.close()
+
+
+
+def test_query_recalls_accented_vocabulary_and_word_visual_associations_without_promotion():
+    db = make_db()
+    db.executescript("""
+        CREATE TABLE word_visual_associations (
+            id INTEGER PRIMARY KEY, user_id TEXT, word TEXT,
+            observation_id TEXT, evidence TEXT, created_at TEXT
+        );
+    """)
+    db.executemany(
+        "INSERT INTO personal_vocabulary VALUES (?,?,?,?,?,?,?,?,?)",
+        [
+            (1, "creator", "éléphant", "animal observé", "heard", 1,
+             "exposition confirmée", "2000-01-01", "2000-01-01"),
+            (2, "creator", "cuisine", "préparation", "known", 8,
+             "ancien", "2099-01-01", "2099-01-01"),
+            (3, "other-user", "éléphant", "privé", "known", 9,
+             "privé", "2099-01-01", "2099-01-01"),
+        ],
+    )
+    db.executemany(
+        "INSERT INTO word_visual_associations VALUES (?,?,?,?,?,?)",
+        [
+            (1, "creator", "éléphant", "vision-old", "association enseignée", "2000-01-01"),
+            (2, "other-user", "éléphant", "vision-private", "privé", "2099-01-01"),
+        ],
+    )
+
+    snapshot = get_shared_brain_snapshot(
+        db, "creator", limit=8, query="Parle-moi de elephant"
+    )
+    assert snapshot["vocabulary"][0]["word"] == "éléphant"
+    assert snapshot["vocabulary"][0]["state"] == "heard"
+    assert [row["word"] for row in snapshot["word_visual_associations"]] == ["éléphant"]
+    assert all(row["user_id"] == "creator" for row in snapshot["vocabulary"])
+    assert all(row["user_id"] == "creator" for row in snapshot["word_visual_associations"])
+    db.close()

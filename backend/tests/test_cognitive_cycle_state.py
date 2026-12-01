@@ -168,6 +168,25 @@ def test_cycle_accepts_nested_strict_json_evidence_and_normalizes_keys():
 
 
 
+@pytest.mark.parametrize("container", [list, dict])
+def test_cycle_rejects_excessively_nested_evidence_without_mutating_state(container):
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "deeply-nested-evidence")
+    evidence = {"nested": None}
+    value = None
+    for _ in range(1500):
+        value = [value] if container is list else {"nested": value}
+    evidence["nested"] = value
+
+    with pytest.raises(ValueError, match="too deeply nested"):
+        advance_cognitive_cycle(db, "creator", run["id"], "perception", evidence)
+
+    state = get_cognitive_cycle(db, "creator", run["id"])
+    assert state["current_stage"] == ""
+    assert state["events"] == []
+    db.close()
+
+
 def test_cycle_rejects_python_tuple_instead_of_json_array():
     db = _db()
     run = begin_cognitive_cycle(db, "creator", "tuple-is-not-json")

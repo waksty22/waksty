@@ -102,9 +102,10 @@ describe('Live audio bridge integration', () => {
             sent: [],
             sendAttempts: 0,
             failOnSendAttempt: 0,
+            failAllSends: false,
             send(payload) {
                 this.sendAttempts += 1;
-                if (this.sendAttempts === this.failOnSendAttempt) {
+                if (this.failAllSends || this.sendAttempts === this.failOnSendAttempt) {
                     this.failOnSendAttempt = 0;
                     throw new Error('simulated transient send failure');
                 }
@@ -185,6 +186,26 @@ describe('Live audio bridge integration', () => {
             clock = 3300;
             process(speech);
             assert.equal(FakeRecognition.instance.startCalls, 3, 'a new voiced frame may start the next recognition pass');
+
+            // Persistent transport failures must not grow the fallback queue
+            // beyond its configured 256-frame cap.
+            clock = 3400;
+            process(speech);
+            socket.failAllSends = true;
+            FakeRecognition.instance.onend();
+            const sentBeforePersistentFailure = socket.sent.length;
+            for (let frame = 0; frame < 300; frame++) {
+                clock += 10;
+                process(speech);
+            }
+            socket.failAllSends = false;
+            clock += 10;
+            process(speech);
+            assert.equal(
+                socket.sent.length - sentBeforePersistentFailure,
+                256,
+                'fallback queue must remain bounded at 256 frames during persistent send failures'
+            );
 
             controller.stop();
             assert.equal(FakeRecognition.instance.stopCalls, 1);

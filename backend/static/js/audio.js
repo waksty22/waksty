@@ -232,7 +232,7 @@ export async function initLiveAudioStream(socket) {
             const input = event.inputBuffer.getChannelData(0);
             // Retry any buffered fallback chunks as soon as the socket is writable,
             // even if this callback contains silence.
-            if (fallbackFlushPending && pendingChunks.length) flushPending();
+            if (fallbackFlushPending && pendingChunks.length && !flushPending()) return;
             // Filter sustained silence before recognition startup, resampling,
             // PCM allocation and Base64 work. Keep the trailing VAD window.
             const activity = audioActivityGate(input, performance.now());
@@ -279,6 +279,7 @@ export async function initLiveAudioStream(socket) {
                 stopped = true;
                 pendingChunks = [];
                 pendingChars = 0;
+                fallbackFlushPending = false;
                 if (recognition) {
                     recognition.onresult = null;
                     recognition.onerror = null;

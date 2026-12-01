@@ -1351,7 +1351,7 @@ def test_object_experience_query_searches_each_evidence_field_with_accent_foldin
             (1, "creator", "objet-1", "pousser", "rouler",
              "vélo rouge confirmé", "taught", 1.0, "2000-01-01", 11),
             (2, "creator", "objet-2", "observer", "immobile",
-             "aucune preuve liée", "observed", 0.2, "2099-01-01", None),
+             "aucun indice pertinent", "observed", 0.2, "2099-01-01", None),
             (3, "other-user", "objet-3", "pousser", "rouler",
              "vélo rouge confirmé", "confirmed", 1.0, "2099-01-01", 22),
         ],

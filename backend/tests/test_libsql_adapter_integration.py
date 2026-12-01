@@ -438,3 +438,62 @@ def test_adapter_rejects_reuse_after_native_close_raises():
 
     with pytest.raises(Exception, match="closed database"):
         connection.execute("SELECT 1")
+
+
+
+def test_shared_brain_snapshot_runs_on_real_local_libsql_driver(tmp_path):
+    """Exercise shared-brain retrieval and its read transaction on real libSQL."""
+    libsql = pytest.importorskip("libsql")
+    from cognition.shared_brain import get_shared_brain_snapshot
+
+    database_path = tmp_path / "shared-brain-libsql.db"
+    db = adapt_libsql_connection(libsql.connect(database=str(database_path)))
+    try:
+        db.executescript(
+            """
+            CREATE TABLE personal_vocabulary (
+                id INTEGER PRIMARY KEY, user_id TEXT, word TEXT, meaning TEXT,
+                state TEXT, exposure_count INTEGER, evidence TEXT,
+                created_at TEXT, updated_at TEXT
+            );
+            CREATE TABLE sensory_observations (
+                observation_id TEXT, user_id TEXT, modality TEXT, content TEXT,
+                source TEXT, confidence REAL, metadata_json TEXT, created_at TEXT
+            );
+            CREATE TABLE word_visual_associations (
+                id INTEGER PRIMARY KEY, user_id TEXT, word TEXT,
+                observation_id TEXT, evidence TEXT, created_at TEXT
+            );
+            """
+        )
+        db.executemany(
+            "INSERT INTO personal_vocabulary VALUES (?,?,?,?,?,?,?,?,?)",
+            [
+                (1, "creator", "éléphant", "animal", "heard", 1,
+                 "exposition", "2000-01-01", "2000-01-01"),
+                (2, "creator", "cuisine", "", "known", 5,
+                 "ancienne", "2099-01-01", "2099-01-01"),
+            ],
+        )
+        db.execute(
+            "INSERT INTO sensory_observations VALUES (?,?,?,?,?,?,?,?)",
+            ("vision-old", "creator", "vision", "Un animal gris", "camera",
+             0.5, "{}", "2000-01-01"),
+        )
+        db.execute(
+            "INSERT INTO word_visual_associations VALUES (?,?,?,?,?,?)",
+            (1, "creator", "éléphant", "vision-old", "association", "2000-01-01"),
+        )
+        db.commit()
+
+        snapshot = get_shared_brain_snapshot(
+            db, "creator", limit=8, query="Parle-moi de elephant"
+        )
+
+        assert snapshot["vocabulary"][0]["word"] == "éléphant"
+        assert snapshot["vocabulary"][0]["state"] == "heard"
+        assert snapshot["word_visual_associations"][0]["word"] == "éléphant"
+        assert snapshot["sensory_observations"][0]["observation_id"] == "vision-old"
+        assert not db.in_transaction
+    finally:
+        db.close()

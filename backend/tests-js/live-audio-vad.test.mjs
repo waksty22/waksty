@@ -129,8 +129,7 @@ describe('Live audio bridge integration', () => {
             clock = 1100;
             process(speech);
             assert.equal(FakeRecognition.instance.startCalls, 1, 'voiced audio should start local recognition');
-            assert.equal(socket.sent.length, 1);
-            assert.equal(socket.sent[0].action, 'audio_chunk');
+            assert.equal(socket.sent.length, 0, 'preflight audio remains buffered until recognition fallback');
             assert.equal(base64Encodes, 1, 'speech should be encoded once');
 
             clock = 1999;

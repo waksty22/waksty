@@ -595,6 +595,45 @@ def test_websocket_bridge_refreshes_audio_memory_before_forwarding_pcm(
     assert calls["learning"] == [("creator", "Parle-moi du chien")]
 
 
+def test_websocket_bridge_blocks_pcm_when_audio_memory_preflight_fails(
+    live_bridge, monkeypatch
+):
+    run, _calls, client = live_bridge
+    client.incoming_payloads = [
+        {"action": "audio_transcript_ready", "text": "Parle-moi du chien"},
+        {"action": "audio_chunk", "pcm_data": "cGNt"},
+    ]
+
+    def fail_preflight(*_args, **_kwargs):
+        raise RuntimeError("simulated audio memory lookup failure")
+
+    monkeypatch.setattr(
+        server, "build_live_query_brain_refresh_message", fail_preflight
+    )
+
+    provider = run([
+        {"serverContent": {"inputTranscription": {"text": "Parle-moi du chien"}}},
+        {"serverContent": {"turnComplete": True}},
+    ])
+
+    assert any(
+        item.get("type") == "error"
+        and "flux audio n'a pas été transmis" in item.get("message", "")
+        for item in client.sent
+    )
+    assert any(
+        code == server.status.WS_1011_INTERNAL_ERROR
+        for code, _reason in client.closed
+    )
+    assert not any(
+        message.get("realtimeInput", {}).get("audio")
+        for message in provider.sent
+    )
+    assert not any(
+        item.get("type") == "audio_context_ready" for item in client.sent
+    )
+
+
 def test_websocket_bridge_refreshes_persisted_brain_before_releasing_next_turn(
     live_bridge, monkeypatch
 ):

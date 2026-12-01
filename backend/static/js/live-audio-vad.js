@@ -21,7 +21,7 @@ export function createLiveAudioActivityGate({
     let activeUntil = 0;
 
     return function shouldTransmitAudioFrame(samples, nowMs) {
-        if (!samples || !samples.length || !Number.isFinite(nowMs)) return false;
+        if (!samples || !samples.length || !Number.isFinite(nowMs)) return 'silence';
 
         let sumSquares = 0;
         for (let i = 0; i < samples.length; i++) {
@@ -30,7 +30,10 @@ export function createLiveAudioActivityGate({
             sumSquares += sample * sample;
         }
         const rms = Math.sqrt(sumSquares / samples.length);
-        if (rms >= safeThreshold) activeUntil = nowMs + safeHangoverMs;
-        return nowMs < activeUntil;
+        if (rms >= safeThreshold) {
+            activeUntil = nowMs + safeHangoverMs;
+            return 'speech';
+        }
+        return nowMs < activeUntil ? 'hangover' : 'silence';
     };
 }

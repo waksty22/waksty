@@ -137,7 +137,7 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
         provider_sockets.append(fake_socket)
         ticket = server.live_ws_tickets.issue(user_id)
         fake_client = FakeClientWebSocket([
-            {"action": "audio_chunk", "pcm_data": "AQID"}
+            {"action": "audio_chunk", "pcm_data": "AQI="}
         ])
         asyncio.run(server.websocket_endpoint(fake_client, ticket=ticket))
         assert fake_client.accepted
@@ -417,8 +417,8 @@ def test_live_refreshes_shared_brain_between_turns_without_reconnecting(
     monkeypatch.setattr(server, "supervised_gemini_connection", fake_connection)
 
     fake_client = TurnGatedFakeClientWebSocket([
-        {"action": "audio_chunk", "pcm_data": "AQID"},
-        {"action": "audio_chunk", "pcm_data": "BAUG"},
+        {"action": "audio_chunk", "pcm_data": "AQI="},
+        {"action": "audio_chunk", "pcm_data": "BAU="},
     ])
     ticket = server.live_ws_tickets.issue("creator")
     asyncio.run(server.websocket_endpoint(fake_client, ticket=ticket))
@@ -890,7 +890,7 @@ def test_live_audio_can_search_older_shared_sensory_observations_via_read_only_t
 
     monkeypatch.setattr(server, "supervised_gemini_connection", fake_connection)
     fake_client = FakeClientWebSocket([
-        {"action": "audio_chunk", "pcm_data": "AQID"},
+        {"action": "audio_chunk", "pcm_data": "AQI="},
     ])
     ticket = server.live_ws_tickets.issue("creator")
     asyncio.run(server.websocket_endpoint(fake_client, ticket=ticket))
@@ -1404,7 +1404,7 @@ server.init_db()
 
 class ClientSocket:
     def __init__(self):
-        self.payloads = [{"action": "audio_chunk", "pcm_data": "AQID"}]
+        self.payloads = [{"action": "audio_chunk", "pcm_data": "AQI="}]
         self.sent = []
         self.accepted = False
 
@@ -1570,7 +1570,7 @@ def test_live_confirmed_audio_transcript_persists_its_session_provenance(
 
     monkeypatch.setattr(server, "supervised_gemini_connection", fake_connection)
     fake_client = FakeClientWebSocket([
-        {"action": "audio_chunk", "pcm_data": "AQID"}
+        {"action": "audio_chunk", "pcm_data": "AQI="}
     ])
     ticket = server.live_ws_tickets.issue("creator")
     asyncio.run(server.websocket_endpoint(fake_client, ticket=ticket))

@@ -1114,3 +1114,87 @@ def test_query_accent_ranking_covers_all_generic_cognitive_record_families():
         assert all(row["user_id"] == "creator" for row in snapshot[table])
 
     db.close()
+
+
+def test_query_ranking_checks_every_searchable_field_in_generic_cognitive_tables():
+    db = make_db()
+    searchable_fields = {
+        "object_properties": ("object_id", "property_key", "property_value", "evidence"),
+        "causal_observations": ("event", "context", "outcome", "evidence"),
+        "causal_hypotheses": ("statement", "predicted_effect", "status"),
+        "causal_experiments": ("procedure", "prediction", "result", "evaluation", "status"),
+        "imitation_examples": ("behavior", "context", "evidence", "status"),
+        "imitation_attempts": ("result", "evidence"),
+        "decision_journal": (
+            "question", "chosen_option", "reasons", "outcome",
+            "options_json", "evidence_json",
+        ),
+        "preference_evidence": ("domain", "preference", "evidence", "basis"),
+        "skills": ("skill_name", "evidence"),
+        "competency_tests": ("test_name", "details"),
+        "affective_history": ("source", "event_label", "state_json"),
+    }
+    timestamp_columns = {
+        "object_properties": "updated_at",
+        "skills": "updated_at",
+        "competency_tests": "tested_at",
+    }
+
+    expected_ids = {}
+    unrelated_ids = {}
+    for table, fields in searchable_fields.items():
+        if table != "skills":
+            columns = ["id INTEGER", "user_id TEXT"]
+            columns.extend(f"{field} TEXT" for field in fields)
+            timestamp = timestamp_columns.get(table)
+            if timestamp:
+                columns.append(f"{timestamp} TEXT")
+            db.execute(f"CREATE TABLE {table} ({', '.join(columns)})")
+
+        inserted_expected = []
+        inserted_unrelated = []
+        for index, field in enumerate(fields, start=1):
+            for row_id, value, target in (
+                (index, "Un vélo rouge", True),
+                (100 + index, "Un paysage calme", False),
+            ):
+                values = [row_id, "creator"]
+                values.extend(
+                    value if column == field else None for column in fields
+                )
+                timestamp = timestamp_columns.get(table)
+                if timestamp:
+                    values.append(
+                        "2000-01-01" if target else "2026-11-30"
+                    )
+                columns = ["id", "user_id", *fields]
+                if timestamp:
+                    columns.append(timestamp)
+                placeholders = ",".join("?" for _ in columns)
+                db.execute(
+                    f"INSERT INTO {table} ({','.join(columns)}) "
+                    f"VALUES ({placeholders})",
+                    values,
+                )
+                (inserted_expected if target else inserted_unrelated).append(row_id)
+
+        expected_ids[table] = set(inserted_expected)
+        unrelated_ids[table] = set(inserted_unrelated)
+
+    snapshot = get_shared_brain_snapshot(
+        db, "creator", limit=64, query="Parle-moi du velo rouge"
+    )
+
+    for table in searchable_fields:
+        rows = snapshot[table]
+        actual_ids = [row["id"] for row in rows]
+        assert expected_ids[table].issubset(actual_ids), (
+            f"{table} must match every declared searchable column"
+        )
+        assert all(
+            actual_ids.index(row_id) < actual_ids.index(unrelated_id)
+            for row_id in expected_ids[table]
+            for unrelated_id in unrelated_ids[table]
+        ), f"{table} must rank every matching row ahead of unrelated rows"
+
+    db.close()

@@ -119,3 +119,10 @@ Aucun pourcentage n'est recalculé par ce document. Aucun changement de schéma,
 - **PR #489 — monde et relations** : vérifie le classement du type d'entité `compagnon` et du prédicat `protège` avec requête sans accent, malgré des distracteurs plus récents, et l'isolation utilisateur. CI réussie sur le SHA exact `e9df50fffec8a04c5d5eb00f210e061e885636de`, fusion squash `a194a67171e7db4ae1d24ff7e10626c0e55be68b`.
 
 Ces trois PR ajoutent des tests sur SQLite isolée. Elles ne démontrent ni l'exécution distante Hrana/libSQL ni la qualité de rappel avec un fournisseur réel.
+
+- **PR #491 — expériences d'objets** : tests de rappel des champs des expériences d'objets, avec accentuation et distracteurs indépendants de la requête ; CI complète réussie et fusionnée dans `main`.
+- **PR #493 — souvenirs de lieux** : tests de rappel des champs des souvenirs de lieux, pertinence et consentement spatial ; CI complète réussie et fusionnée dans `main`.
+- **PR #496 — nettoyage du rappel spatial** : suppression d'un second bloc `elif table == "place_memories"` identique et inaccessible. Le bloc actif et ses filtres de consentement sont conservés sans changement. CI complète réussie sur le SHA exact `650f1dbeb3e82e074264de64b3f50ee8c86795b9`, fusion squash `bbd05bc25a51a865bcd4f626698d25ea45682c67`.
+- **PR #497 — vocabulaire et association visuelle** : recherche accentuée `elephant` → `éléphant`, priorité du résultat pertinent malgré un distracteur plus récent, maintien de l'état `heard` (le rappel ne prouve pas la compréhension) et isolation utilisateur pour le vocabulaire et les associations visuelles. CI complète réussie sur le SHA exact `8d153dcc92824ae12105deea342f2cffe732a91b`, fusion squash `f092793e620834996504477e9c98b7c5ee96d6d3`.
+
+Ces preuves supplémentaires couvrent des chemins de recherche sur SQLite isolée. Elles ne remplacent pas la validation d'intégration Hrana/libSQL réelle, ni les essais matériels micro/caméra.

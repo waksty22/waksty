@@ -107,12 +107,17 @@ export async function initLiveAudioStream(socket) {
     };
 
     const flushPending = () => {
-        const chunks = pendingChunks;
+        for (let index = 0; index < pendingChunks.length; index++) {
+            if (!sendChunk(pendingChunks[index])) {
+                // Keep the failed chunk and everything after it for the next
+                // audio callback; never silently discard unsent microphone data.
+                pendingChunks = pendingChunks.slice(index);
+                pendingChars = pendingChunks.reduce((total, chunk) => total + chunk.length, 0);
+                return false;
+            }
+        }
         pendingChunks = [];
         pendingChars = 0;
-        for (const chunk of chunks) {
-            if (!sendChunk(chunk)) return false;
-        }
         return true;
     };
 
@@ -222,6 +227,9 @@ export async function initLiveAudioStream(socket) {
         processor.onaudioprocess = (event) => {
             if (!socket || socket.readyState !== WebSocket.OPEN || stopped) return;
             const input = event.inputBuffer.getChannelData(0);
+            // Retry any buffered fallback chunks as soon as the socket is writable,
+            // even if this callback contains silence.
+            if (pendingChunks.length) flushPending();
             // Filter sustained silence before recognition startup, resampling,
             // PCM allocation and Base64 work. Keep the trailing VAD window.
             const activity = audioActivityGate(input, performance.now());

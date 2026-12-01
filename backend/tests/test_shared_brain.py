@@ -1046,3 +1046,71 @@ def test_query_aware_snapshot_avoids_nested_replacements_and_keeps_accent_recall
 
     assert snapshot["vocabulary"][0]["word"] == "trésor"
     db.close()
+
+
+def test_query_accent_ranking_covers_all_generic_cognitive_record_families():
+    db = make_db()
+    searchable_fields = {
+        "object_properties": ("object_id", "property_key", "property_value", "evidence"),
+        "causal_observations": ("event", "context", "outcome", "evidence"),
+        "causal_hypotheses": ("statement", "predicted_effect", "status"),
+        "causal_experiments": ("procedure", "prediction", "result", "evaluation", "status"),
+        "imitation_examples": ("behavior", "context", "evidence", "status"),
+        "imitation_attempts": ("result", "evidence"),
+        "decision_journal": (
+            "question", "chosen_option", "reasons", "outcome",
+            "options_json", "evidence_json",
+        ),
+        "preference_evidence": ("domain", "preference", "evidence", "basis"),
+        "skills": ("skill_name", "evidence"),
+        "competency_tests": ("test_name", "details"),
+        "affective_history": ("source", "event_label", "state_json"),
+    }
+    ordering_columns = {
+        "object_properties": ("updated_at",),
+        "skills": ("updated_at",),
+        "competency_tests": ("tested_at",),
+    }
+
+    for table, fields in searchable_fields.items():
+        if table != "skills":
+            columns = ["id INTEGER", "user_id TEXT"]
+            columns.extend(f"{field} TEXT" for field in fields)
+            columns.extend(
+                f"{field} TEXT" for field in ordering_columns.get(table, ())
+            )
+            db.execute(f"CREATE TABLE {table} ({', '.join(columns)})")
+
+        columns = ["id", "user_id", *fields, *ordering_columns.get(table, ())]
+        for row_id, user_id, searchable_value in (
+            (1, "creator", "Un vélo rouge"),
+            (2, "creator", "Cuisine ancienne"),
+            (3, "other-user", "Un vélo rouge"),
+        ):
+            values = [row_id, user_id]
+            values.extend(
+                searchable_value if index == 0 else None
+                for index, _field in enumerate(fields)
+            )
+            if table in {"object_properties", "skills"}:
+                values.append("2000-01-01" if row_id == 1 else "2026-11-30")
+            elif table == "competency_tests":
+                values.append("2000-01-01" if row_id == 1 else "2026-11-30")
+            placeholders = ",".join("?" for _ in columns)
+            db.execute(
+                f"INSERT INTO {table} ({','.join(columns)}) VALUES ({placeholders})",
+                values,
+            )
+
+    snapshot = get_shared_brain_snapshot(
+        db, "creator", limit=8, query="Parle-moi du velo rouge"
+    )
+
+    for table in searchable_fields:
+        assert snapshot[table][0]["id"] == 1, (
+            f"{table} must rank the older accent-matching record ahead "
+            "of the newer or higher-ID unrelated record"
+        )
+        assert all(row["user_id"] == "creator" for row in snapshot[table])
+
+    db.close()

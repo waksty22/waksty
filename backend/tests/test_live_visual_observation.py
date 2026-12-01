@@ -277,9 +277,14 @@ class LiveVisualObservationTests(unittest.TestCase):
     def test_live_visual_question_requires_explicit_visual_intent(self):
         self.assertTrue(is_explicit_live_visual_question("Que vois-tu ?"))
         self.assertTrue(is_explicit_live_visual_question("Décris-moi cette image."))
+        self.assertTrue(is_explicit_live_visual_question("Regarde cette photo."))
+        self.assertTrue(is_explicit_live_visual_question("Que voit la caméra ?"))
         self.assertTrue(is_explicit_live_visual_question("What do you see?"))
         self.assertFalse(is_explicit_live_visual_question("Bonjour Chappie."))
         self.assertFalse(is_explicit_live_visual_question("Comment vas-tu ?"))
+        self.assertFalse(is_explicit_live_visual_question("Regarde, j'ai une question."))
+        self.assertFalse(is_explicit_live_visual_question("La caméra fonctionne-t-elle ?"))
+        self.assertFalse(is_explicit_live_visual_question("Décris ta journée."))
         self.assertFalse(is_explicit_live_visual_question(""))
 
     def test_live_visual_analysis_has_session_frame_and_review_provenance(self):

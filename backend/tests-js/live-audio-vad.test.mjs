@@ -195,9 +195,11 @@ describe('Live audio bridge integration', () => {
             });
             FakeRecognition.instance.onend();
             socket.readyState = 3;
+            controller.handleSocketState('close');
             clock = 3350;
             process(speech);
             socket.readyState = 1;
+            controller.handleSocketState('open');
             clock = 3360;
             process(speech);
             assert.equal(

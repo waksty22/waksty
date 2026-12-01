@@ -50,6 +50,7 @@ import { initLiveAudioStream } from '../static/js/audio.js';
 describe('Live audio bridge integration', () => {
     it('does not send silence frames but sends speech and its silence tail', async () => {
         const previous = new Map();
+        let base64Encodes = 0;
         const install = (name, value) => {
             previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
             Object.defineProperty(globalThis, name, {
@@ -95,6 +96,10 @@ describe('Live audio bridge integration', () => {
         install('window', { AudioContext: FakeAudioContext });
         install('WebSocket', { OPEN: 1 });
         install('performance', { now: () => clock });
+        install('btoa', value => {
+            base64Encodes += 1;
+            return globalThis.Buffer.from(value, 'binary').toString('base64');
+        });
 
         try {
             const controller = await initLiveAudioStream(socket);
@@ -107,19 +112,24 @@ describe('Live audio bridge integration', () => {
 
             process(silence);
             assert.equal(socket.sent.length, 0);
+            assert.equal(base64Encodes, 0, 'silence must be filtered before Base64 encoding');
 
             clock = 1100;
             process(speech);
             assert.equal(socket.sent.length, 1);
             assert.equal(socket.sent[0].action, 'audio_chunk');
+            assert.equal(base64Encodes, 1, 'speech should be encoded once');
 
             clock = 1999;
             process(silence);
             assert.equal(socket.sent.length, 2);
+            assert.ok(base64Encodes > 1, 'the trailing silence window should be transmitted');
+            const encodesAtHangoverEnd = base64Encodes;
 
             clock = 2000;
             process(silence);
             assert.equal(socket.sent.length, 2);
+            assert.equal(base64Encodes, encodesAtHangoverEnd, 'silence after the hangover must not be encoded');
 
             controller.stop();
         } finally {

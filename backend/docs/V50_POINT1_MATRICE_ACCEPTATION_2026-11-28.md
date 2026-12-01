@@ -104,7 +104,7 @@ Aucun pourcentage n'est recalculé par ce document. Aucun changement de schéma,
 ### Vérifications restantes liées à ces changements
 
 - Ajouter une validation d'intégration sur un environnement Hrana/libSQL de test isolé avant de considérer la compatibilité distante de la recherche mémoire comme démontrée. Ne jamais utiliser la base Turso de production pour ce test.
-- Compléter les tests de recherche par branche de données (observations sensorielles, entités, expériences d'objets, épisodes autobiographiques, lieux et traces cognitives) afin de vérifier que le classement accentué conserve les mêmes résultats utiles sur chaque famille.
+- Les tests de recherche couvrent maintenant les familles cognitives génériques et leurs champs (#484–#486), les souvenirs autobiographiques V19 (#487), les associations sensorielles (#488) ainsi que les types d'entités et prédicats de relations (#489). Restent à prouver les chemins non couverts par ces tests et l'exécution sur Hrana/libSQL réel.
 - La fermeture du critère « rappel Live avant audio » reste bloquée tant que la transcription n'est pas disponible avant traitement fournisseur ou qu'une stratégie ciblée sûre n'est pas démontrée.
 - Les essais réels micro/caméra, la mesure de latence et la vérification des ressources restent obligatoires pour la clôture matérielle du point 1.
 
@@ -112,3 +112,10 @@ Aucun pourcentage n'est recalculé par ce document. Aucun changement de schéma,
 - **PR #483 — documentation des preuves récentes** : référence les tests de l'échec du rappel mémoire avant audio Live (#481) et la correction du classement accentué de la recherche partagée (`47b6eb2`). La limite Hrana/libSQL réel et le rappel sémantique avant traitement audio restent explicitement ouverts.
 - **PR #484 — familles cognitives génériques** : test sur onze familles de traces cognitives. Vérifie le rappel accentué, le classement avant les distracteurs et l'isolation utilisateur. Test uniquement, SQLite en mémoire.
 - **PR #485 — couverture champ par champ** : étend la preuve à chaque champ textuel déclaré recherchable dans ces onze familles, avec distracteurs plus récents ou ayant un identifiant supérieur. Vérifie que le bon enregistrement est retrouvé et classé avant les non-correspondances. CI qualité réussie sur le SHA exact `3b55e3c9e927728698b8ee1ee111c9673814d70f`, fusion squash `5f2a44260d78791e67d9eea274e3913c67f8e4e7`. Test SQLite en mémoire ; aucune preuve d'exécution réelle Hrana/libSQL.
+
+
+- **PR #487 — souvenirs autobiographiques V19** : tests de recherche accentuée dans le contenu, la catégorie et les tags, avec classement avant un distracteur plus récent et isolation utilisateur. CI réussie sur le SHA exact `841e257f1f3477fa9f879a000b5f4f2682cea9a8`, fusion squash `fda8fce0f39520bdfd5b45049a92a00468c866f7`.
+- **PR #488 — associations sensorielles** : vérifie que la recherche accentuée retrouve d'abord l'observation liée à l'association lexicale, même si une observation récente contient le terme, et exclut les données d'un autre utilisateur. CI réussie sur le SHA exact `b0f0f86d6536897b3b622b4a4ca960dd540928ab`, fusion squash `f2c4bd87389325f4ab75185bf62948e0fd87b283`.
+- **PR #489 — monde et relations** : vérifie le classement du type d'entité `compagnon` et du prédicat `protège` avec requête sans accent, malgré des distracteurs plus récents, et l'isolation utilisateur. CI réussie sur le SHA exact `e9df50fffec8a04c5d5eb00f210e061e885636de`, fusion squash `a194a67171e7db4ae1d24ff7e10626c0e55be68b`.
+
+Ces trois PR ajoutent des tests sur SQLite isolée. Elles ne démontrent ni l'exécution distante Hrana/libSQL ni la qualité de rappel avec un fournisseur réel.

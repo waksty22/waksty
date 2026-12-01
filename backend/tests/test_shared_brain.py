@@ -1208,8 +1208,8 @@ def test_query_accent_ranking_covers_each_memories_v19_searchable_field():
     init_memory_tables(db)
     rows = (
         (1, "Un vélo rouge", "objet", "[]", 1, "2000-01-01"),
-        (2, "Un moyen de transport", "bicyclette", "[]", 1, "2000-01-01"),
-        (3, "Un moyen de transport", "objet", '["cycle ancien"]', 1, "2000-01-01"),
+        (2, "Un objet roulant", "bicyclette", "[]", 1, "2000-01-01"),
+        (3, "Un trajet à pédales", "objet", '["cycle ancien"]', 1, "2000-01-01"),
         (4, "Cuisine ancienne", "recette", '["four"]', 5, "2026-11-30"),
     )
     for row_id, content, category, tags, importance, updated_at in rows:

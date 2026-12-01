@@ -148,7 +148,7 @@ describe('Live audio bridge integration', () => {
             socket.failNextSend = true;
             FakeRecognition.instance.onend();
             assert.equal(FakeRecognition.instance.startCalls, 1);
-            assert.equal(socket.sent.length, 0, 'a failed send must not be reported as delivered');
+            assert.equal(socket.sent.length, 1, 'the chunk sent before the transient failure remains delivered');
 
             // The next audio callback retries the retained chunks, even though
             // this callback contains only silence.

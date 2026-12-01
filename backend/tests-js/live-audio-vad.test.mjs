@@ -23,6 +23,19 @@ describe('Live microphone activity gate', () => {
         assert.equal(gate(new Float32Array(128).fill(0.002), 1000), false);
     });
 
+    it('treats non-finite samples as silence', () => {
+        const gate = createLiveAudioActivityGate();
+        assert.equal(gate([Number.NaN, Number.POSITIVE_INFINITY], 1000), false);
+    });
+
+    it('uses safe defaults for invalid gate configuration', () => {
+        const gate = createLiveAudioActivityGate({ threshold: Number.NaN, hangoverMs: -1 });
+        assert.equal(gate(new Float32Array(128).fill(0.002), 1000), false);
+        assert.equal(gate(new Float32Array(128).fill(0.05), 1100), true);
+        assert.equal(gate(new Float32Array(128), 1599), true);
+        assert.equal(gate(new Float32Array(128), 1600), false);
+    });
+
     it('rejects empty or invalid frames without changing state', () => {
         const gate = createLiveAudioActivityGate();
         assert.equal(gate([], 1000), false);

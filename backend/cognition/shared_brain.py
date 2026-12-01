@@ -614,7 +614,17 @@ def _consistent_read_snapshot(db: sqlite3.Connection) -> Iterator[None]:
         raise
     else:
         if owns_transaction:
-            db.commit()
+            try:
+                db.commit()
+            except BaseException:
+                # A failed remote/local commit must not leave a read
+                # transaction attached to a connection that may be reused.
+                try:
+                    db.rollback()
+                except Exception:
+                    # Preserve the original commit failure.
+                    pass
+                raise
 
 
 def get_shared_brain_snapshot(

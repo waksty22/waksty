@@ -1457,3 +1457,41 @@ def test_query_recalls_accented_vocabulary_and_word_visual_associations_without_
     assert all(row["user_id"] == "creator" for row in snapshot["vocabulary"])
     assert all(row["user_id"] == "creator" for row in snapshot["word_visual_associations"])
     db.close()
+
+
+def test_snapshot_rolls_back_when_owned_read_commit_fails():
+    from cognition.shared_brain import _consistent_read_snapshot
+
+    db = make_db()
+
+    class CommitFailingConnection:
+        def __init__(self, connection):
+            self.connection = connection
+            self.rollback_called = False
+
+        @property
+        def in_transaction(self):
+            return self.connection.in_transaction
+
+        def execute(self, sql, parameters=()):
+            return self.connection.execute(sql, parameters)
+
+        def commit(self):
+            raise sqlite3.OperationalError("simulated read commit failure")
+
+        def rollback(self):
+            self.rollback_called = True
+            return self.connection.rollback()
+
+    checked = CommitFailingConnection(db)
+    try:
+        with _consistent_read_snapshot(checked):
+            pass
+    except sqlite3.OperationalError as exc:
+        assert "simulated read commit failure" in str(exc)
+    else:
+        raise AssertionError("A failed snapshot commit must remain visible")
+
+    assert checked.rollback_called is True
+    assert not db.in_transaction
+    db.close()

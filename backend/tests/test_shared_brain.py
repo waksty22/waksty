@@ -1276,3 +1276,43 @@ def test_query_accent_ranking_prefers_linked_sensory_word_associations():
     assert observations[0]["observation_id"] == "linked-old"
     assert all(row["user_id"] == "creator" for row in observations)
     db.close()
+
+def test_query_ranks_world_entity_type_and_relation_predicate_with_accent_folding():
+    db = make_db()
+    db.executescript("""
+        CREATE TABLE world_entities (
+            id TEXT PRIMARY KEY, user_id TEXT, entity_type TEXT,
+            properties_json TEXT, source_type TEXT, confidence REAL,
+            last_observed_at TEXT
+        );
+        CREATE TABLE world_relations (
+            id INTEGER PRIMARY KEY, user_id TEXT, subject_id TEXT,
+            predicate TEXT, object_id TEXT, source_type TEXT,
+            confidence REAL, updated_at TEXT
+        );
+    """)
+    db.execute(
+        "INSERT INTO world_entities VALUES "
+        "('companion-old','creator','compagnon','{}','taught',1.0,'2000-01-01'),"
+        "('unrelated-new','creator','objet','{}','observed',0.2,'2099-01-01'),"
+        "('private-match','alice','compagnon','{}','confirmed',1.0,'2099-01-01')"
+    )
+    db.execute(
+        "INSERT INTO world_relations VALUES "
+        "(1,'creator','companion-old','protège','creator','taught',1.0,'2000-01-01'),"
+        "(2,'creator','unrelated-new','près_de','maison','observed',0.2,'2099-01-01'),"
+        "(3,'alice','private-match','protège','alice','confirmed',1.0,'2099-01-01')"
+    )
+
+    entity_snapshot = get_shared_brain_snapshot(
+        db, "creator", limit=8, query="Parle-moi du compagnon"
+    )
+    relation_snapshot = get_shared_brain_snapshot(
+        db, "creator", limit=8, query="Qui protege qui ?"
+    )
+
+    assert entity_snapshot["world_entities"][0]["id"] == "companion-old"
+    assert relation_snapshot["world_relations"][0]["id"] == 1
+    assert all(row["user_id"] == "creator" for row in entity_snapshot["world_entities"])
+    assert all(row["user_id"] == "creator" for row in relation_snapshot["world_relations"])
+    db.close()

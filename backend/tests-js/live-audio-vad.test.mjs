@@ -153,6 +153,19 @@ describe('Live audio bridge integration', () => {
             process(speech);
             assert.equal(FakeRecognition.instance.startCalls, 2, 'new speech should restart local recognition');
 
+            FakeRecognition.instance.onresult({
+                resultIndex: 0,
+                results: [{ 0: { transcript: 'bonjour' } }]
+            });
+            controller.handleServerMessage({ type: 'audio_context_ready' });
+            assert.equal(FakeRecognition.instance.startCalls, 2, 'server readiness must not restart recognition during silence');
+            clock = 2200;
+            process(silence);
+            assert.equal(FakeRecognition.instance.startCalls, 2, 'silence after server readiness must stay gated');
+            clock = 2300;
+            process(speech);
+            assert.equal(FakeRecognition.instance.startCalls, 3, 'a new voiced frame may start the next recognition pass');
+
             controller.stop();
             assert.equal(FakeRecognition.instance.stopCalls, 1);
         } finally {

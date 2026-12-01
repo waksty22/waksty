@@ -78,7 +78,10 @@ def _json_object(value: Any) -> str:
 
     # Keep deliberate validation errors (including invalid Unicode) distinct
     # from serializer failures so callers receive the actionable reason.
-    validate(value)
+    try:
+        validate(value)
+    except RecursionError as exc:
+        raise ValueError("Evidence object is too deeply nested.") from exc
     try:
         encoded = json.dumps(
             value, ensure_ascii=False, sort_keys=True,

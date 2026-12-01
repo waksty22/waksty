@@ -100,10 +100,12 @@ describe('Live audio bridge integration', () => {
         const socket = {
             readyState: 1,
             sent: [],
-            failNextSend: false,
+            sendAttempts: 0,
+            failOnSendAttempt: 0,
             send(payload) {
-                if (this.failNextSend) {
-                    this.failNextSend = false;
+                this.sendAttempts += 1;
+                if (this.sendAttempts === this.failOnSendAttempt) {
+                    this.failOnSendAttempt = 0;
                     throw new Error('simulated transient send failure');
                 }
                 this.sent.push(payload);
@@ -146,16 +148,16 @@ describe('Live audio bridge integration', () => {
 
             // A recognizer that ends after the speech tail flushes captured
             // audio to Gemini but must not restart during subsequent silence.
-            socket.failNextSend = true;
+            socket.failOnSendAttempt = socket.sendAttempts + 2;
             FakeRecognition.instance.onend();
             assert.equal(FakeRecognition.instance.startCalls, 1);
-            assert.equal(socket.sent.length, 0, 'a failed fallback flush must retain every unsent chunk');
+            assert.equal(socket.sent.length, 1, 'the first chunk should stay delivered when the second send fails');
 
             // The next audio callback retries the retained chunks, even though
             // this callback contains only silence.
             clock = 2000;
             process(silence);
-            assert.equal(socket.sent.length, 2, 'unsent speech and tail must be retried without loss');
+            assert.equal(socket.sent.length, 2, 'only the unsent tail should be retried without loss or duplication');
             const encodesAtHangoverEnd = base64Encodes;
 
             clock = 2001;

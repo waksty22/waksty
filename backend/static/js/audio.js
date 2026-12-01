@@ -92,6 +92,7 @@ export async function initLiveAudioStream(socket) {
     let pendingChunks = [];
     let pendingChars = 0;
     let fallbackFlushPending = false;
+    let fallbackOverflowWarned = false;
     const audioActivityGate = createLiveAudioActivityGate();
     const MAX_PREFLIGHT_CHUNKS = 256;
     const MAX_PREFLIGHT_CHARS = 8_000_000;
@@ -241,10 +242,18 @@ export async function initLiveAudioStream(socket) {
 
             if (fallbackFlushPending && !flushPending()) {
                 // Retry the older unsent tail before considering this frame.
-                // If delivery still fails, append this frame behind that tail;
-                // otherwise let normal preflight buffering handle it below.
-                pendingChunks.push(encoded);
-                pendingChars += encoded.length;
+                // Keep the retry queue bounded if the socket remains broken;
+                // preserve older audio and drop only newer frames at capacity.
+                if (
+                    pendingChunks.length < MAX_PREFLIGHT_CHUNKS &&
+                    pendingChars + encoded.length <= MAX_PREFLIGHT_CHARS
+                ) {
+                    pendingChunks.push(encoded);
+                    pendingChars += encoded.length;
+                } else if (!fallbackOverflowWarned) {
+                    fallbackOverflowWarned = true;
+                    console.warn("File audio Live saturée : les nouvelles trames sont ignorées jusqu'au rétablissement de l'envoi.");
+                }
                 return;
             }
 

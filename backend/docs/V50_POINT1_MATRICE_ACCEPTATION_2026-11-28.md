@@ -93,3 +93,17 @@ Ces preuves ferment des sous-critères précis. Elles ne démontrent pas encore 
 Le point 1 ne passe à 100 % que si chaque ligne est soit validée par un test automatisé pertinent, soit couverte par un essai réel documenté lorsque le matériel ou le fournisseur est indispensable. Les mécanismes « présents » ne suffisent pas à eux seuls. Les éléments « partiels » ou « à construire » restent bloquants.
 
 Aucun pourcentage n'est recalculé par ce document. Aucun changement de schéma, de mémoire de production, de configuration Render ou de service externe n'est autorisé par cette matrice.
+
+
+## Compléments de preuves — 1er décembre 2026
+
+- **PR #480 — actualisation de la matrice** : cette mise à jour documentaire référence les preuves des PR #475 à #479. La CI de la PR a réussi avant fusion. Elle ne constitue pas un essai matériel.
+- **PR #481 — échec du rappel mémoire avant audio Live** : le test d'intégration passe par le véritable handler WebSocket et un fournisseur simulé. Si le rappel mémoire échoue avant le flux audio, Chappie renvoie une erreur explicite, ferme proprement la connexion, n'envoie aucun PCM au fournisseur et ne déclare pas le contexte audio prêt. La CI qualité et la suite backend ont réussi sur le SHA exact de la PR avant fusion. Cette preuve couvre l'échec du rappel ; elle ne démontre pas encore un rappel sémantique ciblé avant traitement audio.
+- **Commit `47b6eb29d5ed4e5883ace18527f8a2229dce8530` — recherche mémoire partagée compatible Hrana** : remplace les expressions SQL imbriquées de normalisation des accents par des motifs GLOB bornés, tout en conservant la recherche accentuée exacte et par sous-chaîne. Les tests ajoutés couvrent notamment « elephant/éléphant », « tresor/trésor », la recherche par sous-chaîne et le refus d'une correspondance exacte partielle. Le test vérifie également que la requête générée ne contient plus de REPLACE() imbriqués. **Limite** : ces tests s'exécutent sur SQLite isolée ; ils ne constituent pas encore une preuve d'exécution sur un service Hrana/libSQL réel.
+
+### Vérifications restantes liées à ces changements
+
+- Ajouter une validation d'intégration sur un environnement Hrana/libSQL de test isolé avant de considérer la compatibilité distante de la recherche mémoire comme démontrée. Ne jamais utiliser la base Turso de production pour ce test.
+- Compléter les tests de recherche par branche de données (observations sensorielles, entités, expériences d'objets, épisodes autobiographiques, lieux et traces cognitives) afin de vérifier que le classement accentué conserve les mêmes résultats utiles sur chaque famille.
+- La fermeture du critère « rappel Live avant audio » reste bloquée tant que la transcription n'est pas disponible avant traitement fournisseur ou qu'une stratégie ciblée sûre n'est pas démontrée.
+- Les essais réels micro/caméra, la mesure de latence et la vérification des ressources restent obligatoires pour la clôture matérielle du point 1.

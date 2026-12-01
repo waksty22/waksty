@@ -284,3 +284,33 @@ def test_live_perception_fusion_rejects_partial_session_provenance(db):
 
     assert result == []
     assert list_perception_fusions(db, "creator") == []
+
+
+@pytest.mark.parametrize("unanalysed_modality", ["audio", "vision"])
+def test_temporal_fusion_rejects_explicitly_unanalysed_observations(
+    db, unanalysed_modality
+):
+    audio = record_observation(
+        db, "creator", "audio", "J'entends une clochette.",
+        "gemini_live_transcription",
+        metadata={
+            "session_id": "live-session-unanalysed",
+            "semantic_analysis_performed": unanalysed_modality != "audio",
+        },
+    )
+    vision = record_observation(
+        db, "creator", "vision", "Une clochette est visible.",
+        "gemini_live_visual_analysis",
+        metadata={
+            "session_id": "live-session-unanalysed",
+            "semantic_analysis_performed": unanalysed_modality != "vision",
+        },
+    )
+
+    assert link_temporally_cooccurring_observation(
+        db, "creator", audio["observation_id"]
+    ) == []
+    assert link_temporally_cooccurring_observation(
+        db, "creator", vision["observation_id"]
+    ) == []
+    assert list_perception_fusions(db, "creator") == []

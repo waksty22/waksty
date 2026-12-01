@@ -1495,3 +1495,44 @@ def test_snapshot_rolls_back_when_owned_read_commit_fails():
     assert checked.rollback_called is True
     assert not db.in_transaction
     db.close()
+
+
+def test_snapshot_preserves_commit_error_when_rollback_also_fails():
+    from cognition.shared_brain import _consistent_read_snapshot
+
+    db = make_db()
+
+    class CommitAndRollbackFailingConnection:
+        def __init__(self, connection):
+            self.connection = connection
+            self.rollback_called = False
+
+        @property
+        def in_transaction(self):
+            return self.connection.in_transaction
+
+        def execute(self, sql, parameters=()):
+            return self.connection.execute(sql, parameters)
+
+        def commit(self):
+            raise sqlite3.OperationalError("original snapshot commit failure")
+
+        def rollback(self):
+            self.rollback_called = True
+            raise sqlite3.OperationalError("secondary rollback failure")
+
+    checked = CommitAndRollbackFailingConnection(db)
+    try:
+        with _consistent_read_snapshot(checked):
+            pass
+    except sqlite3.OperationalError as exc:
+        assert str(exc) == "original snapshot commit failure"
+    else:
+        raise AssertionError("The original commit failure must remain visible")
+
+    assert checked.rollback_called is True
+    # The wrapper deliberately cannot complete rollback; this test proves
+    # exception precedence, not that a broken driver can always be recovered.
+    db.rollback()
+    assert not db.in_transaction
+    db.close()

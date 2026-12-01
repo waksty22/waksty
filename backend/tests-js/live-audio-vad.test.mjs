@@ -43,3 +43,90 @@ describe('Live microphone activity gate', () => {
         assert.equal(gate(new Float32Array(128), 1001), false);
     });
 });
+
+
+import { initLiveAudioStream } from '../static/js/audio.js';
+
+describe('Live audio bridge integration', () => {
+    it('does not send silence frames but sends speech and its silence tail', async () => {
+        const previous = new Map();
+        const install = (name, value) => {
+            previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+            Object.defineProperty(globalThis, name, {
+                configurable: true,
+                writable: true,
+                value
+            });
+        };
+        let clock = 1000;
+
+        class FakeNode {
+            connect() {}
+            disconnect() {}
+        }
+        class FakeProcessor extends FakeNode {
+            onaudioprocess = null;
+        }
+        class FakeAudioContext {
+            static processor;
+            state = 'running';
+            sampleRate = 48000;
+            destination = new FakeNode();
+            createMediaStreamSource() { return new FakeNode(); }
+            createScriptProcessor() {
+                FakeAudioContext.processor = new FakeProcessor();
+                return FakeAudioContext.processor;
+            }
+            createGain() {
+                const node = new FakeNode();
+                node.gain = { value: 1 };
+                return node;
+            }
+        }
+
+        const stream = { getTracks: () => [{ stop() {} }] };
+        const socket = {
+            readyState: 1,
+            sent: [],
+            send(payload) { this.sent.push(payload); }
+        };
+
+        install('navigator', { mediaDevices: { getUserMedia: async () => stream } });
+        install('window', { AudioContext: FakeAudioContext });
+        install('WebSocket', { OPEN: 1 });
+        install('performance', { now: () => clock });
+
+        try {
+            const controller = await initLiveAudioStream(socket);
+            const processor = FakeAudioContext.processor;
+            const silence = new Float32Array(2048);
+            const speech = new Float32Array(2048).fill(0.05);
+            const process = samples => processor.onaudioprocess({
+                inputBuffer: { getChannelData: () => samples }
+            });
+
+            process(silence);
+            assert.equal(socket.sent.length, 0);
+
+            clock = 1100;
+            process(speech);
+            assert.equal(socket.sent.length, 1);
+            assert.equal(socket.sent[0].action, 'audio_chunk');
+
+            clock = 1599;
+            process(silence);
+            assert.equal(socket.sent.length, 2);
+
+            clock = 1600;
+            process(silence);
+            assert.equal(socket.sent.length, 2);
+
+            controller.stop();
+        } finally {
+            for (const [name, descriptor] of previous) {
+                if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+                else delete globalThis[name];
+            }
+        }
+    });
+});

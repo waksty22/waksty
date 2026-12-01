@@ -187,6 +187,25 @@ describe('Live audio bridge integration', () => {
             process(speech);
             assert.equal(FakeRecognition.instance.startCalls, 3, 'a new voiced frame may start the next recognition pass');
 
+            // If the server acknowledgement is lost during a socket outage,
+            // reconnecting must release the stale preflight wait.
+            FakeRecognition.instance.onresult({
+                resultIndex: 0,
+                results: [{ 0: { transcript: 'reconnexion' } }]
+            });
+            FakeRecognition.instance.onend();
+            socket.readyState = 3;
+            clock = 3350;
+            process(speech);
+            socket.readyState = 1;
+            clock = 3360;
+            process(speech);
+            assert.equal(
+                FakeRecognition.instance.startCalls,
+                4,
+                'a reconnected socket must not leave preflight waiting for a lost server acknowledgement'
+            );
+
             // Persistent transport failures must not grow the fallback queue
             // beyond its configured 256-frame cap.
             clock = 3400;

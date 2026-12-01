@@ -113,11 +113,11 @@ describe('Live audio bridge integration', () => {
             assert.equal(socket.sent.length, 1);
             assert.equal(socket.sent[0].action, 'audio_chunk');
 
-            clock = 1599;
+            clock = 1999;
             process(silence);
             assert.equal(socket.sent.length, 2);
 
-            clock = 1600;
+            clock = 2000;
             process(silence);
             assert.equal(socket.sent.length, 2);
 

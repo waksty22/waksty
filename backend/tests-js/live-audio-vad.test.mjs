@@ -32,8 +32,8 @@ describe('Live microphone activity gate', () => {
         const gate = createLiveAudioActivityGate({ threshold: Number.NaN, hangoverMs: -1 });
         assert.equal(gate(new Float32Array(128).fill(0.002), 1000), false);
         assert.equal(gate(new Float32Array(128).fill(0.05), 1100), true);
-        assert.equal(gate(new Float32Array(128), 1599), true);
-        assert.equal(gate(new Float32Array(128), 1600), false);
+        assert.equal(gate(new Float32Array(128), 1999), true);
+        assert.equal(gate(new Float32Array(128), 2000), false);
     });
 
     it('rejects empty or invalid frames without changing state', () => {

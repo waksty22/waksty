@@ -4,62 +4,137 @@ pas une conscience démontrée.
 """
 from __future__ import annotations
 
+_boot_import_mark("begin:sys")
 import sys
+_boot_import_mark("done:sys")
+_boot_import_mark("begin:pathlib")
 from pathlib import Path
+_boot_import_mark("done:pathlib")
 
 CURRENT_DIR = Path(__file__).resolve().parent
 if str(CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(CURRENT_DIR))
 
+_boot_import_mark("begin:asyncio")
 import asyncio
+_boot_import_mark("done:asyncio")
+_boot_import_mark("begin:ast")
 import ast
+_boot_import_mark("done:ast")
+_boot_import_mark("begin:base64")
 import base64
+_boot_import_mark("done:base64")
+_boot_import_mark("begin:binascii")
 import binascii
+_boot_import_mark("done:binascii")
+_boot_import_mark("begin:hmac")
 import hmac
+_boot_import_mark("done:hmac")
+_boot_import_mark("begin:json")
 import json
+_boot_import_mark("done:json")
+_boot_import_mark("begin:logging")
 import logging
+_boot_import_mark("done:logging")
+_boot_import_mark("begin:math")
 import math
+_boot_import_mark("done:math")
+_boot_import_mark("begin:os")
 import os
+_boot_import_mark("done:os")
+_boot_import_mark("begin:random")
 import random
+_boot_import_mark("done:random")
+_boot_import_mark("begin:re")
 import re
+_boot_import_mark("done:re")
+_boot_import_mark("begin:sqlite3")
 import sqlite3
+_boot_import_mark("done:sqlite3")
+_boot_import_mark("begin:time")
 import time
+_boot_import_mark("done:time")
+_boot_import_mark("begin:tempfile")
 import tempfile
+_boot_import_mark("done:tempfile")
+_boot_import_mark("begin:secrets")
 import secrets
+_boot_import_mark("done:secrets")
+_boot_import_mark("begin:uuid")
 import uuid
+_boot_import_mark("done:uuid")
+_boot_import_mark("begin:contextlib")
 from contextlib import asynccontextmanager
+_boot_import_mark("done:contextlib")
+_boot_import_mark("begin:datetime")
 from datetime import datetime, timezone
+_boot_import_mark("done:datetime")
+_boot_import_mark("begin:typing")
 from typing import Any, Literal, Optional
+_boot_import_mark("done:typing")
+_boot_import_mark("begin:zoneinfo")
 from zoneinfo import ZoneInfo
+_boot_import_mark("done:zoneinfo")
 
+_boot_import_mark("begin:cryptography.hazmat.primitives")
 from cryptography.hazmat.primitives import hashes
+_boot_import_mark("done:cryptography.hazmat.primitives")
+_boot_import_mark("begin:cryptography.hazmat.primitives.ciphers.aead")
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+_boot_import_mark("done:cryptography.hazmat.primitives.ciphers.aead")
+_boot_import_mark("begin:cryptography.hazmat.primitives.kdf.pbkdf2")
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+_boot_import_mark("done:cryptography.hazmat.primitives.kdf.pbkdf2")
 
+_boot_import_mark("begin:httpx")
 import httpx
+_boot_import_mark("done:httpx")
+_boot_import_mark("begin:websockets")
 import websockets
+_boot_import_mark("done:websockets")
+_boot_import_mark("begin:dotenv")
 from dotenv import load_dotenv
+_boot_import_mark("done:dotenv")
+_boot_import_mark("begin:fastapi")
 from fastapi import (
     Depends, FastAPI, HTTPException, Request, Security,
     WebSocket, WebSocketDisconnect, Query, status
 )
+_boot_import_mark("done:fastapi")
+_boot_import_mark("begin:fastapi.responses")
 from fastapi.responses import (
     FileResponse, HTMLResponse, JSONResponse, StreamingResponse, Response
 )
+_boot_import_mark("done:fastapi.responses")
+_boot_import_mark("begin:fastapi.security")
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+_boot_import_mark("done:fastapi.security")
+_boot_import_mark("begin:fastapi.staticfiles")
 from fastapi.staticfiles import StaticFiles
+_boot_import_mark("done:fastapi.staticfiles")
+_boot_import_mark("begin:fastapi.middleware.cors")
 from fastapi.middleware.cors import CORSMiddleware
+_boot_import_mark("done:fastapi.middleware.cors")
+_boot_import_mark("begin:pydantic")
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictFloat, field_validator
+_boot_import_mark("done:pydantic")
 
+_boot_import_mark("begin:utils.validators")
 from utils.validators import normalize_and_validate_user_id
+_boot_import_mark("done:utils.validators")
+_boot_import_mark("begin:utils.live_tickets")
 from utils.live_tickets import OneTimeTicketStore
+_boot_import_mark("done:utils.live_tickets")
 
+_boot_import_mark("begin:memory.episodic_memory")
 from memory.episodic_memory import (
     init_memory_tables,
     save_episodic_memory,
     search_episodic_memories,
     apply_memory_decay,
 )
+_boot_import_mark("done:memory.episodic_memory")
+_boot_import_mark("begin:memory.autobiographical")
 from memory.autobiographical import (
     init_autobiographical_tables,
     sync_autobiographical_events,
@@ -68,16 +143,22 @@ from memory.autobiographical import (
     find_related_autobiographical_events,
     autobiographical_statistics,
 )
+_boot_import_mark("done:memory.autobiographical")
+_boot_import_mark("begin:memory.conversation_outbox")
 from memory.conversation_outbox import (
     init_conversation_finalization_outbox,
     enqueue_conversation_finalization,
     list_pending_conversation_finalizations,
     mark_conversation_finalization,
 )
+_boot_import_mark("done:memory.conversation_outbox")
+_boot_import_mark("begin:world.spatial_memory")
 from world.spatial_memory import (
     init_spatial_tables, start_location_session, stop_location_session,
     record_location, record_place_observation, confirm_place_identity, get_map_state,
 )
+_boot_import_mark("done:world.spatial_memory")
+_boot_import_mark("begin:world.world_model")
 from world.world_model import (
     init_world_tables,
     upsert_world_entity,
@@ -86,21 +167,29 @@ from world.world_model import (
     get_entity_relations,
     get_world_summary,
 )
+_boot_import_mark("done:world.world_model")
+_boot_import_mark("begin:learning.curriculum")
 from learning.curriculum import (
     init_learning_tables,
     evaluate_competency_test,
     update_cognitive_milestones,
 )
+_boot_import_mark("done:learning.curriculum")
+_boot_import_mark("begin:learning.language")
 from learning.language import (
     init_language_tables, advance_word, list_vocabulary,
     get_usable_words, get_repeatable_words, gate_spoken_text,
     record_heard_word, record_confirmed_turn_learning,
     correct_word_definition, text_uses_only_allowed_words,
 )
+_boot_import_mark("done:learning.language")
+_boot_import_mark("begin:learning.sensory")
 from learning.sensory import (
     init_sensory_tables, record_observation, list_observations,
     associate_word_with_observation,
 )
+_boot_import_mark("done:learning.sensory")
+_boot_import_mark("begin:learning.live_visual_observation")
 from learning.live_visual_observation import (
     build_live_visual_observation,
     is_valid_live_camera_base64,
@@ -112,11 +201,17 @@ from learning.live_visual_observation import (
     live_visual_frame_is_fresh,
     live_visual_observation_due,
 )
+_boot_import_mark("done:learning.live_visual_observation")
+_boot_import_mark("begin:learning.live_audio_input")
 from learning.live_audio_input import live_audio_base64_decoded_size
+_boot_import_mark("done:learning.live_audio_input")
+_boot_import_mark("begin:learning.object_learning")
 from learning.object_learning import (
     init_object_learning_tables, teach_object_property, confirm_object_property, correct_object_property,
     list_known_objects, compare_known_objects, record_object_experience,
 )
+_boot_import_mark("done:learning.object_learning")
+_boot_import_mark("begin:learning.causal_learning")
 from learning.causal_learning import (
     init_causal_learning_tables, record_observation as record_causal_observation,
     propose_hypothesis, plan_experiment, evaluate_experiment,
@@ -124,10 +219,14 @@ from learning.causal_learning import (
     format_causal_learning_guidance, suggest_supervised_learning_agenda,
     format_supervised_learning_agenda,
 )
+_boot_import_mark("done:learning.causal_learning")
+_boot_import_mark("begin:learning.personal_goals")
 from learning.personal_goals import (
     suggest_personal_learning_goals, list_personal_learning_goals,
     record_personal_goal_step,
 )
+_boot_import_mark("done:learning.personal_goals")
+_boot_import_mark("begin:learning.supervised_learning")
 from learning.supervised_learning import (
     init_supervised_learning_tables,
     record_demonstration,
@@ -136,13 +235,19 @@ from learning.supervised_learning import (
     reject_imitation,
     list_imitation_learning,
 )
+_boot_import_mark("done:learning.supervised_learning")
+_boot_import_mark("begin:learning.perception_fusion")
 from learning.perception_fusion import (
     init_perception_fusion_tables,
     link_temporally_cooccurring_observation,
     list_perception_fusions,
     review_perception_fusion,
 )
+_boot_import_mark("done:learning.perception_fusion")
+_boot_import_mark("begin:learning.perception_promotion")
 from learning.perception_promotion import promote_confirmed_perception_fusion
+_boot_import_mark("done:learning.perception_promotion")
+_boot_import_mark("begin:cognition.reasoning")
 from cognition.reasoning import (
     init_cognition_tables,
     log_cognitive_trace,
@@ -150,12 +255,20 @@ from cognition.reasoning import (
     evaluate_memory_relevance_doubt,
     run_metacognitive_audit,
 )
+_boot_import_mark("done:cognition.reasoning")
+_boot_import_mark("begin:cognition.maintenance")
 from cognition.maintenance import apply_passive_maintenance
+_boot_import_mark("done:cognition.maintenance")
+_boot_import_mark("begin:cognition.cycle")
 from cognition.cycle import (
     cognitive_cycle_storage_enabled,
     record_completed_cognitive_cycle,
 )
+_boot_import_mark("done:cognition.cycle")
+_boot_import_mark("begin:cognition.cycle")
 from cognition.cycle import init_cognitive_cycle_tables
+_boot_import_mark("done:cognition.cycle")
+_boot_import_mark("begin:cognition.development")
 from cognition.development import (
     init_development_tables,
     record_affective_snapshot,
@@ -167,34 +280,76 @@ from cognition.development import (
     list_preferences,
     development_statistics,
 )
+_boot_import_mark("done:cognition.development")
+_boot_import_mark("begin:cognition.engine")
 from cognition.engine import cognitive_engine
+_boot_import_mark("done:cognition.engine")
+_boot_import_mark("begin:cognition.catalog")
 from cognition.catalog import COGNITIVE_CATALOG
+_boot_import_mark("done:cognition.catalog")
+_boot_import_mark("begin:cognition.skill_evidence")
 from cognition.skill_evidence import build_validated_skill_data, normalize_evidence_text
+_boot_import_mark("done:cognition.skill_evidence")
+_boot_import_mark("begin:memory.knowledge_acquisition")
 from memory.knowledge_acquisition import (
     retrieve_acquired_knowledge, format_acquired_knowledge_context,
 )
+_boot_import_mark("done:memory.knowledge_acquisition")
+_boot_import_mark("begin:cognition.shared_brain")
 from cognition.shared_brain import (
     get_shared_brain_snapshot,
     format_shared_brain_context,
     build_spatial_memory_context,
     merge_live_transcript,
 )
+_boot_import_mark("done:cognition.shared_brain")
+_boot_import_mark("begin:storage.turso_compat")
 from storage.turso_compat import inspect_turso_driver
+_boot_import_mark("done:storage.turso_compat")
+_boot_import_mark("begin:storage.connection_factory")
 from storage.connection_factory import (
     ClosingConnection, StorageSettings, open_storage_connection,
 )
+_boot_import_mark("done:storage.connection_factory")
+_boot_import_mark("begin:storage.schema_audit")
 from storage.schema_audit import inspect_database, compare_database_inventories
+_boot_import_mark("done:storage.schema_audit")
+_boot_import_mark("begin:storage.path_diagnostics")
 from storage.path_diagnostics import inspect_sqlite_path_diagnostics
+_boot_import_mark("done:storage.path_diagnostics")
+_boot_import_mark("begin:storage.memory_health")
 from storage.memory_health import inspect_memory_persistence, count_active_episodic_memories
+_boot_import_mark("done:storage.memory_health")
+_boot_import_mark("begin:storage.global_persistence")
 from storage.global_persistence import inspect_global_persistence
+_boot_import_mark("done:storage.global_persistence")
+_boot_import_mark("begin:storage.readiness")
 from storage.readiness import check_database_readiness
+_boot_import_mark("done:storage.readiness")
+_boot_import_mark("begin:diagnostics.runtime")
 from diagnostics.runtime import collect_runtime_snapshot, runtime_monitor_loop
+_boot_import_mark("done:diagnostics.runtime")
+_boot_import_mark("begin:diagnostics.persistence_inventory")
 from diagnostics.persistence_inventory import inspect_sqlite_database
+_boot_import_mark("done:diagnostics.persistence_inventory")
+_boot_import_mark("begin:storage.migration_audit")
 from storage.migration_audit import build_migration_safety_audit
+_boot_import_mark("done:storage.migration_audit")
+_boot_import_mark("begin:diagnostics.conversation_persistence")
 from diagnostics.conversation_persistence import (
     record_persistence_event,
     persistence_event_snapshot,
 )
+_boot_import_mark("done:diagnostics.conversation_persistence")
+
+
+_BOOT_IMPORT_STARTED = time.monotonic()
+def _boot_import_mark(stage: str) -> None:
+    # Static phase names only: never include environment values or user data.
+    print(
+        f"[BOOT_DIAGNOSTIC] {stage} elapsed_seconds={time.monotonic() - _BOOT_IMPORT_STARTED:.2f}",
+        flush=True,
+    )
 
 load_dotenv(CURRENT_DIR / ".env", override=False)
 
@@ -1327,7 +1482,9 @@ class RequestBodyLimitMiddleware:
         await self.app(scope, replay_receive, send)
 
 
+_boot_import_mark("begin:fastapi_app_construction")
 app = FastAPI(
+_boot_import_mark("done:fastapi_app_construction")
     title=APP_NAME,
     version=CHAPPIE_VERSION,
     description=(

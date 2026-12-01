@@ -296,6 +296,16 @@ export async function initLiveAudioStream(socket) {
             (preflightEnabled ? " Rappel mémoire préalable activable." : " VAD direct (prétranscription indisponible).")
         );
         return {
+            handleSocketState(state) {
+                if (state === 'close') {
+                    socketWasOpen = false;
+                    // The acknowledgement may have been lost with this socket.
+                    awaitingContext = false;
+                } else if (state === 'open') {
+                    socketWasOpen = true;
+                    awaitingContext = false;
+                }
+            },
             handleServerMessage(data) {
                 if (data?.type !== 'audio_context_ready' || !awaitingContext || stopped) return;
                 awaitingContext = false;

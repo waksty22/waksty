@@ -91,6 +91,7 @@ export async function initLiveAudioStream(socket) {
     let stopped = false;
     let pendingChunks = [];
     let pendingChars = 0;
+    let fallbackFlushPending = false;
     const audioActivityGate = createLiveAudioActivityGate();
     const MAX_PREFLIGHT_CHUNKS = 256;
     const MAX_PREFLIGHT_CHARS = 8_000_000;
@@ -113,11 +114,13 @@ export async function initLiveAudioStream(socket) {
                 // audio callback; never silently discard unsent microphone data.
                 pendingChunks = pendingChunks.slice(index);
                 pendingChars = pendingChunks.reduce((total, chunk) => total + chunk.length, 0);
+                fallbackFlushPending = true;
                 return false;
             }
         }
         pendingChunks = [];
         pendingChars = 0;
+        fallbackFlushPending = false;
         return true;
     };
 
@@ -229,7 +232,7 @@ export async function initLiveAudioStream(socket) {
             const input = event.inputBuffer.getChannelData(0);
             // Retry any buffered fallback chunks as soon as the socket is writable,
             // even if this callback contains silence.
-            if (pendingChunks.length) flushPending();
+            if (fallbackFlushPending && pendingChunks.length) flushPending();
             // Filter sustained silence before recognition startup, resampling,
             // PCM allocation and Base64 work. Keep the trailing VAD window.
             const activity = audioActivityGate(input, performance.now());

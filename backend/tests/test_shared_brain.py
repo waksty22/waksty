@@ -1318,6 +1318,54 @@ def test_query_ranks_world_entity_type_and_relation_predicate_with_accent_foldin
     db.close()
 
 
+def test_object_experience_query_searches_each_evidence_field_with_accent_folding():
+    db = make_db()
+    db.executescript("""
+        CREATE TABLE autobiographical_events (
+            id INTEGER PRIMARY KEY, user_id TEXT NOT NULL,
+            source_conversation_id INTEGER, actor TEXT NOT NULL,
+            event_type TEXT NOT NULL, content TEXT NOT NULL,
+            happened_at TEXT NOT NULL, importance INTEGER NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE object_experiences (
+            id INTEGER PRIMARY KEY, user_id TEXT NOT NULL,
+            object_id TEXT NOT NULL, action TEXT NOT NULL,
+            outcome TEXT NOT NULL, evidence TEXT NOT NULL,
+            source_type TEXT NOT NULL, confidence REAL NOT NULL,
+            created_at TEXT NOT NULL, autobiographical_event_id INTEGER
+        );
+    """)
+    db.executemany(
+        "INSERT INTO autobiographical_events VALUES (?,?,?,?,?,?,?,?,?)",
+        [
+            (11, "creator", 101, "user", "user_statement",
+             "Un éléphant gris aperçu dans le jardin", "2000-01-01", 4, "2000-01-01"),
+            (22, "other-user", 202, "user", "user_statement",
+             "Un éléphant gris aperçu dans le jardin", "2099-01-01", 4, "2099-01-01"),
+        ],
+    )
+    db.executemany(
+        "INSERT INTO object_experiences VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [
+            (1, "creator", "objet-1", "pousser", "rouler",
+             "vélo rouge confirmé", "taught", 1.0, "2000-01-01", 11),
+            (2, "creator", "objet-2", "observer", "immobile",
+             "aucun indice pertinent", "observed", 0.2, "2099-01-01", None),
+            (3, "other-user", "objet-3", "pousser", "rouler",
+             "vélo rouge confirmé", "confirmed", 1.0, "2099-01-01", 22),
+        ],
+    )
+
+    for query in ("Qui a poussé ?", "Qu'est-ce qui a roulé ?",
+                  "Quelle preuve pour le velo rouge ?", "Parle-moi de l'elephant"):
+        snapshot = get_shared_brain_snapshot(db, "creator", limit=8, query=query)
+        experiences = snapshot["object_experiences"]
+        assert experiences[0]["id"] == 1, query
+        assert all(row["user_id"] == "creator" for row in experiences), query
+
+    db.close()
+
 def test_place_memory_query_searches_all_text_fields_with_accent_and_consent():
     db = make_db()
     db.executescript("""

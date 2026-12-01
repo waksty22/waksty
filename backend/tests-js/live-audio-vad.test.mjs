@@ -153,22 +153,23 @@ describe('Live audio bridge integration', () => {
             assert.equal(FakeRecognition.instance.startCalls, 1);
             assert.equal(socket.sent.length, 1, 'the first chunk should stay delivered when the second send fails');
 
-            // The next audio callback retries the retained chunks, even though
-            // this callback contains only silence.
+            // The next speech callback first retries the retained tail, then sends
+            // the new speech frame. Older audio must stay ahead of newer audio.
             clock = 2000;
-            process(silence);
-            assert.equal(socket.sent.length, 2, 'only the unsent tail should be retried without loss or duplication');
+            process(speech);
+            assert.equal(socket.sent.length, 3, 'the retained tail must be retried before the new speech frame');
+            assert.equal(socket.sent[0].pcm_data, socket.sent[2].pcm_data, 'the first and third chunks are the two speech frames');
             const encodesAtHangoverEnd = base64Encodes;
 
             clock = 2001;
             process(silence);
-            assert.equal(socket.sent.length, 2);
+            assert.equal(socket.sent.length, 3);
             assert.equal(base64Encodes, encodesAtHangoverEnd, 'silence after the hangover must not be encoded');
-            assert.equal(FakeRecognition.instance.startCalls, 1, 'silence must not restart local recognition');
+            assert.equal(FakeRecognition.instance.startCalls, 2, 'silence must not restart local recognition');
 
             clock = 2100;
             process(speech);
-            assert.equal(FakeRecognition.instance.startCalls, 2, 'new speech should restart local recognition');
+            assert.equal(FakeRecognition.instance.startCalls, 3, 'new speech should restart local recognition');
 
             FakeRecognition.instance.onresult({
                 resultIndex: 0,
@@ -178,13 +179,13 @@ describe('Live audio bridge integration', () => {
             // non-continuous recognition session.
             FakeRecognition.instance.onend();
             controller.handleServerMessage({ type: 'audio_context_ready' });
-            assert.equal(FakeRecognition.instance.startCalls, 2, 'server readiness must not restart recognition during silence');
+            assert.equal(FakeRecognition.instance.startCalls, 3, 'server readiness must not restart recognition during silence');
             clock = 2200;
             process(silence);
-            assert.equal(FakeRecognition.instance.startCalls, 2, 'silence after server readiness must stay gated');
+            assert.equal(FakeRecognition.instance.startCalls, 3, 'silence after server readiness must stay gated');
             clock = 2300;
             process(speech);
-            assert.equal(FakeRecognition.instance.startCalls, 3, 'a new voiced frame may start the next recognition pass');
+            assert.equal(FakeRecognition.instance.startCalls, 4, 'a new voiced frame may start the next recognition pass');
 
             controller.stop();
             assert.equal(FakeRecognition.instance.stopCalls, 1);

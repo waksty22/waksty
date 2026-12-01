@@ -4,120 +4,60 @@ pas une conscience démontrée.
 """
 from __future__ import annotations
 
-_boot_import_mark("begin:sys")
 import sys
-_boot_import_mark("done:sys")
-_boot_import_mark("begin:pathlib")
 from pathlib import Path
-_boot_import_mark("done:pathlib")
 
 CURRENT_DIR = Path(__file__).resolve().parent
 if str(CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(CURRENT_DIR))
 
-_boot_import_mark("begin:asyncio")
 import asyncio
-_boot_import_mark("done:asyncio")
-_boot_import_mark("begin:ast")
 import ast
-_boot_import_mark("done:ast")
-_boot_import_mark("begin:base64")
 import base64
-_boot_import_mark("done:base64")
-_boot_import_mark("begin:binascii")
 import binascii
-_boot_import_mark("done:binascii")
-_boot_import_mark("begin:hmac")
 import hmac
-_boot_import_mark("done:hmac")
-_boot_import_mark("begin:json")
 import json
-_boot_import_mark("done:json")
-_boot_import_mark("begin:logging")
 import logging
-_boot_import_mark("done:logging")
-_boot_import_mark("begin:math")
 import math
-_boot_import_mark("done:math")
-_boot_import_mark("begin:os")
 import os
-_boot_import_mark("done:os")
-_boot_import_mark("begin:random")
 import random
-_boot_import_mark("done:random")
-_boot_import_mark("begin:re")
 import re
-_boot_import_mark("done:re")
-_boot_import_mark("begin:sqlite3")
 import sqlite3
-_boot_import_mark("done:sqlite3")
-_boot_import_mark("begin:time")
 import time
-_boot_import_mark("done:time")
-_boot_import_mark("begin:tempfile")
 import tempfile
-_boot_import_mark("done:tempfile")
-_boot_import_mark("begin:secrets")
 import secrets
-_boot_import_mark("done:secrets")
-_boot_import_mark("begin:uuid")
 import uuid
-_boot_import_mark("done:uuid")
-_boot_import_mark("begin:contextlib")
 from contextlib import asynccontextmanager
-_boot_import_mark("done:contextlib")
-_boot_import_mark("begin:datetime")
 from datetime import datetime, timezone
-_boot_import_mark("done:datetime")
-_boot_import_mark("begin:typing")
 from typing import Any, Literal, Optional
-_boot_import_mark("done:typing")
-_boot_import_mark("begin:zoneinfo")
 from zoneinfo import ZoneInfo
-_boot_import_mark("done:zoneinfo")
 
-_boot_import_mark("begin:cryptography.hazmat.primitives")
 from cryptography.hazmat.primitives import hashes
-_boot_import_mark("done:cryptography.hazmat.primitives")
-_boot_import_mark("begin:cryptography.hazmat.primitives.ciphers.aead")
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-_boot_import_mark("done:cryptography.hazmat.primitives.ciphers.aead")
-_boot_import_mark("begin:cryptography.hazmat.primitives.kdf.pbkdf2")
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-_boot_import_mark("done:cryptography.hazmat.primitives.kdf.pbkdf2")
 
-_boot_import_mark("begin:httpx")
 import httpx
-_boot_import_mark("done:httpx")
-_boot_import_mark("begin:websockets")
 import websockets
-_boot_import_mark("done:websockets")
-_boot_import_mark("begin:dotenv")
 from dotenv import load_dotenv
-_boot_import_mark("done:dotenv")
-_boot_import_mark("begin:fastapi")
 from fastapi import (
     Depends, FastAPI, HTTPException, Request, Security,
     WebSocket, WebSocketDisconnect, Query, status
 )
-_boot_import_mark("done:fastapi")
-_boot_import_mark("begin:fastapi.responses")
 from fastapi.responses import (
     FileResponse, HTMLResponse, JSONResponse, StreamingResponse, Response
 )
-_boot_import_mark("done:fastapi.responses")
-_boot_import_mark("begin:fastapi.security")
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-_boot_import_mark("done:fastapi.security")
-_boot_import_mark("begin:fastapi.staticfiles")
 from fastapi.staticfiles import StaticFiles
-_boot_import_mark("done:fastapi.staticfiles")
-_boot_import_mark("begin:fastapi.middleware.cors")
 from fastapi.middleware.cors import CORSMiddleware
-_boot_import_mark("done:fastapi.middleware.cors")
-_boot_import_mark("begin:pydantic")
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictFloat, field_validator
-_boot_import_mark("done:pydantic")
+_BOOT_IMPORT_STARTED = time.monotonic()
+def _boot_import_mark(stage: str) -> None:
+    # Static phase names only: never include environment values or user data.
+    print(
+        f"[BOOT_DIAGNOSTIC] {stage} elapsed_seconds={time.monotonic() - _BOOT_IMPORT_STARTED:.2f}",
+        flush=True,
+    )
+
 
 _boot_import_mark("begin:utils.validators")
 from utils.validators import normalize_and_validate_user_id
@@ -344,7 +284,6 @@ _boot_import_mark("done:diagnostics.conversation_persistence")
 
 
 _BOOT_IMPORT_STARTED = time.monotonic()
-def _boot_import_mark(stage: str) -> None:
     # Static phase names only: never include environment values or user data.
     print(
         f"[BOOT_DIAGNOSTIC] {stage} elapsed_seconds={time.monotonic() - _BOOT_IMPORT_STARTED:.2f}",

@@ -63,6 +63,71 @@ def test_audio_observation_is_persisted_without_claiming_understanding(db):
     }
 
 
+def test_technical_camera_receipt_cannot_recognize_or_associate_a_word(db):
+    record_heard_word(db, "creator", "coq")
+    advance_word(db, "creator", "coq", "imitated")
+    receipt = record_observation(
+        db,
+        "creator",
+        "vision",
+        "Le serveur a reçu une trame caméra.",
+        "live_camera_frame_received_by_server",
+        confidence=0.0,
+        metadata={
+            "image_bytes_persisted": False,
+            "semantic_analysis_performed": False,
+        },
+    )
+
+    with pytest.raises(ValueError, match="réception de trame caméra"):
+        associate_word_with_observation(
+            db,
+            "creator",
+            "coq",
+            receipt["observation_id"],
+            "Le créateur confirme que le coq est visible.",
+        )
+
+    vocabulary = db.execute(
+        "SELECT state FROM personal_vocabulary WHERE user_id=? AND word=?",
+        ("creator", "coq"),
+    ).fetchone()
+    assert vocabulary["state"] == "imitated"
+    assert db.execute(
+        "SELECT COUNT(*) FROM word_visual_associations"
+    ).fetchone()[0] == 0
+
+
+def test_visual_observation_marked_not_analyzed_cannot_recognize_word(db):
+    record_heard_word(db, "creator", "coq")
+    advance_word(db, "creator", "coq", "imitated")
+    receipt = record_observation(
+        db,
+        "creator",
+        "vision",
+        "Trame reçue sans analyse.",
+        "camera_snapshot",
+        metadata={"semantic_analysis_performed": False},
+    )
+
+    with pytest.raises(ValueError, match="non analysée"):
+        associate_word_with_observation(
+            db,
+            "creator",
+            "coq",
+            receipt["observation_id"],
+            "Le créateur confirme que le coq est visible.",
+        )
+
+    assert db.execute(
+        "SELECT state FROM personal_vocabulary WHERE user_id=? AND word=?",
+        ("creator", "coq"),
+    ).fetchone()["state"] == "imitated"
+    assert db.execute(
+        "SELECT COUNT(*) FROM word_visual_associations"
+    ).fetchone()[0] == 0
+
+
 def test_visual_association_requires_imitation_then_recognizes_word(db):
     record_heard_word(db, "creator", "coq")
     observation = record_observation(

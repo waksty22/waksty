@@ -168,7 +168,7 @@ def test_world_entity_reads_mark_corrupt_properties_instead_of_fabricating_empty
     db.close()
 
 
-@pytest.mark.parametrize("raw_properties", ["", "{broken", "[]", "null", '"scalar"'])
+@pytest.mark.parametrize("raw_properties", ["", "{broken", "[]", "null", '"scalar"', '{"value": NaN}', '{"value": Infinity}'])
 def test_upsert_refuses_to_replace_corrupt_world_properties(raw_properties):
     db = make_db()
     upsert_world_entity(
@@ -196,4 +196,22 @@ def test_upsert_refuses_to_replace_corrupt_world_properties(raw_properties):
     ).fetchone())
     assert after == before
     assert after["properties_json"] == raw_properties
+    db.close()
+
+
+def test_upsert_still_updates_valid_world_properties_with_stronger_evidence():
+    db = make_db()
+    upsert_world_entity(
+        db, "creator", "object:clock", "object", {"label": "horloge"},
+        source_type="observed", confidence=0.4,
+    )
+
+    updated = upsert_world_entity(
+        db, "creator", "object:clock", "object", {"label": "pendule"},
+        source_type="confirmed", confidence=1.0,
+    )
+
+    assert updated["properties"] == {"label": "pendule"}
+    assert updated["properties_valid"] is True
+    assert updated["source_type"] == "confirmed"
     db.close()

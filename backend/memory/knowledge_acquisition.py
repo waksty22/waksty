@@ -18,6 +18,19 @@ from typing import Any
 MAX_QUERY_CHARS = 200
 MAX_ITEMS = 12
 MAX_CONTEXT_CHARS = 5000
+
+
+def _strict_json_object(raw: Any) -> dict[str, Any]:
+    """Decode assessment details without accepting non-standard or deep JSON."""
+    value = json.loads(
+        raw,
+        parse_constant=lambda constant: (_ for _ in ()).throw(
+            ValueError(f"Constante JSON non standard : {constant}")
+        ),
+    )
+    if not isinstance(value, dict):
+        return {}
+    return value
 VALID_MEMORY_STATES = {"observed", "taught", "inferred", "confirmed"}
 
 
@@ -442,10 +455,10 @@ def retrieve_acquired_knowledge(
 
     for row in assessments:
         try:
-            details = json.loads(row.get("details") or "{}")
-            if not isinstance(details, dict):
-                details = {}
-        except (TypeError, ValueError):
+            details = _strict_json_object(row.get("details") or "{}")
+        except (TypeError, ValueError, RecursionError):
+            # Invalid legacy evidence remains unverified; it must not abort
+            # retrieval or accidentally validate a supervised assessment.
             details = {}
         approved = (
             details.get("source") == "supervised_assessment"

@@ -444,3 +444,44 @@ def test_autobiographical_sync_rolls_back_events_when_dialogue_link_insert_fails
     assert db.in_transaction is True
     db.commit()
     db.close()
+
+
+
+def test_autobiographical_sync_commit_false_preserves_callers_transaction():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE conversations (
+            id INTEGER PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+    """)
+    init_autobiographical_tables(db)
+    timestamp = "2026-12-02T11:00:00Z"
+    db.executemany(
+        "INSERT INTO conversations VALUES (?, 'creator', ?, ?, ?)",
+        [
+            (1, "user", "Apprends-moi ce mot.", timestamp),
+            (2, "assistant", "Je vais l'apprendre avec toi.", timestamp),
+        ],
+    )
+    db.commit()
+    db.execute("BEGIN")
+
+    result = sync_autobiographical_events(
+        db, "creator", commit=False, include_counts=False
+    )
+
+    assert result == {"inserted": 2}
+    assert db.in_transaction is True
+    assert db.execute(
+        "SELECT COUNT(*) FROM autobiographical_events"
+    ).fetchone()[0] == 2
+    db.rollback()
+    assert db.execute(
+        "SELECT COUNT(*) FROM autobiographical_events"
+    ).fetchone()[0] == 0
+    db.close()

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -346,13 +347,24 @@ def record_confirmed_turn_learning(
         raise ValueError("Le texte confirmé doit être une chaîne de caractères.")
     if not isinstance(evidence, str):
         raise ValueError("La preuve d'exposition doit être du texte.")
-    heard = record_heard_text(
-        db, user_id, text, evidence=evidence, max_tokens=30
-    )
-    taught = record_explicit_word_teaching(
-        db, user_id, text,
-        evidence="Enseignement explicite via le tour confirmé",
-    )
+    # A completed turn is one learning event: either its exposure and any
+    # explicit definition are both persisted, or neither is. Keep the
+    # caller's outer transaction under its control.
+    savepoint = f"confirmed_turn_learning_{uuid.uuid4().hex}"
+    db.execute(f"SAVEPOINT {savepoint}")
+    try:
+        heard = record_heard_text(
+            db, user_id, text, evidence=evidence, max_tokens=30
+        )
+        taught = record_explicit_word_teaching(
+            db, user_id, text,
+            evidence="Enseignement explicite via le tour confirmé",
+        )
+        db.execute(f"RELEASE SAVEPOINT {savepoint}")
+    except Exception:
+        db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+        db.execute(f"RELEASE SAVEPOINT {savepoint}")
+        raise
     return {"heard": heard, "taught": taught}
 
 

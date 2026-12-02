@@ -163,7 +163,13 @@ def _reject_nonstandard_json_constant(value: str) -> None:
 
 
 def _parse_tags(raw: Any) -> list[str]:
-    """Decode persisted tags defensively; corrupt legacy metadata is ignored."""
+    """Decode persisted tags defensively and enforce the write-time bounds."""
+    # A valid serialized tag list is small (20 tags of at most 40 Unicode
+    # characters). Reject oversized legacy payloads before decoding so a
+    # corrupted row cannot inflate memory/search work without limit.
+    max_serialized_length = MAX_TAGS * (MAX_TAG_LENGTH * 6 + 4) + 2
+    if not isinstance(raw, str) or len(raw) > max_serialized_length:
+        return []
     try:
         parsed = json.loads(
             raw or "[]",
@@ -173,7 +179,23 @@ def _parse_tags(raw: Any) -> list[str]:
         return []
     if not isinstance(parsed, list):
         return []
-    return [tag for tag in parsed if isinstance(tag, str)]
+
+    safe_tags: list[str] = []
+    seen: set[str] = set()
+    for tag in parsed:
+        if not isinstance(tag, str):
+            continue
+        clean = tag.strip()[:MAX_TAG_LENGTH]
+        if not clean:
+            continue
+        normalized = clean.casefold()
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        safe_tags.append(clean)
+        if len(safe_tags) >= MAX_TAGS:
+            break
+    return safe_tags
 
 
 def _normalize_importance(importance: int) -> int:

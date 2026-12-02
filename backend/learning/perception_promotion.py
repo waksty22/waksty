@@ -8,7 +8,8 @@ from typing import Any
 
 
 def _require_user_id(user_id: str) -> str:
-    user_id = _require_user_id(user_id)
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise ValueError("Identifiant utilisateur invalide.")
     return user_id.strip()
 
 from world.world_model import (
@@ -32,8 +33,7 @@ def promote_confirmed_perception_fusion(
     evidence: str,
 ) -> dict[str, Any]:
     """Create durable semantic links only after explicit review and naming."""
-    if not isinstance(user_id, str) or not user_id.strip():
-        raise ValueError("Identifiant utilisateur invalide.")
+    user_id = _require_user_id(user_id)
     if isinstance(candidate_id, bool) or not isinstance(candidate_id, int) or candidate_id < 1:
         raise ValueError("Identifiant de rapprochement invalide.")
     if not isinstance(object_label, str):

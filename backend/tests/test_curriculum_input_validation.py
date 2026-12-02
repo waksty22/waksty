@@ -200,6 +200,8 @@ def test_corrupt_pass_flags_do_not_unlock_milestones_or_inflate_statistics():
     assert stats["failed_tests"] == 1
     assert stats["invalid_tests"] == 2
     assert stats["success_rate"] == 0.0
+    assert stats["average_score"] == 90.0
+    assert stats["best_score"] == 90.0
 
     db.close()
 
@@ -214,3 +216,36 @@ def test_competency_input_rejects_excessively_nested_details_without_insert():
         evaluate_competency_test(db, "creator", "deep_details", True, 90, details)
     assert db.execute("SELECT COUNT(*) FROM competency_tests").fetchone()[0] == 0
     db.close()
+
+def test_corrupt_scores_do_not_unlock_milestones_or_inflate_statistics():
+    from learning.curriculum import get_learning_statistics
+
+    db = make_db()
+    evaluate_competency_test(db, "creator", "valid_failure", False, 90)
+    db.execute("PRAGMA ignore_check_constraints=ON")
+    corrupt_rows = [
+        ("out_of_range_score", 1, 101),
+        ("text_score", 1, "not-a-number"),
+    ]
+    for name, passed, score in corrupt_rows:
+        db.execute(
+            """INSERT INTO competency_tests
+               (user_id, test_name, passed, score, details, tested_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            ("creator", name, passed, score, "{}", "2026-12-02T10:00:00Z"),
+        )
+
+    milestones = update_cognitive_milestones(db, "creator", 8.0)
+    assert milestones[0]["status"] == "achieved"
+    assert all(item["status"] != "achieved" for item in milestones[1:])
+
+    stats = get_learning_statistics(db, "creator")
+    assert stats["total_tests"] == 1
+    assert stats["passed_tests"] == 0
+    assert stats["failed_tests"] == 1
+    assert stats["invalid_tests"] == 2
+    assert stats["success_rate"] == 0.0
+    assert stats["average_score"] == 90.0
+    assert stats["best_score"] == 90.0
+    db.close()
+

@@ -6,6 +6,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from world.world_model import (
     add_world_relation,
+    get_world_entity,
+    search_world_entities,
     init_world_tables,
     upsert_world_entity,
 )
@@ -129,4 +131,36 @@ def test_entity_relations_order_by_absolute_timestamp():
     )
     results = get_entity_relations(db, "creator", "person:creator")
     assert [item["predicate"] for item in results] == ["works_at", "lives_at"]
+    db.close()
+
+
+@pytest.mark.parametrize("raw_properties", ["", "{broken", "[]", "null", '"scalar"'])
+def test_world_entity_reads_mark_corrupt_properties_instead_of_fabricating_empty_object(
+    raw_properties,
+):
+    db = make_db()
+    upsert_world_entity(
+        db, "creator", "object:clock", "object", {"label": "horloge"},
+        source_type="observed", confidence=0.8,
+    )
+    db.execute(
+        "UPDATE world_entities SET properties_json=? WHERE id=? AND user_id=?",
+        (raw_properties, "object:clock", "creator"),
+    )
+
+    item = get_world_entity(db, "creator", "object:clock")
+    assert item is not None
+    assert item["properties"] is None
+    assert item["properties_valid"] is False
+
+    results = search_world_entities(db, "creator", "object")
+    found = next(entry for entry in results if entry["id"] == "object:clock")
+    assert found["properties"] is None
+    assert found["properties_valid"] is False
+
+    stored = db.execute(
+        "SELECT properties_json FROM world_entities WHERE id=? AND user_id=?",
+        ("object:clock", "creator"),
+    ).fetchone()["properties_json"]
+    assert stored == raw_properties
     db.close()

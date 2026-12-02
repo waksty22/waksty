@@ -345,7 +345,7 @@ def test_review_rejects_corrupt_candidate_evidence_without_confirming(
     assert row["evidence_json"] == corrupt_evidence
 
 
-@pytest.mark.parametrize("corrupt_metadata", ["{broken", "[]", "null", '"not-an-object"'])
+@pytest.mark.parametrize("corrupt_metadata", ["", "{broken", "[]", "null", '"not-an-object"'])
 @pytest.mark.parametrize("corrupt_side", ["current", "other"])
 def test_temporal_fusion_rejects_corrupt_observation_metadata(
     db, corrupt_metadata, corrupt_side

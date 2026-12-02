@@ -16,6 +16,10 @@ MAX_GOALS = 10
 MAX_EVIDENCE = 2000
 
 
+def _reject_non_json_constant(value: str) -> None:
+    raise ValueError(f"Constante JSON non standard : {value}")
+
+
 def _clean_text(value: Any, field: str, limit: int) -> str:
     if not isinstance(value, str):
         raise ValueError(f"{field} doit être du texte.")
@@ -213,11 +217,20 @@ def list_goal_skill_assessments(
     ).fetchall()
     linked: list[dict[str, Any]] = []
     for row in rows:
-        try:
-            details = json.loads(row["details"] or "{}")
-        except (TypeError, ValueError, json.JSONDecodeError):
+        raw_details = row["details"]
+        if not isinstance(raw_details, str) or not raw_details:
             continue
-        if not isinstance(details, dict):
+        try:
+            details = json.loads(
+                raw_details,
+                parse_constant=_reject_non_json_constant,
+            )
+            if not isinstance(details, dict):
+                continue
+            # Validate nested values as strict JSON as well, including
+            # already-decoded non-finite constants and excessive nesting.
+            json.dumps(details, ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError, OverflowError, RecursionError):
             continue
         linked_goal_id = details.get("goal_id")
         if (

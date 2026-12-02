@@ -20,7 +20,8 @@ def _now() -> datetime:
 
 
 def _require_user_id(user_id: str) -> str:
-    user_id = _require_user_id(user_id)
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise ValueError("Identifiant utilisateur invalide.")
     return user_id.strip()
 
 

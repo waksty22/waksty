@@ -593,3 +593,44 @@ def test_vocabulary_is_ordered_by_absolute_update_time(language_db):
                         ("2026-11-26T08:30:00Z", "banane"))
     assert [item["word"] for item in list_vocabulary(language_db, "creator")] == [
         "banane", "pomme"]
+
+
+def test_confirmed_turn_learning_rolls_back_partial_vocabulary_on_definition_failure(language_db):
+    from learning.language import record_confirmed_turn_learning
+
+    language_db.execute(
+        """CREATE TRIGGER reject_explicit_definition
+           BEFORE INSERT ON personal_vocabulary
+           WHEN NEW.meaning <> ''
+           BEGIN
+               SELECT RAISE(ABORT, 'simulated definition write failure');
+           END"""
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="simulated definition write failure"):
+        record_confirmed_turn_learning(
+            language_db,
+            "creator",
+            "Le mot montre signifie un objet qui permet de lire l'heure.",
+        )
+
+    assert language_db.execute(
+        "SELECT COUNT(*) FROM personal_vocabulary"
+    ).fetchone()[0] == 0
+    assert language_db.in_transaction
+
+
+def test_confirmed_turn_learning_preserves_caller_transaction_on_success(language_db):
+    from learning.language import record_confirmed_turn_learning
+
+    language_db.execute("BEGIN")
+    result = record_confirmed_turn_learning(
+        language_db, "creator", "Bonjour Chappie, regarde le jardin."
+    )
+
+    assert result["heard"]
+    assert result["taught"] == []
+    assert language_db.in_transaction
+    assert language_db.execute(
+        "SELECT COUNT(*) FROM personal_vocabulary"
+    ).fetchone()[0] == len(result["heard"])

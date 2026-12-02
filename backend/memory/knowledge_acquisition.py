@@ -18,10 +18,13 @@ from typing import Any
 MAX_QUERY_CHARS = 200
 MAX_ITEMS = 12
 MAX_CONTEXT_CHARS = 5000
+MAX_ASSESSMENT_DETAILS_CHARS = 32_000
 
 
 def _strict_json_object(raw: Any) -> dict[str, Any]:
-    """Decode assessment details without accepting non-standard or deep JSON."""
+    """Decode bounded assessment details without accepting unsafe JSON."""
+    if not isinstance(raw, str) or len(raw) > MAX_ASSESSMENT_DETAILS_CHARS:
+        raise ValueError("Détails d'évaluation absents ou trop volumineux.")
     value = json.loads(
         raw,
         parse_constant=lambda constant: (_ for _ in ()).throw(

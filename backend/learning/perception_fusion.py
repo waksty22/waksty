@@ -73,6 +73,15 @@ def link_temporally_cooccurring_observation(
     # It is not visual content and must never become an audio/vision match.
     if current["source"] == "live_camera_frame_received_by_server":
         return []
+    try:
+        current_metadata = json.loads(current["metadata_json"] or "{}")
+    except (TypeError, ValueError):
+        current_metadata = {}
+    if (
+        isinstance(current_metadata, dict)
+        and current_metadata.get("semantic_analysis_performed") is False
+    ):
+        return []
 
     def session_id(row: Any) -> str | None:
         try:
@@ -117,6 +126,15 @@ def link_temporally_cooccurring_observation(
     created = []
     for other in rows:
         if other["source"] == "live_camera_frame_received_by_server":
+            continue
+        try:
+            other_metadata = json.loads(other["metadata_json"] or "{}")
+        except (TypeError, ValueError):
+            other_metadata = {}
+        if (
+            isinstance(other_metadata, dict)
+            and other_metadata.get("semantic_analysis_performed") is False
+        ):
             continue
         other_session_id = session_id(other)
         if other_session_id == "":

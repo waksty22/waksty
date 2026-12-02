@@ -5,15 +5,14 @@ import sqlite3
 import pytest
 
 from learning.sensory import init_sensory_tables, record_observation
-_DEEP_NESTED_JSON = '{"nested":' * 1100 + '0' + '}' * 1100
-
-
 from learning.perception_fusion import (
     init_perception_fusion_tables,
     link_temporally_cooccurring_observation,
     list_perception_fusions,
     review_perception_fusion,
 )
+
+_DEEP_NESTED_JSON = '{"nested":' * 1100 + '0' + '}' * 1100
 
 
 @pytest.fixture

@@ -277,3 +277,13 @@ def test_promotion_preserves_corrupt_existing_world_entity_without_partial_write
         (candidate_id,),
     ).fetchone()["evidence_json"]
     assert evidence_after == evidence_before
+
+
+def test_perception_promotion_normalizes_user_identity(db):
+    candidate_id, _, _ = make_confirmed_candidate(db)
+    result = promote_confirmed_perception_fusion(
+        db, " creator ", candidate_id, "tasse",
+        "Le créateur confirme que le son désigne la tasse visible.",
+    )
+    assert result["world_knowledge_promoted"] is True
+    assert result["object_entity_id"] == _stable_entity_id("creator", "object", "tasse")

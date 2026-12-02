@@ -480,6 +480,8 @@ def update_cognitive_milestones(
         WHERE user_id = ?
           AND typeof(passed) = 'integer'
           AND passed IN (0, 1)
+          AND typeof(score) IN ('integer', 'real')
+          AND score BETWEEN 0 AND 100
         """,
         (user_id,)
     )
@@ -685,6 +687,7 @@ def get_learning_statistics(
             COUNT(
                 CASE
                     WHEN typeof(passed) = 'integer' AND passed IN (0, 1)
+                     AND typeof(score) IN ('integer', 'real') AND score BETWEEN 0 AND 100
                     THEN 1
                 END
             ) AS total_tests,
@@ -693,6 +696,7 @@ def get_learning_statistics(
                 SUM(
                     CASE
                         WHEN typeof(passed) = 'integer' AND passed = 1
+                         AND typeof(score) IN ('integer', 'real') AND score BETWEEN 0 AND 100
                         THEN 1 ELSE 0
                     END
                 ),
@@ -703,15 +707,26 @@ def get_learning_statistics(
                 AVG(
                     CASE
                         WHEN typeof(passed) = 'integer' AND passed IN (0, 1)
+                         AND typeof(score) IN ('integer', 'real') AND score BETWEEN 0 AND 100
                         THEN passed
                     END
                 ),
                 0.0
             ) AS success_rate,
 
-            COALESCE(AVG(score), 0.0) AS average_score,
+            COALESCE(
+                AVG(
+                    CASE WHEN typeof(score) IN ('integer', 'real') AND score BETWEEN 0 AND 100 THEN score END
+                ),
+                0.0
+            ) AS average_score,
 
-            COALESCE(MAX(score), 0.0) AS best_score
+            COALESCE(
+                MAX(
+                    CASE WHEN typeof(score) IN ('integer', 'real') AND score BETWEEN 0 AND 100 THEN score END
+                ),
+                0.0
+            ) AS best_score
 
         FROM competency_tests
         WHERE user_id = ?

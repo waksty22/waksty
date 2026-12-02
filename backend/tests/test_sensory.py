@@ -313,3 +313,25 @@ def test_observation_history_orders_subsecond_instants_before_id_tiebreak(db):
     assert [item["observation_id"] for item in observations] == [
         "a-newer", "z-older"
     ]
+
+
+@pytest.mark.parametrize("invalid_metadata", ["{broken", "[]", '"not-an-object"'])
+def test_visual_association_fails_closed_on_invalid_metadata(db, invalid_metadata):
+    record_heard_word(db, "creator", "coq")
+    advance_word(db, "creator", "coq", "imitated")
+    observation = record_observation(
+        db, "creator", "vision", "Un animal", "camera"
+    )
+    db.execute(
+        "UPDATE sensory_observations SET metadata_json=? WHERE observation_id=?",
+        (invalid_metadata, observation["observation_id"]),
+    )
+
+    with pytest.raises(ValueError, match="métadonnées"):
+        associate_word_with_observation(
+            db, "creator", "coq", observation["observation_id"],
+            "Validation explicite du mot"
+        )
+
+    assert db.execute("SELECT state FROM personal_vocabulary WHERE user_id='creator' AND word='coq'").fetchone()["state"] == "imitated"
+    assert db.execute("SELECT COUNT(*) FROM word_visual_associations").fetchone()[0] == 0

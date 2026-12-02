@@ -105,7 +105,7 @@ def record_observation(
         metadata_json = json.dumps(
             metadata, ensure_ascii=False, allow_nan=False
         )
-    except (TypeError, ValueError, OverflowError) as exc:
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ValueError("Les métadonnées doivent être sérialisables en JSON.") from exc
     observation_id = uuid.uuid4().hex
     created_at = utc_now()

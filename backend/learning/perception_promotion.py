@@ -17,6 +17,21 @@ def _require_user_id(user_id: str) -> str:
         raise ValueError("Identifiant utilisateur invalide.")
     return user_id.strip()
 
+def _load_strict_object(raw: Any, error_message: str) -> dict[str, Any]:
+    """Decode persisted evidence/metadata as strict, bounded JSON objects."""
+    try:
+        value = json.loads(
+            raw,
+            parse_constant=lambda constant: (_ for _ in ()).throw(
+                ValueError(f"Constante JSON non standard : {constant}")
+            ),
+        )
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ValueError(error_message) from exc
+    if not isinstance(value, dict):
+        raise ValueError(error_message)
+    return value
+
 
 def _stable_entity_id(user_id: str, kind: str, value: str) -> str:
     digest = hashlib.sha256(
@@ -56,12 +71,9 @@ def promote_confirmed_perception_fusion(
         raise ValueError("Candidat de rapprochement introuvable.")
     if candidate["status"] != "confirmed":
         raise ValueError("Le rapprochement doit d'abord être confirmé explicitement.")
-    try:
-        stored_evidence = json.loads(candidate["evidence_json"])
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Les preuves du rapprochement sont corrompues.") from exc
-    if not isinstance(stored_evidence, dict):
-        raise ValueError("Les preuves du rapprochement sont corrompues.")
+    stored_evidence = _load_strict_object(
+        candidate["evidence_json"], "Les preuves du rapprochement sont corrompues."
+    )
     review = stored_evidence.get("human_review")
     if not isinstance(review, dict) or review.get("decision") != "confirm":
         raise ValueError("La confirmation humaine est absente ou invalide.")
@@ -81,12 +93,9 @@ def promote_confirmed_perception_fusion(
     if any(row["source"] == "live_camera_frame_received_by_server" for row in observations):
         raise ValueError("Une réception technique de caméra ne peut pas devenir un fait appris.")
     for row in observations:
-        try:
-            metadata = json.loads(row["metadata_json"])
-        except (TypeError, ValueError) as exc:
-            raise ValueError("Les métadonnées sensorielles sont invalides.") from exc
-        if not isinstance(metadata, dict):
-            raise ValueError("Les métadonnées sensorielles sont invalides.")
+        metadata = _load_strict_object(
+            row["metadata_json"], "Les métadonnées sensorielles sont invalides."
+        )
         if metadata.get("semantic_analysis_performed") is False:
             raise ValueError(
                 "Une observation explicitement non analysée ne peut pas devenir un fait appris."

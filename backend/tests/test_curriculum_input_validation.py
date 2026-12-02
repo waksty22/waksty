@@ -1,5 +1,6 @@
 """Strict input validation for Chappie's cognitive curriculum."""
 import sqlite3
+import pytest
 import sys
 from pathlib import Path
 
@@ -200,4 +201,16 @@ def test_corrupt_pass_flags_do_not_unlock_milestones_or_inflate_statistics():
     assert stats["invalid_tests"] == 2
     assert stats["success_rate"] == 0.0
 
+    db.close()
+
+
+
+def test_competency_input_rejects_excessively_nested_details_without_insert():
+    db = make_db()
+    details = {"level": 1}
+    for _ in range(1200):
+        details = {"nested": details}
+    with pytest.raises(ValueError, match="compatibles JSON"):
+        evaluate_competency_test(db, "creator", "deep_details", True, 90, details)
+    assert db.execute("SELECT COUNT(*) FROM competency_tests").fetchone()[0] == 0
     db.close()

@@ -527,6 +527,28 @@ def test_persisted_tag_parser_keeps_only_string_tags():
     assert _parse_tags('["ami", 12, null, "objet"]') == ["ami", "objet"]
 
 
+def test_persisted_tag_parser_bounds_count_length_and_duplicates():
+    raw = json.dumps([
+        "x" * 60,
+        " Ami ",
+        "ami",
+        *[f"tag-{index}" for index in range(40)],
+    ])
+
+    tags = _parse_tags(raw)
+
+    assert len(tags) == 20
+    assert tags[0] == "x" * 40
+    assert tags[1] == "Ami"
+    assert len({tag.casefold() for tag in tags}) == len(tags)
+    assert all(0 < len(tag) <= 40 for tag in tags)
+
+
+def test_persisted_tag_parser_rejects_oversized_serialized_payload():
+    raw = json.dumps(["x" * 40 for _ in range(1000)])
+    assert _parse_tags(raw) == []
+
+
 def test_search_ignores_deeply_nested_persisted_tags_without_crashing():
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row

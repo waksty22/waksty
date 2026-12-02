@@ -188,3 +188,26 @@ def test_promotion_rechecks_semantic_analysis_before_world_writes(
 
     assert db.execute("SELECT COUNT(*) FROM world_entities").fetchone()[0] == 0
     assert db.execute("SELECT COUNT(*) FROM world_relations").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("unanalysed_modality", ["audio", "vision"])
+@pytest.mark.parametrize("invalid_metadata", ["{broken", "[]"])
+def test_promotion_fails_closed_on_invalid_sensory_metadata(
+    db, unanalysed_modality, invalid_metadata
+):
+    candidate_id, audio, vision = make_confirmed_candidate(db)
+    target = audio if unanalysed_modality == "audio" else vision
+    db.execute(
+        """UPDATE sensory_observations
+           SET metadata_json=?
+           WHERE observation_id=? AND user_id=?""",
+        (invalid_metadata, target["observation_id"], "creator"),
+    )
+
+    with pytest.raises(ValueError, match="métadonnées sensorielles"):
+        promote_confirmed_perception_fusion(
+            db, "creator", candidate_id, "tasse", "preuve explicite"
+        )
+
+    assert db.execute("SELECT COUNT(*) FROM world_entities").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM world_relations").fetchone()[0] == 0

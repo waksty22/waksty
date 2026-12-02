@@ -79,11 +79,10 @@ def promote_confirmed_perception_fusion(
         try:
             metadata = json.loads(row["metadata_json"] or "{}")
         except (TypeError, ValueError):
-            metadata = {}
-        if (
-            isinstance(metadata, dict)
-            and metadata.get("semantic_analysis_performed") is False
-        ):
+            raise ValueError("Les métadonnées sensorielles sont invalides.")
+        if not isinstance(metadata, dict):
+            raise ValueError("Les métadonnées sensorielles sont invalides.")
+        if metadata.get("semantic_analysis_performed") is False:
             raise ValueError(
                 "Une observation explicitement non analysée ne peut pas devenir un fait appris."
             )

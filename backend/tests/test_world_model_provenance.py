@@ -136,7 +136,7 @@ def test_entity_relations_order_by_absolute_timestamp():
     db.close()
 
 
-@pytest.mark.parametrize("raw_properties", ["", "{broken", "[]", "null", '"scalar"'])
+@pytest.mark.parametrize("raw_properties", ["", "{broken", "[]", "null", '"scalar"', '{"value": NaN}', '{"value": Infinity}'])
 def test_world_entity_reads_mark_corrupt_properties_instead_of_fabricating_empty_object(
     raw_properties,
 ):
@@ -165,4 +165,105 @@ def test_world_entity_reads_mark_corrupt_properties_instead_of_fabricating_empty
         ("object:clock", "creator"),
     ).fetchone()["properties_json"]
     assert stored == raw_properties
+    db.close()
+
+
+@pytest.mark.parametrize("raw_properties", ["", "{broken", "[]", "null", '"scalar"', '{"value": NaN}', '{"value": Infinity}'])
+def test_upsert_refuses_to_replace_corrupt_world_properties(raw_properties):
+    db = make_db()
+    upsert_world_entity(
+        db, "creator", "object:clock", "object", {"label": "horloge"},
+        source_type="observed", confidence=0.4,
+    )
+    db.execute(
+        "UPDATE world_entities SET properties_json=? WHERE id=? AND user_id=?",
+        (raw_properties, "object:clock", "creator"),
+    )
+    before = dict(db.execute(
+        "SELECT * FROM world_entities WHERE id=? AND user_id=?",
+        ("object:clock", "creator"),
+    ).fetchone())
+
+    with pytest.raises(ValueError, match="propriétés existantes.*corrompues"):
+        upsert_world_entity(
+            db, "creator", "object:clock", "object", {"label": "nouvelle horloge"},
+            source_type="confirmed", confidence=1.0,
+        )
+
+    after = dict(db.execute(
+        "SELECT * FROM world_entities WHERE id=? AND user_id=?",
+        ("object:clock", "creator"),
+    ).fetchone())
+    assert after == before
+    assert after["properties_json"] == raw_properties
+    db.close()
+
+
+def test_upsert_still_updates_valid_world_properties_with_stronger_evidence():
+    db = make_db()
+    upsert_world_entity(
+        db, "creator", "object:clock", "object", {"label": "horloge"},
+        source_type="observed", confidence=0.4,
+    )
+
+    updated = upsert_world_entity(
+        db, "creator", "object:clock", "object", {"label": "pendule"},
+        source_type="confirmed", confidence=1.0,
+    )
+
+    assert updated["properties"] == {"label": "pendule"}
+    assert updated["properties_valid"] is True
+    assert updated["source_type"] == "confirmed"
+    db.close()
+
+
+def test_world_entity_reads_and_upserts_fail_closed_on_excessive_json_nesting():
+    db = make_db()
+    upsert_world_entity(
+        db, "creator", "object:clock", "object", {"label": "horloge"},
+        source_type="observed", confidence=0.4,
+    )
+    raw_properties = '{"nested":' * 12000 + '0' + '}' * 12000
+    db.execute(
+        "UPDATE world_entities SET properties_json=? WHERE id=? AND user_id=?",
+        (raw_properties, "object:clock", "creator"),
+    )
+
+    item = get_world_entity(db, "creator", "object:clock")
+    assert item is not None
+    assert item["properties"] is None
+    assert item["properties_valid"] is False
+    found = next(
+        entry for entry in search_world_entities(db, "creator", "object")
+        if entry["id"] == "object:clock"
+    )
+    assert found["properties"] is None
+    assert found["properties_valid"] is False
+
+    with pytest.raises(ValueError, match="propriétés existantes.*corrompues"):
+        upsert_world_entity(
+            db, "creator", "object:clock", "object", {"label": "nouvelle horloge"},
+            source_type="confirmed", confidence=1.0,
+        )
+    stored = db.execute(
+        "SELECT properties_json FROM world_entities WHERE id=? AND user_id=?",
+        ("object:clock", "creator"),
+    ).fetchone()["properties_json"]
+    assert stored == raw_properties
+    db.close()
+
+
+def test_upsert_converts_excessive_new_property_nesting_to_validation_error():
+    db = make_db()
+    properties = {}
+    for _ in range(12000):
+        properties = {"nested": properties}
+
+    with pytest.raises(ValueError, match="non compatible JSON"):
+        upsert_world_entity(
+            db, "creator", "object:deep", "object", properties,
+            source_type="taught", confidence=0.8,
+        )
+
+    assert db.execute("SELECT COUNT(*) FROM world_entities").fetchone()[0] == 0
     db.close()

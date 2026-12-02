@@ -103,6 +103,8 @@ def test_competency_history_does_not_fabricate_valid_details_or_pass_status():
         ("[]", 1),
         ("null", 1),
         ('"scalar"', 1),
+        ('{"value": NaN}', 1),
+        ('{"value": Infinity}', 1),
         ('{"source":"supervised_assessment"}', "false"),
     ]
     for raw_details, raw_passed in invalid_cases:
@@ -141,4 +143,27 @@ def test_competency_history_preserves_valid_empty_details_and_exact_boolean_stat
     assert result["details_valid"] is True
     assert result["passed"] is False
     assert result["passed_valid"] is True
+    db.close()
+
+
+def test_competency_history_marks_excessively_nested_details_invalid():
+    db = make_db()
+    evaluate_competency_test(db, "creator", "assessment", True, 90)
+    row_id = db.execute(
+        "SELECT id FROM competency_tests WHERE user_id='creator'"
+    ).fetchone()["id"]
+    raw_details = '{"nested":' * 12000 + '0' + '}' * 12000
+    db.execute(
+        "UPDATE competency_tests SET details=? WHERE id=?",
+        (raw_details, row_id),
+    )
+
+    result = get_competency_test_history(db, "creator")[0]
+    assert result["details"] is None
+    assert result["details_valid"] is False
+    stored = db.execute(
+        "SELECT details FROM competency_tests WHERE id=?",
+        (row_id,),
+    ).fetchone()["details"]
+    assert stored == raw_details
     db.close()

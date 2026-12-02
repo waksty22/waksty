@@ -630,7 +630,9 @@ def get_competency_test_history(
         raw_details = item.get("details")
         try:
             details = json.loads(raw_details)
-        except (json.JSONDecodeError, TypeError, ValueError):
+            if isinstance(details, dict):
+                json.dumps(details, ensure_ascii=False, allow_nan=False)
+        except (json.JSONDecodeError, TypeError, ValueError, OverflowError, RecursionError):
             details = None
         details_valid = isinstance(details, dict)
         item["details"] = details if details_valid else None

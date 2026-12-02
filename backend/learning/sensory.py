@@ -135,8 +135,10 @@ def list_observations(
         try:
             parsed_metadata = json.loads(raw_metadata)
         except (TypeError, ValueError):
-            parsed_metadata = {}
-        item["metadata"] = parsed_metadata if isinstance(parsed_metadata, dict) else {}
+            parsed_metadata = None
+        metadata_valid = isinstance(parsed_metadata, dict)
+        item["metadata"] = parsed_metadata if metadata_valid else None
+        item["metadata_valid"] = metadata_valid
         result.append(item)
     return result
 

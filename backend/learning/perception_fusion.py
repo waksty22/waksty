@@ -74,7 +74,7 @@ def link_temporally_cooccurring_observation(
     if current["source"] == "live_camera_frame_received_by_server":
         return []
     try:
-        current_metadata = json.loads(current["metadata_json"] or "{}")
+        current_metadata = json.loads(current["metadata_json"])
     except (TypeError, ValueError):
         return []
     if not isinstance(current_metadata, dict):
@@ -84,7 +84,7 @@ def link_temporally_cooccurring_observation(
 
     def session_id(row: Any) -> str | None:
         try:
-            metadata = json.loads(row["metadata_json"] or "{}")
+            metadata = json.loads(row["metadata_json"])
         except (TypeError, ValueError):
             return ""
         if not isinstance(metadata, dict) or "session_id" not in metadata:
@@ -127,7 +127,7 @@ def link_temporally_cooccurring_observation(
         if other["source"] == "live_camera_frame_received_by_server":
             continue
         try:
-            other_metadata = json.loads(other["metadata_json"] or "{}")
+            other_metadata = json.loads(other["metadata_json"])
         except (TypeError, ValueError):
             continue
         if not isinstance(other_metadata, dict):

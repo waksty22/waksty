@@ -211,3 +211,30 @@ def test_promotion_fails_closed_on_invalid_sensory_metadata(
 
     assert db.execute("SELECT COUNT(*) FROM world_entities").fetchone()[0] == 0
     assert db.execute("SELECT COUNT(*) FROM world_relations").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    "corrupt_evidence",
+    ["{broken", "[]", "null", '"not-an-object"'],
+)
+def test_promotion_rejects_corrupt_candidate_evidence_without_world_writes(
+    db, corrupt_evidence
+):
+    candidate_id, _, _ = make_confirmed_candidate(db)
+    db.execute(
+        "UPDATE perception_fusion_candidates SET evidence_json=? WHERE id=?",
+        (corrupt_evidence, candidate_id),
+    )
+
+    with pytest.raises(ValueError, match="preuves du rapprochement sont corrompues"):
+        promote_confirmed_perception_fusion(
+            db, "creator", candidate_id, "tasse", "preuve explicite"
+        )
+
+    assert db.execute("SELECT COUNT(*) FROM world_entities").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM world_relations").fetchone()[0] == 0
+    stored = db.execute(
+        "SELECT evidence_json FROM perception_fusion_candidates WHERE id=?",
+        (candidate_id,),
+    ).fetchone()["evidence_json"]
+    assert stored == corrupt_evidence

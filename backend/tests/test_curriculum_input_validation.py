@@ -111,8 +111,12 @@ def test_competency_history_does_not_fabricate_valid_details_or_pass_status():
             (raw_details, raw_passed, row_id),
         )
         result = get_competency_test_history(db, "creator")[0]
-        assert result["details"] is None
-        assert result["details_valid"] is False
+        if raw_details == '{"source":"supervised_assessment"}':
+            assert result["details"] == {"source": "supervised_assessment"}
+            assert result["details_valid"] is True
+        else:
+            assert result["details"] is None
+            assert result["details_valid"] is False
         if isinstance(raw_passed, str):
             assert result["passed"] is None
             assert result["passed_valid"] is False

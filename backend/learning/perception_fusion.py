@@ -268,10 +268,10 @@ def review_perception_fusion(
 
     try:
         stored_evidence = json.loads(row["evidence_json"] or "{}")
-        if not isinstance(stored_evidence, dict):
-            stored_evidence = {}
-    except (TypeError, ValueError):
-        stored_evidence = {}
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Les preuves du rapprochement sont corrompues.") from exc
+    if not isinstance(stored_evidence, dict):
+        raise ValueError("Les preuves du rapprochement sont corrompues.")
 
     reviewed_at = _now().isoformat()
     stored_evidence["human_review"] = {

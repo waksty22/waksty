@@ -269,7 +269,7 @@ def review_perception_fusion(
         raise ValueError("Ce candidat a déjà été examiné et ne peut plus être modifié.")
 
     try:
-        stored_evidence = json.loads(row["evidence_json"] or "{}")
+        stored_evidence = json.loads(row["evidence_json"])
     except (TypeError, ValueError) as exc:
         raise ValueError("Les preuves du rapprochement sont corrompues.") from exc
     if not isinstance(stored_evidence, dict):

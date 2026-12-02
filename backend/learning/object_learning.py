@@ -120,11 +120,16 @@ def _validated_confidence(value: Any) -> float:
     return number
 
 
+def _normalize_user_id(user_id: str) -> str:
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise ValueError("Identifiant utilisateur invalide.")
+    return user_id.strip()
+
+
 def _require_known_object(
     db: sqlite3.Connection, user_id: str, word: str
 ) -> tuple[str, str]:
-    if not isinstance(user_id, str) or not user_id.strip():
-        raise ValueError("Identifiant utilisateur invalide.")
+    user_id = _normalize_user_id(user_id)
     word = _clean(word, "Mot", 80).casefold()
     vocab = db.execute(
         """SELECT state FROM personal_vocabulary
@@ -174,6 +179,7 @@ def teach_object_property(
     confidence: float = 0.9,
     source_type: str = "taught",
 ) -> dict[str, Any]:
+    user_id = _normalize_user_id(user_id)
     word, object_id = _require_known_object(db, user_id, word)
     key = _clean(property_key, "Propriété", 40).casefold()
     if key not in ALLOWED_PROPERTY_KEYS:
@@ -232,6 +238,7 @@ def correct_object_property(
     evidence: str,
 ) -> dict[str, Any]:
     """Correct one learned object property while retaining its prior evidence."""
+    user_id = _normalize_user_id(user_id)
     word, object_id = _require_known_object(db, user_id, word)
     key = _clean(property_key, "Propriété", 40).casefold()
     if key not in ALLOWED_PROPERTY_KEYS:
@@ -310,6 +317,7 @@ def confirm_object_property(
     evidence: str,
 ) -> dict[str, Any]:
     """Mark an existing object property as explicitly confirmed by its owner."""
+    user_id = _normalize_user_id(user_id)
     word, object_id = _require_known_object(db, user_id, word)
     key = _clean(property_key, "Propriété", 40).casefold()
     if key not in ALLOWED_PROPERTY_KEYS:
@@ -347,8 +355,7 @@ def confirm_object_property(
 
 
 def list_known_objects(db: sqlite3.Connection, user_id: str) -> list[dict[str, Any]]:
-    if not isinstance(user_id, str) or not user_id.strip():
-        raise ValueError("Identifiant utilisateur invalide.")
+    user_id = _normalize_user_id(user_id)
     objects = db.execute(
         """SELECT e.id, e.properties_json
            FROM world_entities e
@@ -404,6 +411,7 @@ def list_known_objects(db: sqlite3.Connection, user_id: str) -> list[dict[str, A
 def compare_known_objects(
     db: sqlite3.Connection, user_id: str, first_word: str, second_word: str
 ) -> dict[str, Any]:
+    user_id = _normalize_user_id(user_id)
     first_word, first_id = _require_known_object(db, user_id, first_word)
     second_word, second_id = _require_known_object(db, user_id, second_word)
     if first_id == second_id:
@@ -479,6 +487,7 @@ def record_object_experience(
     source_type: str = "observed",
     autobiographical_event_id: int | None = None,
 ) -> dict[str, Any]:
+    user_id = _normalize_user_id(user_id)
     word, object_id = _require_known_object(db, user_id, word)
     if autobiographical_event_id is not None:
         if (

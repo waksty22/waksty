@@ -827,3 +827,46 @@ def test_concurrent_object_property_correction_cannot_overwrite_newer_value(db):
     assert db.execute(
         "SELECT COUNT(*) FROM object_property_history"
     ).fetchone()[0] == 0
+
+
+
+def test_object_learning_normalizes_user_identity_across_all_operations(db):
+    add_recognized_object(db, "pomme")
+    add_recognized_object(db, "banane")
+
+    taught = teach_object_property(
+        db, " creator ", "pomme", "couleur", "rouge",
+        evidence="Le Créateur enseigne la couleur.",
+    )
+    assert taught["property_value"] == "rouge"
+
+    recorded = record_object_experience(
+        db, " creator ", "pomme", "poser", "reste sur la table",
+    )
+    assert recorded["word"] == "pomme"
+
+    listed = list_known_objects(db, " creator ")
+    assert {item["word"] for item in listed} == {"pomme", "banane"}
+    assert next(item for item in listed if item["word"] == "pomme")["properties"][0]["property_value"] == "rouge"
+
+    compared = compare_known_objects(db, " creator ", "pomme", "banane")
+    assert compared["first"] == "pomme"
+
+    confirmed = confirm_object_property(
+        db, " creator ", "pomme", "couleur", "rouge",
+        evidence="Confirmation explicite.",
+    )
+    assert confirmed["source_type"] == "confirmed"
+
+    corrected = correct_object_property(
+        db, " creator ", "pomme", "couleur", "rouge", "verte",
+        "Correction explicite du Créateur.",
+    )
+    assert corrected["property_value"] == "verte"
+
+    assert db.execute(
+        "SELECT COUNT(*) FROM object_properties WHERE user_id=' creator '"
+    ).fetchone()[0] == 0
+    assert db.execute(
+        "SELECT COUNT(*) FROM object_experiences WHERE user_id=' creator '"
+    ).fetchone()[0] == 0

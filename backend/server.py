@@ -4126,6 +4126,18 @@ def execute_tool(
             if len(evidence) > 1000:
                 raise ValueError("Le message de correction est trop long pour être conservé comme preuve.")
             with db_connection() as correction_db:
+                if not isinstance(word, str) or not word.strip():
+                    return {
+                        "corrected": False,
+                        "error": "Correction refusée : le mot de l'objet est invalide.",
+                    }
+                object_id = "object:" + word.strip().casefold()
+                existing_entity = get_world_entity(correction_db, user_id, object_id)
+                if existing_entity and existing_entity.get("properties_valid") is False:
+                    return {
+                        "corrected": False,
+                        "error": "Correction refusée : les propriétés existantes de l'objet sont corrompues et doivent être vérifiées.",
+                    }
                 result = correct_object_property(
                     correction_db, user_id, word, property_key,
                     previous_value, corrected_value, evidence,
@@ -6659,9 +6671,18 @@ async def api_teach_object_property(
     data = await _json_object(request)
     try:
         with db_connection() as db:
+            raw_word = data.get("word", "")
+            if isinstance(raw_word, str) and raw_word.strip():
+                existing_entity = get_world_entity(
+                    db, user_id, "object:" + raw_word.strip().casefold()
+                )
+                if existing_entity and existing_entity.get("properties_valid") is False:
+                    raise ValueError(
+                        "Enseignement refusé : les propriétés existantes de l'objet sont corrompues et doivent être vérifiées."
+                    )
             result = teach_object_property(
                 db, user_id,
-                data.get("word", ""),
+                raw_word,
                 data.get("property", ""),
                 data.get("value", ""),
                 evidence=data.get("evidence", ""),
@@ -6700,9 +6721,18 @@ async def api_correct_object_property(
         raise HTTPException(status_code=403, detail="Une approbation explicite du Créateur est obligatoire.")
     try:
         with db_connection() as db:
+            raw_word = data.get("word", "")
+            if isinstance(raw_word, str) and raw_word.strip():
+                existing_entity = get_world_entity(
+                    db, user_id, "object:" + raw_word.strip().casefold()
+                )
+                if existing_entity and existing_entity.get("properties_valid") is False:
+                    raise ValueError(
+                        "Correction refusée : les propriétés existantes de l'objet sont corrompues et doivent être vérifiées."
+                    )
             result = correct_object_property(
                 db, user_id,
-                data.get("word", ""),
+                raw_word,
                 data.get("property", ""),
                 data.get("previous_value", ""),
                 data.get("value", ""),

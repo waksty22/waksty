@@ -420,3 +420,17 @@ def test_calculate_cognitive_profile_does_not_hide_schema_errors(
 
     with pytest.raises(sqlite3.OperationalError, match="no such table"):
         calculate_cognitive_profile("creator", force_recompute=True)
+
+
+@pytest.mark.parametrize("raw_details", ["", "{broken", "[]", "null", '"scalar"'])
+def test_empty_or_corrupt_supervised_details_never_become_empty_object(raw_details):
+    row = {
+        "test_name": "mots:vocabulaire",
+        "passed": 1,
+        "score": 100,
+        "tested_at": "2026-12-02T10:00:00Z",
+        "details": raw_details,
+    }
+    profile, count = build_validated_skill_data([row])
+    assert profile == {}
+    assert count == 0

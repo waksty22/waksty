@@ -33,7 +33,7 @@ def normalize_evidence_text(value: str) -> str:
 def _assessment_details(value: Any) -> dict[str, Any] | None:
     if isinstance(value, str):
         try:
-            value = json.loads(value or "{}")
+            value = json.loads(value)
         except (TypeError, ValueError, json.JSONDecodeError):
             return None
     return value if isinstance(value, dict) else None

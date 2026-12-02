@@ -367,3 +367,80 @@ def test_non_creator_cannot_confirm_object_property(object_api_db):
     assert object_api_db.execute(
         "SELECT source_type FROM object_properties"
     ).fetchone()[0] == "taught"
+
+
+def test_teaching_object_property_refuses_corrupt_world_properties(object_api_db):
+    object_api_db.execute(
+        "UPDATE world_entities SET properties_json=? WHERE id=?",
+        ("{broken", "object:pomme"),
+    )
+    payload = {
+        "word": "pomme", "property": "forme", "value": "ronde",
+        "evidence": "Le Créateur enseigne la forme de la pomme.",
+    }
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(server.api_teach_object_property(
+            JsonRequest(payload), auth="creator"
+        ))
+    assert error.value.status_code == 422
+    assert object_api_db.execute(
+        "SELECT COUNT(*) FROM object_properties WHERE property_key='forme'"
+    ).fetchone()[0] == 0
+    assert object_api_db.execute(
+        "SELECT properties_json FROM world_entities WHERE id='object:pomme'"
+    ).fetchone()[0] == "{broken"
+
+
+def test_api_correction_refuses_corrupt_world_properties_without_changing_learning(
+    object_api_db,
+):
+    object_api_db.execute(
+        "UPDATE world_entities SET properties_json=? WHERE id=?",
+        ("[]", "object:pomme"),
+    )
+    payload = {
+        "word": "pomme", "property": "couleur", "previous_value": "rouge",
+        "value": "jaune",
+        "evidence": "Correction explicite du Créateur après vérification.",
+        "supervisor_approved": True,
+    }
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(server.api_correct_object_property(
+            JsonRequest(payload), auth="creator"
+        ))
+    assert error.value.status_code == 422
+    assert object_api_db.execute(
+        "SELECT property_value FROM object_properties"
+    ).fetchone()[0] == "rouge"
+    assert object_api_db.execute(
+        "SELECT COUNT(*) FROM object_property_history"
+    ).fetchone()[0] == 0
+
+
+def test_chat_correction_refuses_corrupt_world_properties_without_mutation(
+    object_api_db,
+):
+    object_api_db.execute(
+        "UPDATE world_entities SET properties_json=? WHERE id=?",
+        ("null", "object:pomme"),
+    )
+    result = server.execute_tool(
+        "correct_object_property",
+        {
+            "word": "pomme", "property": "couleur",
+            "previous_value": "rouge", "value": "jaune",
+        },
+        "creator",
+        user_source_text="Non, la pomme est jaune.",
+    )
+    assert result["corrected"] is False
+    assert "corrompues" in result["error"]
+    assert object_api_db.execute(
+        "SELECT property_value FROM object_properties"
+    ).fetchone()[0] == "rouge"
+    assert object_api_db.execute(
+        "SELECT COUNT(*) FROM object_property_history"
+    ).fetchone()[0] == 0
+    assert object_api_db.execute(
+        "SELECT properties_json FROM world_entities WHERE id='object:pomme'"
+    ).fetchone()[0] == "null"

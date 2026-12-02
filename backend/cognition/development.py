@@ -119,10 +119,14 @@ def list_affective_history(db, user_id: str, limit: int = 30) -> list[dict[str, 
     result = []
     for row in rows:
         item = dict(row)
+        raw_state = item.pop("state_json")
         try:
-            item["state"] = json.loads(item.pop("state_json"))
+            parsed_state = json.loads(raw_state)
         except (ValueError, TypeError):
-            item["state"] = {}
+            parsed_state = None
+        state_valid = isinstance(parsed_state, dict)
+        item["state"] = parsed_state if state_valid else None
+        item["state_valid"] = state_valid
         result.append(item)
     return result
 
@@ -216,10 +220,14 @@ def list_decisions(db, user_id: str, limit: int = 30) -> list[dict[str, Any]]:
     for row in rows:
         item = dict(row)
         for field, target in (("options_json", "options"), ("evidence_json", "evidence")):
+            raw_value = item.pop(field)
             try:
-                item[target] = json.loads(item.pop(field))
+                parsed_value = json.loads(raw_value)
             except (ValueError, TypeError):
-                item[target] = []
+                parsed_value = None
+            value_valid = isinstance(parsed_value, list)
+            item[target] = parsed_value if value_valid else None
+            item[f"{target}_valid"] = value_valid
         result.append(item)
     return result
 

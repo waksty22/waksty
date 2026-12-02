@@ -441,6 +441,8 @@ def upsert_world_entity(
             )
         try:
             existing_properties = json.loads(existing.get("properties_json"))
+            if isinstance(existing_properties, dict):
+                existing_properties = _validate_properties(existing_properties)
         except (TypeError, ValueError):
             existing_properties = None
         if not isinstance(existing_properties, dict):

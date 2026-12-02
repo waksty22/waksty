@@ -136,7 +136,7 @@ def test_entity_relations_order_by_absolute_timestamp():
     db.close()
 
 
-@pytest.mark.parametrize("raw_properties", ["", "{broken", "[]", "null", '"scalar"'])
+@pytest.mark.parametrize("raw_properties", ["", "{broken", "[]", "null", '"scalar"', '{"value": NaN}', '{"value": Infinity}'])
 def test_world_entity_reads_mark_corrupt_properties_instead_of_fabricating_empty_object(
     raw_properties,
 ):

@@ -56,8 +56,15 @@ def _decode_json_fields(item: dict[str, Any]) -> dict[str, Any]:
         if key not in item or not isinstance(item[key], str):
             continue
         try:
-            item[key.removesuffix("_json")] = json.loads(item[key])
-        except (TypeError, ValueError):
+            item[key.removesuffix("_json")] = json.loads(
+                item[key],
+                parse_constant=lambda value: (_ for _ in ()).throw(
+                    ValueError(f"Constante JSON non standard : {value}")
+                ),
+            )
+        except (TypeError, ValueError, RecursionError):
+            # Persisted JSON is untrusted: reject NaN/Infinity and excessive
+            # nesting without letting one corrupt row abort the shared snapshot.
             item[key.removesuffix("_json")] = None
         if key.endswith("_json"):
             item.pop(key, None)

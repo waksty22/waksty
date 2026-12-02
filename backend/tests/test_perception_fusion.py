@@ -12,6 +12,8 @@ from learning.perception_fusion import (
     review_perception_fusion,
 )
 
+_DEEP_NESTED_JSON = '{"nested":' * 1100 + '0' + '}' * 1100
+
 
 @pytest.fixture
 def db():
@@ -317,7 +319,10 @@ def test_temporal_fusion_rejects_explicitly_unanalysed_observations(
     assert list_perception_fusions(db, "creator") == []
 
 
-@pytest.mark.parametrize("corrupt_evidence", ["", "{broken", "[]", "null", '"unexpected"'])
+@pytest.mark.parametrize(
+    "corrupt_evidence",
+    ["", "{broken", "[]", "null", '"unexpected"', '{"score":NaN}', '{"score":Infinity}', _DEEP_NESTED_JSON],
+)
 def test_review_rejects_corrupt_candidate_evidence_without_confirming(
     db, corrupt_evidence
 ):
@@ -345,7 +350,10 @@ def test_review_rejects_corrupt_candidate_evidence_without_confirming(
     assert row["evidence_json"] == corrupt_evidence
 
 
-@pytest.mark.parametrize("corrupt_metadata", ["", "{broken", "[]", "null", '"not-an-object"'])
+@pytest.mark.parametrize(
+    "corrupt_metadata",
+    ["", "{broken", "[]", "null", '"not-an-object"', '{"score":NaN}', '{"score":Infinity}', _DEEP_NESTED_JSON],
+)
 @pytest.mark.parametrize("corrupt_side", ["current", "other"])
 def test_temporal_fusion_rejects_corrupt_observation_metadata(
     db, corrupt_metadata, corrupt_side
@@ -371,7 +379,7 @@ def test_temporal_fusion_rejects_corrupt_observation_metadata(
 
 @pytest.mark.parametrize(
     "corrupt_evidence",
-    ["", "{broken", "[]", "null", '"not-an-object"'],
+    ["", "{broken", "[]", "null", '"not-an-object"', '{"score":NaN}', '{"score":Infinity}', _DEEP_NESTED_JSON],
 )
 def test_fusion_history_marks_corrupt_evidence_without_fabricating_empty_object(
     db, corrupt_evidence

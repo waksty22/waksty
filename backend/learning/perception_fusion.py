@@ -25,6 +25,23 @@ def _require_user_id(user_id: str) -> str:
     return user_id.strip()
 
 
+def _reject_nonstandard_json_constant(value: str) -> None:
+    raise ValueError(f"Constante JSON non standard : {value}")
+
+
+def _load_strict_object(raw: Any) -> dict[str, Any]:
+    """Decode persisted fusion metadata/evidence without permissive JSON values."""
+    try:
+        value = json.loads(raw, parse_constant=_reject_nonstandard_json_constant)
+        if not isinstance(value, dict):
+            raise ValueError("Un objet JSON est attendu.")
+        # Also validate decoded nested values and reject excessive nesting.
+        json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+        raise ValueError("Objet JSON invalide.") from exc
+    return value
+
+
 def init_perception_fusion_tables(db: sqlite3.Connection) -> None:
     db.executescript("""
         CREATE TABLE IF NOT EXISTS perception_fusion_candidates (
@@ -79,20 +96,18 @@ def link_temporally_cooccurring_observation(
     if current["source"] == "live_camera_frame_received_by_server":
         return []
     try:
-        current_metadata = json.loads(current["metadata_json"])
-    except (TypeError, ValueError):
-        return []
-    if not isinstance(current_metadata, dict):
+        current_metadata = _load_strict_object(current["metadata_json"])
+    except ValueError:
         return []
     if current_metadata.get("semantic_analysis_performed") is False:
         return []
 
     def session_id(row: Any) -> str | None:
         try:
-            metadata = json.loads(row["metadata_json"])
-        except (TypeError, ValueError):
+            metadata = _load_strict_object(row["metadata_json"])
+        except ValueError:
             return ""
-        if not isinstance(metadata, dict) or "session_id" not in metadata:
+        if "session_id" not in metadata:
             return None
         value = metadata["session_id"]
         if not isinstance(value, str) or not value.strip() or len(value) > 128:
@@ -132,10 +147,8 @@ def link_temporally_cooccurring_observation(
         if other["source"] == "live_camera_frame_received_by_server":
             continue
         try:
-            other_metadata = json.loads(other["metadata_json"])
-        except (TypeError, ValueError):
-            continue
-        if not isinstance(other_metadata, dict):
+            other_metadata = _load_strict_object(other["metadata_json"])
+        except ValueError:
             continue
         if other_metadata.get("semantic_analysis_performed") is False:
             continue
@@ -220,10 +233,10 @@ def list_perception_fusions(
         item = dict(row)
         raw_evidence = item.pop("evidence_json")
         try:
-            parsed_evidence = json.loads(raw_evidence)
-        except (TypeError, ValueError):
+            parsed_evidence = _load_strict_object(raw_evidence)
+        except ValueError:
             parsed_evidence = None
-        evidence_valid = isinstance(parsed_evidence, dict)
+        evidence_valid = parsed_evidence is not None
         item["evidence"] = parsed_evidence if evidence_valid else None
         item["evidence_valid"] = evidence_valid
         result.append(item)
@@ -272,11 +285,9 @@ def review_perception_fusion(
         raise ValueError("Ce candidat a déjà été examiné et ne peut plus être modifié.")
 
     try:
-        stored_evidence = json.loads(row["evidence_json"])
-    except (TypeError, ValueError) as exc:
+        stored_evidence = _load_strict_object(row["evidence_json"])
+    except ValueError as exc:
         raise ValueError("Les preuves du rapprochement sont corrompues.") from exc
-    if not isinstance(stored_evidence, dict):
-        raise ValueError("Les preuves du rapprochement sont corrompues.")
 
     reviewed_at = _now().isoformat()
     stored_evidence["human_review"] = {

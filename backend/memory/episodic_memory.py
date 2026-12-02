@@ -164,10 +164,9 @@ def _reject_nonstandard_json_constant(value: str) -> None:
 
 def _parse_tags(raw: Any) -> list[str]:
     """Decode persisted tags defensively and enforce the write-time bounds."""
-    # A valid serialized tag list is small (20 tags of at most 40 Unicode
-    # characters). Reject oversized legacy payloads before decoding so a
-    # corrupted row cannot inflate memory/search work without limit.
-    max_serialized_length = MAX_TAGS * (MAX_TAG_LENGTH * 6 + 4) + 2
+    # Allow worst-case JSON escaping, including UTF-16 surrogate pairs for
+    # non-BMP characters, while keeping legacy payloads strictly bounded.
+    max_serialized_length = MAX_TAGS * (MAX_TAG_LENGTH * 12 + 4) + 2
     if not isinstance(raw, str) or len(raw) > max_serialized_length:
         return []
     try:

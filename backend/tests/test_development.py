@@ -8,6 +8,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from cognition.development import (
     evaluate_decision,
+    list_affective_history,
+    list_decisions,
+    record_affective_snapshot,
     init_development_tables,
     record_decision,
 )
@@ -125,3 +128,64 @@ def test_concurrent_decision_evaluation_cannot_overwrite_first_committed_result(
     assert row["outcome"] == "Résultat enregistré par la première requête."
     assert row["status"] == "evaluated"
 
+
+
+@pytest.mark.parametrize("raw_state", ["", "{broken", "[]", "null", '"scalar"'])
+def test_affective_history_does_not_disguise_corrupt_state(development_db, raw_state):
+    cursor = development_db.execute(
+        """INSERT INTO affective_history
+           (user_id,source,event_label,state_json,created_at)
+           VALUES (?,?,?,?,?)""",
+        ("creator", "test", "corrupt", raw_state, "2026-12-02T00:00:00Z"),
+    )
+    item = next(
+        entry for entry in list_affective_history(development_db, "creator")
+        if entry["id"] == cursor.lastrowid
+    )
+    assert item["state"] is None
+    assert item["state_valid"] is False
+    stored = development_db.execute(
+        "SELECT state_json FROM affective_history WHERE id=?",
+        (cursor.lastrowid,),
+    ).fetchone()["state_json"]
+    assert stored == raw_state
+
+
+@pytest.mark.parametrize(
+    ("field", "target", "raw_value"),
+    [
+        ("options_json", "options", ""),
+        ("options_json", "options", "{broken"),
+        ("options_json", "options", "[]"),
+        ("options_json", "options", "null"),
+        ("evidence_json", "evidence", ""),
+        ("evidence_json", "evidence", "{broken"),
+        ("evidence_json", "evidence", "{}"),
+        ("evidence_json", "evidence", "null"),
+    ],
+)
+def test_decision_history_reports_invalid_json_without_fabricating_empty_lists(
+    development_db, field, target, raw_value
+):
+    decision = record_decision(
+        development_db, "creator", "Quel choix ?", ["A", "B"],
+    )
+    development_db.execute(
+        f"UPDATE decision_journal SET {field}=? WHERE id=?",
+        (raw_value, decision["id"]),
+    )
+    item = next(
+        entry for entry in list_decisions(development_db, "creator")
+        if entry["id"] == decision["id"]
+    )
+    if raw_value in ("[]",) and target == "options":
+        assert item[target] == []
+        assert item[f"{target}_valid"] is True
+    else:
+        assert item[target] is None
+        assert item[f"{target}_valid"] is False
+    stored = development_db.execute(
+        f"SELECT {field} FROM decision_journal WHERE id=?",
+        (decision["id"],),
+    ).fetchone()[field]
+    assert stored == raw_value

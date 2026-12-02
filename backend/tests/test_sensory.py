@@ -246,15 +246,37 @@ def test_list_observations_rejects_invalid_limit(db, invalid_limit):
         list_observations(db, "creator", invalid_limit)
 
 
-def test_list_observations_returns_object_for_malformed_or_non_object_metadata(db):
+@pytest.mark.parametrize("invalid_metadata", ["{broken", "[]", "null", '"not-an-object"'])
+def test_list_observations_marks_corrupt_metadata_without_fabricating_empty_object(
+    db, invalid_metadata
+):
     observation = record_observation(
         db, "creator", "vision", "Objet", "camera"
     )
     db.execute(
-        "UPDATE sensory_observations SET metadata_json='[]' WHERE observation_id=?",
-        (observation["observation_id"],),
+        "UPDATE sensory_observations SET metadata_json=? WHERE observation_id=?",
+        (invalid_metadata, observation["observation_id"]),
     )
-    assert list_observations(db, "creator")[0]["metadata"] == {}
+
+    item = list_observations(db, "creator")[0]
+
+    assert item["metadata"] is None
+    assert item["metadata_valid"] is False
+    stored = db.execute(
+        "SELECT metadata_json FROM sensory_observations WHERE observation_id=?",
+        (observation["observation_id"],),
+    ).fetchone()["metadata_json"]
+    assert stored == invalid_metadata
+
+
+def test_list_observations_marks_valid_metadata_explicitly(db):
+    record_observation(
+        db, "creator", "vision", "Objet", "camera",
+        metadata={"session_id": "session-1"},
+    )
+    item = list_observations(db, "creator")[0]
+    assert item["metadata"] == {"session_id": "session-1"}
+    assert item["metadata_valid"] is True
 
 
 @pytest.mark.parametrize("invalid_word", [None, 7, True, {}, []])

@@ -478,6 +478,8 @@ def update_cognitive_milestones(
             COALESCE(AVG(passed), 0.0) AS success_rate
         FROM competency_tests
         WHERE user_id = ?
+          AND typeof(passed) = 'integer'
+          AND passed IN (0, 1)
         """,
         (user_id,)
     )
@@ -678,11 +680,34 @@ def get_learning_statistics(
     cursor = db.execute(
         """
         SELECT
-            COUNT(*) AS total_tests,
+            COUNT(*) AS total_rows,
 
-            COALESCE(SUM(passed), 0) AS passed_tests,
+            COUNT(
+                CASE
+                    WHEN typeof(passed) = 'integer' AND passed IN (0, 1)
+                    THEN 1
+                END
+            ) AS total_tests,
 
-            COALESCE(AVG(passed), 0.0) AS success_rate,
+            COALESCE(
+                SUM(
+                    CASE
+                        WHEN typeof(passed) = 'integer' AND passed = 1
+                        THEN 1 ELSE 0
+                    END
+                ),
+                0
+            ) AS passed_tests,
+
+            COALESCE(
+                AVG(
+                    CASE
+                        WHEN typeof(passed) = 'integer' AND passed IN (0, 1)
+                        THEN passed
+                    END
+                ),
+                0.0
+            ) AS success_rate,
 
             COALESCE(AVG(score), 0.0) AS average_score,
 
@@ -729,12 +754,17 @@ def get_learning_statistics(
         test_stats.get("total_tests") or 0
     )
 
+    total_rows = int(
+        test_stats.get("total_rows") or 0
+    )
+
     passed_tests = int(
         test_stats.get("passed_tests") or 0
     )
 
     return {
         "total_tests": total_tests,
+        "invalid_tests": max(0, total_rows - total_tests),
         "passed_tests": passed_tests,
         "failed_tests": total_tests - passed_tests,
 

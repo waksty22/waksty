@@ -240,6 +240,27 @@ def test_list_observations_rejects_invalid_user_identity(db, invalid_user_id):
         list_observations(db, invalid_user_id)
 
 
+def test_sensory_user_identity_is_normalized_consistently(db):
+    observation = record_observation(
+        db, " creator ", "vision", "Un coq rouge", "camera_analysis"
+    )
+    assert observation["user_id"] == "creator"
+    assert list_observations(db, " creator ")[0]["observation_id"] == observation["observation_id"]
+
+    record_heard_word(db, "creator", "coq")
+    advance_word(db, "creator", "coq", "imitated", evidence="Imitation validée")
+    result = associate_word_with_observation(
+        db, " creator ", "coq", observation["observation_id"],
+        "Association confirmée par le créateur",
+    )
+    assert result["association_saved"] is True
+    stored = db.execute(
+        "SELECT user_id FROM word_visual_associations WHERE observation_id=?",
+        (observation["observation_id"],),
+    ).fetchone()
+    assert stored["user_id"] == "creator"
+
+
 @pytest.mark.parametrize("invalid_limit", [None, "10", 1.5, True, False, 0, -1, {}])
 def test_list_observations_rejects_invalid_limit(db, invalid_limit):
     with pytest.raises(ValueError, match="limite"):

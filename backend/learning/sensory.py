@@ -17,6 +17,12 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _require_user_id(user_id: str) -> str:
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise ValueError("Identifiant utilisateur invalide.")
+    return user_id.strip()
+
+
 def _load_strict_metadata(raw: Any) -> dict[str, Any]:
     """Decode persisted metadata as strict JSON, rejecting NaN and deep nesting."""
     try:
@@ -75,8 +81,7 @@ def record_observation(
     confidence: float = 0.5,
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    if not isinstance(user_id, str) or not user_id.strip():
-        raise ValueError("Identifiant utilisateur invalide.")
+    user_id = _require_user_id(user_id)
     if not isinstance(modality, str) or modality not in {"audio", "vision"}:
         raise ValueError("Modalité sensorielle invalide.")
     if not isinstance(content, str):
@@ -132,8 +137,7 @@ def record_observation(
 def list_observations(
     db: sqlite3.Connection, user_id: str, limit: int = 30
 ) -> list[dict[str, Any]]:
-    if not isinstance(user_id, str) or not user_id.strip():
-        raise ValueError("Identifiant utilisateur invalide.")
+    user_id = _require_user_id(user_id)
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         raise ValueError("La limite doit être un entier positif.")
     limit = min(limit, 100)
@@ -166,8 +170,7 @@ def associate_word_with_observation(
     observation_id: str,
     evidence: str,
 ) -> dict[str, Any]:
-    if not isinstance(user_id, str) or not user_id.strip():
-        raise ValueError("Identifiant utilisateur invalide.")
+    user_id = _require_user_id(user_id)
     if not isinstance(word, str):
         raise ValueError("Indique un seul mot valide.")
     if not isinstance(observation_id, str) or not observation_id.strip():

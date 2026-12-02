@@ -246,7 +246,7 @@ def test_list_observations_rejects_invalid_limit(db, invalid_limit):
         list_observations(db, "creator", invalid_limit)
 
 
-@pytest.mark.parametrize("invalid_metadata", ["{broken", "[]", "null", '"not-an-object"'])
+@pytest.mark.parametrize("invalid_metadata", ["", "{broken", "[]", "null", '"not-an-object"'])
 def test_list_observations_marks_corrupt_metadata_without_fabricating_empty_object(
     db, invalid_metadata
 ):

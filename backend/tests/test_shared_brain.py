@@ -1536,3 +1536,22 @@ def test_snapshot_preserves_commit_error_when_rollback_also_fails():
     db.rollback()
     assert not db.in_transaction
     db.close()
+
+def test_shared_brain_json_decoder_rejects_nonstandard_and_deep_json():
+    from cognition.shared_brain import _decode_json_fields
+
+    decoded = _decode_json_fields({
+        "metadata_json": '{"confidence": NaN}',
+        "properties_json": '{"weight": Infinity}',
+        "evidence_json": "[" * 1200 + "]" * 1200,
+        "details": '{"valid": true}',
+    })
+
+    assert decoded["metadata"] is None
+    assert decoded["properties"] is None
+    assert decoded["evidence"] is None
+    assert decoded["details"] == {"valid": True}
+    assert "metadata_json" not in decoded
+    assert "properties_json" not in decoded
+    assert "evidence_json" not in decoded
+

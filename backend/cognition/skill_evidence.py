@@ -30,13 +30,23 @@ def normalize_evidence_text(value: str) -> str:
     return " ".join(value.split()).casefold()
 
 
+def _reject_non_json_constant(value: str) -> None:
+    raise ValueError(f"Constante JSON non standard : {value}")
+
+
 def _assessment_details(value: Any) -> dict[str, Any] | None:
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except (TypeError, ValueError, json.JSONDecodeError):
+    """Return only strict, finite, reasonably nested JSON object details."""
+    try:
+        if isinstance(value, str):
+            value = json.loads(value, parse_constant=_reject_non_json_constant)
+        if not isinstance(value, dict):
             return None
-    return value if isinstance(value, dict) else None
+        # Validate already-decoded dictionaries too: Python permits NaN and
+        # Infinity even though they are not valid JSON values.
+        json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return None
+    return value
 
 
 def build_validated_skill_data(

@@ -434,3 +434,68 @@ def test_empty_or_corrupt_supervised_details_never_become_empty_object(raw_detai
     profile, count = build_validated_skill_data([row])
     assert profile == {}
     assert count == 0
+
+
+
+@pytest.mark.parametrize(
+    "raw_details",
+    [
+        '{"source":"supervised_assessment","supervisor_approved":true,"evidence":"Preuve supervisée suffisamment détaillée.","extra":NaN}',
+        '{"source":"supervised_assessment","supervisor_approved":true,"evidence":"Preuve supervisée suffisamment détaillée.","extra":Infinity}',
+        "[" * 1200 + "0" + "]" * 1200,
+    ],
+)
+def test_non_strict_or_excessively_nested_supervised_json_is_ignored(raw_details):
+    row = {
+        "test_name": "mots:vocabulaire",
+        "passed": 1,
+        "score": 100,
+        "tested_at": "2026-12-02T10:00:00Z",
+        "details": raw_details,
+    }
+    profile, count = build_validated_skill_data([row])
+    assert profile == {}
+    assert count == 0
+
+
+@pytest.mark.parametrize(
+    "extra_value",
+    [float("nan"), float("inf"), float("-inf")],
+)
+def test_non_finite_values_in_decoded_supervised_details_are_ignored(extra_value):
+    row = {
+        "test_name": "mots:vocabulaire",
+        "passed": 1,
+        "score": 100,
+        "tested_at": "2026-12-02T10:00:00Z",
+        "details": {
+            "source": "supervised_assessment",
+            "supervisor_approved": True,
+            "evidence": "Preuve supervisée suffisamment détaillée.",
+            "extra": extra_value,
+        },
+    }
+    profile, count = build_validated_skill_data([row])
+    assert profile == {}
+    assert count == 0
+
+
+def test_excessively_nested_decoded_supervised_details_are_ignored():
+    details = {
+        "source": "supervised_assessment",
+        "supervisor_approved": True,
+        "evidence": "Preuve supervisée suffisamment détaillée.",
+    }
+    nested = details
+    for _ in range(1200):
+        nested = {"nested": nested}
+    row = {
+        "test_name": "mots:vocabulaire",
+        "passed": 1,
+        "score": 100,
+        "tested_at": "2026-12-02T10:00:00Z",
+        "details": nested,
+    }
+    profile, count = build_validated_skill_data([row])
+    assert profile == {}
+    assert count == 0

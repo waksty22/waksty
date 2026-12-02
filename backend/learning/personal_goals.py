@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+import uuid
 from typing import Any
 
 from learning.causal_learning import suggest_supervised_learning_agenda
@@ -161,27 +162,35 @@ def record_personal_goal_step(
     if row is None:
         raise ValueError("Étape introuvable pour cet utilisateur.")
     status = "completed" if completed else "pending"
-    db.execute(
-        """UPDATE goal_steps SET status=?, evidence=?, updated_at=CURRENT_TIMESTAMP
-           WHERE id=? AND goal_id=?""",
-        (status, evidence, step_id, goal_id),
-    )
-    stats = db.execute(
-        """SELECT COUNT(*) AS total,
-                  SUM(CASE WHEN status='completed' AND length(trim(evidence))>0
-                           THEN 1 ELSE 0 END) AS done
-           FROM goal_steps WHERE goal_id=?""",
-        (goal_id,),
-    ).fetchone()
-    total = int(stats["total"] or 0)
-    done = int(stats["done"] or 0)
-    progress = 100.0 * done / total if total else 0.0
-    goal_status = "completed" if total > 0 and done == total else "active"
-    db.execute(
-        """UPDATE goals SET progress=?, status=?, updated_at=CURRENT_TIMESTAMP
-           WHERE id=? AND user_id=?""",
-        (progress, goal_status, goal_id, user_id),
-    )
+    savepoint = f"personal_goal_step_{uuid.uuid4().hex}"
+    db.execute(f"SAVEPOINT {savepoint}")
+    try:
+        db.execute(
+            """UPDATE goal_steps SET status=?, evidence=?, updated_at=CURRENT_TIMESTAMP
+               WHERE id=? AND goal_id=?""",
+            (status, evidence, step_id, goal_id),
+        )
+        stats = db.execute(
+            """SELECT COUNT(*) AS total,
+                      SUM(CASE WHEN status='completed' AND length(trim(evidence))>0
+                               THEN 1 ELSE 0 END) AS done
+               FROM goal_steps WHERE goal_id=?""",
+            (goal_id,),
+        ).fetchone()
+        total = int(stats["total"] or 0)
+        done = int(stats["done"] or 0)
+        progress = 100.0 * done / total if total else 0.0
+        goal_status = "completed" if total > 0 and done == total else "active"
+        db.execute(
+            """UPDATE goals SET progress=?, status=?, updated_at=CURRENT_TIMESTAMP
+               WHERE id=? AND user_id=?""",
+            (progress, goal_status, goal_id, user_id),
+        )
+        db.execute(f"RELEASE SAVEPOINT {savepoint}")
+    except Exception:
+        db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+        db.execute(f"RELEASE SAVEPOINT {savepoint}")
+        raise
     db.commit()
     return {
         "goal_id": goal_id,

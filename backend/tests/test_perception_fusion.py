@@ -317,7 +317,7 @@ def test_temporal_fusion_rejects_explicitly_unanalysed_observations(
     assert list_perception_fusions(db, "creator") == []
 
 
-@pytest.mark.parametrize("corrupt_evidence", ["{broken", "[]", "null", '"unexpected"'])
+@pytest.mark.parametrize("corrupt_evidence", ["", "{broken", "[]", "null", '"unexpected"'])
 def test_review_rejects_corrupt_candidate_evidence_without_confirming(
     db, corrupt_evidence
 ):

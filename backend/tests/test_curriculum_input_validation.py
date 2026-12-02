@@ -95,6 +95,8 @@ def test_competency_history_does_not_fabricate_valid_details_or_pass_status():
         "SELECT id FROM competency_tests WHERE user_id='creator'"
     ).fetchone()["id"]
 
+    # Simulate storage corruption that bypassed the schema CHECK constraint.
+    db.execute("PRAGMA ignore_check_constraints=ON")
     invalid_cases = [
         ("", 1),
         ("{broken", 1),

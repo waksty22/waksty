@@ -157,7 +157,7 @@ def _validate_properties(
             allow_nan=False
         )
 
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, RecursionError) as exc:
         raise ValueError(
             "Les propriétés contiennent une valeur "
             f"non compatible JSON : {exc}"
@@ -172,13 +172,13 @@ def _parse_stored_properties(
     """Parse persisted properties without disguising invalid JSON as empty state."""
     try:
         parsed = json.loads(raw_properties)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return None, False
     if not isinstance(parsed, dict):
         return None, False
     try:
         parsed = _validate_properties(parsed)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return None, False
     return parsed, True
 

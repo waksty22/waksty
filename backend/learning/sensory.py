@@ -210,22 +210,32 @@ def associate_word_with_observation(
             "Chappie doit d'abord avoir tenté d'imiter ce mot avant de l'associer à une image."
         )
     now = utc_now()
-    if vocabulary["state"] == "imitated":
+    # Keep the vocabulary transition and its supporting visual proof atomic,
+    # including when this function runs inside a caller-owned transaction.
+    savepoint = f"visual_association_{uuid.uuid4().hex}"
+    db.execute(f"SAVEPOINT {savepoint}")
+    try:
         db.execute(
-            """UPDATE personal_vocabulary
-               SET state='recognized',
-                   updated_at=?
-               WHERE user_id=? AND word=? AND state='imitated'""",
-            (now, user_id, word),
+            """INSERT INTO word_visual_associations
+               (user_id, word, observation_id, evidence, created_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(user_id, word, observation_id) DO UPDATE SET
+                 evidence=excluded.evidence""",
+            (user_id, word, observation_id, evidence, now),
         )
-    db.execute(
-        """INSERT INTO word_visual_associations
-           (user_id, word, observation_id, evidence, created_at)
-           VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(user_id, word, observation_id) DO UPDATE SET
-             evidence=excluded.evidence""",
-        (user_id, word, observation_id, evidence, now),
-    )
+        if vocabulary["state"] == "imitated":
+            db.execute(
+                """UPDATE personal_vocabulary
+                   SET state='recognized',
+                       updated_at=?
+                   WHERE user_id=? AND word=? AND state='imitated'""",
+                (now, user_id, word),
+            )
+        db.execute(f"RELEASE SAVEPOINT {savepoint}")
+    except Exception:
+        db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+        db.execute(f"RELEASE SAVEPOINT {savepoint}")
+        raise
     return {
         "word": word,
         "observation_id": observation_id,

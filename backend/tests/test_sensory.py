@@ -413,3 +413,35 @@ def test_visual_association_rejects_nonstandard_and_deep_json_metadata(
         "SELECT state FROM personal_vocabulary WHERE user_id='creator' AND word='coq'"
     ).fetchone()["state"] == "imitated"
     assert db.execute("SELECT COUNT(*) FROM word_visual_associations").fetchone()[0] == 0
+
+
+def test_visual_association_failure_does_not_advance_vocabulary(db):
+    import sqlite3
+
+    record_heard_word(db, "creator", "coq")
+    advance_word(db, "creator", "coq", "imitated")
+    observation = record_observation(
+        db, "creator", "vision", "Un coq dans le jardin.", "camera_snapshot"
+    )
+    db.execute(
+        """CREATE TRIGGER reject_visual_association
+           BEFORE INSERT ON word_visual_associations
+           BEGIN
+               SELECT RAISE(ABORT, 'simulated association write failure');
+           END"""
+    )
+
+    with pytest.raises(sqlite3.IntegrityError, match="simulated association write failure"):
+        associate_word_with_observation(
+            db, "creator", "coq", observation["observation_id"],
+            "Le créateur confirme que cette image représente un coq."
+        )
+
+    assert db.execute(
+        "SELECT state FROM personal_vocabulary WHERE user_id='creator' AND word='coq'"
+    ).fetchone()["state"] == "imitated"
+    assert db.execute(
+        "SELECT COUNT(*) FROM word_visual_associations"
+    ).fetchone()[0] == 0
+    # The savepoint must not commit or roll back the caller's outer transaction.
+    assert db.in_transaction

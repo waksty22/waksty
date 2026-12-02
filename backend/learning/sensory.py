@@ -179,7 +179,7 @@ def associate_word_with_observation(
             "Une simple réception de trame caméra ne constitue pas une observation visuelle analysée."
         )
     try:
-        observation_metadata = json.loads(observation["metadata_json"] or "{}")
+        observation_metadata = json.loads(observation["metadata_json"])
     except (TypeError, ValueError):
         raise ValueError("Les métadonnées de l'observation visuelle sont invalides.")
     if not isinstance(observation_metadata, dict):

@@ -606,6 +606,8 @@ def test_confirmed_turn_learning_rolls_back_partial_vocabulary_on_definition_fai
                SELECT RAISE(ABORT, 'simulated definition write failure');
            END"""
     )
+    # Model a transaction owned by the API caller.
+    language_db.execute("BEGIN")
 
     with pytest.raises(sqlite3.IntegrityError, match="simulated definition write failure"):
         record_confirmed_turn_learning(

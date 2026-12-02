@@ -415,3 +415,22 @@ def test_fusion_history_marks_valid_evidence_explicitly(db):
     )
     assert item["evidence"] == {"source": "test"}
     assert item["evidence_valid"] is True
+
+
+def test_perception_fusion_normalizes_user_identity_across_operations(db):
+    audio, vision = make_audio_and_vision(db)
+    candidates = link_temporally_cooccurring_observation(
+        db, " creator ", vision["observation_id"]
+    )
+    assert len(candidates) == 1
+    candidate_id = candidates[0]["id"]
+    assert list_perception_fusions(db, " creator ")[0]["id"] == candidate_id
+    reviewed = review_perception_fusion(
+        db, " creator ", candidate_id, "confirm",
+        "Le créateur confirme explicitement ce rapprochement audio-visuel.",
+    )
+    assert reviewed["status"] == "confirmed"
+    assert db.execute(
+        "SELECT user_id FROM perception_fusion_candidates WHERE id=?",
+        (candidate_id,),
+    ).fetchone()["user_id"] == "creator"

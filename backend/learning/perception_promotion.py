@@ -12,6 +12,12 @@ from world.world_model import (
 )
 
 
+def _require_user_id(user_id: str) -> str:
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise ValueError("Identifiant utilisateur invalide.")
+    return user_id.strip()
+
+
 def _stable_entity_id(user_id: str, kind: str, value: str) -> str:
     digest = hashlib.sha256(
         (user_id + "\\0" + value).encode("utf-8")
@@ -27,8 +33,7 @@ def promote_confirmed_perception_fusion(
     evidence: str,
 ) -> dict[str, Any]:
     """Create durable semantic links only after explicit review and naming."""
-    if not isinstance(user_id, str) or not user_id.strip():
-        raise ValueError("Identifiant utilisateur invalide.")
+    user_id = _require_user_id(user_id)
     if isinstance(candidate_id, bool) or not isinstance(candidate_id, int) or candidate_id < 1:
         raise ValueError("Identifiant de rapprochement invalide.")
     if not isinstance(object_label, str):

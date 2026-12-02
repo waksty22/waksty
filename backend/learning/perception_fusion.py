@@ -19,6 +19,12 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _require_user_id(user_id: str) -> str:
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise ValueError("Identifiant utilisateur invalide.")
+    return user_id.strip()
+
+
 def init_perception_fusion_tables(db: sqlite3.Connection) -> None:
     db.executescript("""
         CREATE TABLE IF NOT EXISTS perception_fusion_candidates (
@@ -49,8 +55,7 @@ def link_temporally_cooccurring_observation(
     window_seconds: int = DEFAULT_WINDOW_SECONDS,
 ) -> list[dict[str, Any]]:
     """Create cautious cross-modal candidates around one new observation."""
-    if not isinstance(user_id, str) or not user_id.strip():
-        raise ValueError("Identifiant utilisateur invalide.")
+    user_id = _require_user_id(user_id)
     if not isinstance(observation_id, str) or not observation_id.strip():
         raise ValueError("Identifiant d’observation invalide.")
     if isinstance(window_seconds, bool) or not isinstance(window_seconds, int):
@@ -197,8 +202,7 @@ def link_temporally_cooccurring_observation(
 def list_perception_fusions(
     db: sqlite3.Connection, user_id: str, limit: int = 50
 ) -> list[dict[str, Any]]:
-    if not isinstance(user_id, str) or not user_id.strip():
-        raise ValueError("Identifiant utilisateur invalide.")
+    user_id = _require_user_id(user_id)
     if isinstance(limit, bool) or not isinstance(limit, int):
         raise ValueError("La limite doit être un entier.")
     if limit < 1:
@@ -235,8 +239,7 @@ def review_perception_fusion(
     evidence: str,
 ) -> dict[str, Any]:
     """Record an explicit human review without promoting a candidate to world knowledge."""
-    if not isinstance(user_id, str) or not user_id.strip():
-        raise ValueError("Identifiant utilisateur invalide.")
+    user_id = _require_user_id(user_id)
     if (
         isinstance(candidate_id, bool)
         or not isinstance(candidate_id, int)

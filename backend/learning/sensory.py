@@ -17,6 +17,22 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _load_strict_metadata(raw: Any) -> dict[str, Any]:
+    """Decode persisted metadata as strict JSON, rejecting NaN and deep nesting."""
+    try:
+        value = json.loads(
+            raw,
+            parse_constant=lambda constant: (_ for _ in ()).throw(
+                ValueError(f"Constante JSON non standard : {constant}")
+            ),
+        )
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ValueError("Les métadonnées de l'observation visuelle sont invalides.") from exc
+    if not isinstance(value, dict):
+        raise ValueError("Les métadonnées de l'observation visuelle sont invalides.")
+    return value
+
+
 def init_sensory_tables(db: sqlite3.Connection) -> None:
     db.executescript("""
         CREATE TABLE IF NOT EXISTS sensory_observations (
@@ -133,8 +149,8 @@ def list_observations(
         item = dict(row)
         raw_metadata = item.pop("metadata_json")
         try:
-            parsed_metadata = json.loads(raw_metadata)
-        except (TypeError, ValueError):
+            parsed_metadata = _load_strict_metadata(raw_metadata)
+        except ValueError:
             parsed_metadata = None
         metadata_valid = isinstance(parsed_metadata, dict)
         item["metadata"] = parsed_metadata if metadata_valid else None
@@ -178,12 +194,7 @@ def associate_word_with_observation(
         raise ValueError(
             "Une simple réception de trame caméra ne constitue pas une observation visuelle analysée."
         )
-    try:
-        observation_metadata = json.loads(observation["metadata_json"])
-    except (TypeError, ValueError):
-        raise ValueError("Les métadonnées de l'observation visuelle sont invalides.")
-    if not isinstance(observation_metadata, dict):
-        raise ValueError("Les métadonnées de l'observation visuelle sont invalides.")
+    observation_metadata = _load_strict_metadata(observation["metadata_json"])
     if observation_metadata.get("semantic_analysis_performed") is False:
         raise ValueError(
             "Une trame caméra non analysée ne peut pas servir à reconnaître un mot."

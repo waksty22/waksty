@@ -357,3 +357,59 @@ def test_visual_association_fails_closed_on_invalid_metadata(db, invalid_metadat
 
     assert db.execute("SELECT state FROM personal_vocabulary WHERE user_id='creator' AND word='coq'").fetchone()["state"] == "imitated"
     assert db.execute("SELECT COUNT(*) FROM word_visual_associations").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    "invalid_metadata",
+    ['{"confidence": NaN}', '{"confidence": Infinity}', "[" * 1200 + "]" * 1200],
+)
+def test_list_observations_rejects_nonstandard_and_deep_json_metadata(
+    db, invalid_metadata
+):
+    observation = record_observation(
+        db, "creator", "vision", "Objet", "camera"
+    )
+    db.execute(
+        "UPDATE sensory_observations SET metadata_json=? WHERE observation_id=?",
+        (invalid_metadata, observation["observation_id"]),
+    )
+
+    item = list_observations(db, "creator")[0]
+
+    assert item["metadata"] is None
+    assert item["metadata_valid"] is False
+    stored = db.execute(
+        "SELECT metadata_json FROM sensory_observations WHERE observation_id=?",
+        (observation["observation_id"],),
+    ).fetchone()["metadata_json"]
+    assert stored == invalid_metadata
+
+
+@pytest.mark.parametrize(
+    "invalid_metadata",
+    ['{"semantic_analysis_performed": NaN}', '{"semantic_analysis_performed": Infinity}',
+     "[" * 1200 + "]" * 1200],
+)
+def test_visual_association_rejects_nonstandard_and_deep_json_metadata(
+    db, invalid_metadata
+):
+    record_heard_word(db, "creator", "coq")
+    advance_word(db, "creator", "coq", "imitated")
+    observation = record_observation(
+        db, "creator", "vision", "Un animal", "camera"
+    )
+    db.execute(
+        "UPDATE sensory_observations SET metadata_json=? WHERE observation_id=?",
+        (invalid_metadata, observation["observation_id"]),
+    )
+
+    with pytest.raises(ValueError, match="métadonnées"):
+        associate_word_with_observation(
+            db, "creator", "coq", observation["observation_id"],
+            "Validation explicite du mot"
+        )
+
+    assert db.execute(
+        "SELECT state FROM personal_vocabulary WHERE user_id='creator' AND word='coq'"
+    ).fetchone()["state"] == "imitated"
+    assert db.execute("SELECT COUNT(*) FROM word_visual_associations").fetchone()[0] == 0

@@ -150,6 +150,6 @@ def test_assessment_retrieval_rejects_non_strict_or_deep_json_details(details):
     )
     result = retrieve_acquired_knowledge(db, "creator")
     assert len(result["items"]) == 1
-    assert result["items"][0]["status"] == "assessment_not_validated"
+    assert result["items"][0]["status"] == "assessment_provenance_unconfirmed"
     assert result["items"][0].get("validated") is not True
     db.close()

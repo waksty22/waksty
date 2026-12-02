@@ -178,12 +178,11 @@ def associate_word_with_observation(
         )
     try:
         observation_metadata = json.loads(observation["metadata_json"] or "{}")
-    except (TypeError, ValueError, json.JSONDecodeError):
-        observation_metadata = {}
-    if (
-        isinstance(observation_metadata, dict)
-        and observation_metadata.get("semantic_analysis_performed") is False
-    ):
+    except (TypeError, ValueError):
+        raise ValueError("Les métadonnées de l'observation visuelle sont invalides.")
+    if not isinstance(observation_metadata, dict):
+        raise ValueError("Les métadonnées de l'observation visuelle sont invalides.")
+    if observation_metadata.get("semantic_analysis_performed") is False:
         raise ValueError(
             "Une trame caméra non analysée ne peut pas servir à reconnaître un mot."
         )

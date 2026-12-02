@@ -394,3 +394,94 @@ def test_dialogue_linking_accepts_unicode_whitespace_normalized_sources():
     assert result["inserted"] == 2
     assert links == 1
     db.close()
+
+
+
+def test_autobiographical_sync_rolls_back_events_when_dialogue_link_insert_fails():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE conversations (
+            id INTEGER PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+    """)
+    init_autobiographical_tables(db)
+    timestamp = "2026-12-02T10:00:00Z"
+    db.executemany(
+        "INSERT INTO conversations VALUES (?, 'creator', ?, ?, ?)",
+        [
+            (1, "user", "Je veux apprendre cette notion.", timestamp),
+            (2, "assistant", "Je peux l'expliquer progressivement.", timestamp),
+        ],
+    )
+    db.commit()
+    db.execute("""
+        CREATE TRIGGER reject_autobiographical_dialogue_link
+        BEFORE INSERT ON autobiographical_links
+        BEGIN
+            SELECT RAISE(ABORT, 'dialogue link rejected');
+        END;
+    """)
+    db.commit()
+    db.execute("BEGIN")
+
+    try:
+        sync_autobiographical_events(db, "creator", include_counts=False)
+        assert False, "L'échec du lien doit remonter."
+    except sqlite3.IntegrityError:
+        pass
+
+    assert db.execute(
+        "SELECT COUNT(*) FROM autobiographical_events"
+    ).fetchone()[0] == 0
+    assert db.execute(
+        "SELECT COUNT(*) FROM autobiographical_links"
+    ).fetchone()[0] == 0
+    assert db.in_transaction is True
+    db.commit()
+    db.close()
+
+
+
+def test_autobiographical_sync_commit_false_preserves_callers_transaction():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE conversations (
+            id INTEGER PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+    """)
+    init_autobiographical_tables(db)
+    timestamp = "2026-12-02T11:00:00Z"
+    db.executemany(
+        "INSERT INTO conversations VALUES (?, 'creator', ?, ?, ?)",
+        [
+            (1, "user", "Apprends-moi ce mot.", timestamp),
+            (2, "assistant", "Je vais l'apprendre avec toi.", timestamp),
+        ],
+    )
+    db.commit()
+    db.execute("BEGIN")
+
+    result = sync_autobiographical_events(
+        db, "creator", commit=False, include_counts=False
+    )
+
+    assert result == {"inserted": 2}
+    assert db.in_transaction is True
+    assert db.execute(
+        "SELECT COUNT(*) FROM autobiographical_events"
+    ).fetchone()[0] == 2
+    db.rollback()
+    assert db.execute(
+        "SELECT COUNT(*) FROM autobiographical_events"
+    ).fetchone()[0] == 0
+    db.close()

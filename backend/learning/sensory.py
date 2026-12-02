@@ -131,7 +131,7 @@ def list_observations(
     result = []
     for row in rows:
         item = dict(row)
-        raw_metadata = item.pop("metadata_json") or "{}"
+        raw_metadata = item.pop("metadata_json")
         try:
             parsed_metadata = json.loads(raw_metadata)
         except (TypeError, ValueError):

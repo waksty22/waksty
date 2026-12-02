@@ -287,3 +287,43 @@ def test_perception_promotion_normalizes_user_identity(db):
     )
     assert result["world_knowledge_promoted"] is True
     assert result["object_entity_id"] == _stable_entity_id("creator", "object", "tasse")
+
+
+@pytest.mark.parametrize(
+    "invalid_metadata",
+    ['{"semantic_analysis_performed": NaN}', '{"semantic_analysis_performed": Infinity}', '{"nested":' * 12000 + '0' + '}' * 12000],
+)
+@pytest.mark.parametrize("unanalysed_modality", ["audio", "vision"])
+def test_promotion_rejects_non_strict_or_deep_sensory_metadata(
+    db, unanalysed_modality, invalid_metadata
+):
+    candidate_id, audio, vision = make_confirmed_candidate(db)
+    target = audio if unanalysed_modality == "audio" else vision
+    db.execute(
+        "UPDATE sensory_observations SET metadata_json=? WHERE observation_id=?",
+        (invalid_metadata, target["observation_id"]),
+    )
+    with pytest.raises(ValueError, match="métadonnées sensorielles"):
+        promote_confirmed_perception_fusion(
+            db, "creator", candidate_id, "tasse", "preuve explicite"
+        )
+    assert db.execute("SELECT COUNT(*) FROM world_entities").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM world_relations").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    "corrupt_evidence",
+    ['{"human_review":{"decision":"confirm"},"extra":NaN}', '{"human_review":{"decision":"confirm"},"extra":Infinity}', '{"nested":' * 12000 + '0' + '}' * 12000],
+)
+def test_promotion_rejects_non_strict_or_deep_candidate_evidence(db, corrupt_evidence):
+    candidate_id, _, _ = make_confirmed_candidate(db)
+    db.execute(
+        "UPDATE perception_fusion_candidates SET evidence_json=? WHERE id=?",
+        (corrupt_evidence, candidate_id),
+    )
+    with pytest.raises(ValueError, match="preuves du rapprochement sont corrompues"):
+        promote_confirmed_perception_fusion(
+            db, "creator", candidate_id, "tasse", "preuve explicite"
+        )
+    assert db.execute("SELECT COUNT(*) FROM world_entities").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM world_relations").fetchone()[0] == 0

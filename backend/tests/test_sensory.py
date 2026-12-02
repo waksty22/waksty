@@ -337,7 +337,7 @@ def test_observation_history_orders_subsecond_instants_before_id_tiebreak(db):
     ]
 
 
-@pytest.mark.parametrize("invalid_metadata", ["{broken", "[]", '"not-an-object"'])
+@pytest.mark.parametrize("invalid_metadata", ["", "{broken", "[]", '"not-an-object"'])
 def test_visual_association_fails_closed_on_invalid_metadata(db, invalid_metadata):
     record_heard_word(db, "creator", "coq")
     advance_word(db, "creator", "coq", "imitated")

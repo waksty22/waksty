@@ -256,6 +256,7 @@ def sync_autobiographical_events(
         params,
     ).fetchall()
 
+    # Revert the complete index/link batch on failure without cancelling an outer transaction.
     savepoint = f"autobiographical_sync_{uuid.uuid4().hex}"
     db.execute(f"SAVEPOINT {savepoint}")
     try:

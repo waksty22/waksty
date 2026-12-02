@@ -9,6 +9,7 @@ from learning.perception_fusion import (
     init_perception_fusion_tables,
     link_temporally_cooccurring_observation,
     list_perception_fusions,
+    review_perception_fusion,
 )
 
 
@@ -314,3 +315,31 @@ def test_temporal_fusion_rejects_explicitly_unanalysed_observations(
         db, "creator", vision["observation_id"]
     ) == []
     assert list_perception_fusions(db, "creator") == []
+
+
+@pytest.mark.parametrize("corrupt_evidence", ["{broken", "[]", "null", '"unexpected"'])
+def test_review_rejects_corrupt_candidate_evidence_without_confirming(
+    db, corrupt_evidence
+):
+    _, vision = make_audio_and_vision(db)
+    candidates = link_temporally_cooccurring_observation(
+        db, "creator", vision["observation_id"]
+    )
+    candidate_id = candidates[0]["id"]
+    db.execute(
+        "UPDATE perception_fusion_candidates SET evidence_json=? WHERE id=?",
+        (corrupt_evidence, candidate_id),
+    )
+
+    with pytest.raises(ValueError, match="preuves du rapprochement sont corrompues"):
+        review_perception_fusion(
+            db, "creator", candidate_id, "confirm",
+            "Le créateur confirme explicitement ce rapprochement.",
+        )
+
+    row = db.execute(
+        "SELECT status, evidence_json FROM perception_fusion_candidates WHERE id=?",
+        (candidate_id,),
+    ).fetchone()
+    assert row["status"] == "candidate"
+    assert row["evidence_json"] == corrupt_evidence

@@ -343,3 +343,27 @@ def test_review_rejects_corrupt_candidate_evidence_without_confirming(
     ).fetchone()
     assert row["status"] == "candidate"
     assert row["evidence_json"] == corrupt_evidence
+
+
+@pytest.mark.parametrize("corrupt_metadata", ["{broken", "[]", "null", '"not-an-object"'])
+@pytest.mark.parametrize("corrupt_side", ["current", "other"])
+def test_temporal_fusion_rejects_corrupt_observation_metadata(
+    db, corrupt_metadata, corrupt_side
+):
+    audio, vision = make_audio_and_vision(db)
+    corrupt_observation = (
+        vision if corrupt_side == "current" else audio
+    )
+    db.execute(
+        "UPDATE sensory_observations SET metadata_json=? WHERE observation_id=?",
+        (corrupt_metadata, corrupt_observation["observation_id"]),
+    )
+
+    result = link_temporally_cooccurring_observation(
+        db, "creator",
+        vision["observation_id"] if corrupt_side == "current"
+        else audio["observation_id"],
+    )
+
+    assert result == []
+    assert list_perception_fusions(db, "creator") == []

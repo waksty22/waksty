@@ -627,19 +627,23 @@ def get_competency_test_history(
     for row in cursor.fetchall():
         item = _row_to_dict(row, cursor)
 
+        raw_details = item.get("details")
         try:
-            details = json.loads(
-                item.get("details") or "{}"
-            )
-
-            if not isinstance(details, dict):
-                details = {}
-
+            details = json.loads(raw_details)
         except (json.JSONDecodeError, TypeError, ValueError):
-            details = {}
+            details = None
+        details_valid = isinstance(details, dict)
+        item["details"] = details if details_valid else None
+        item["details_valid"] = details_valid
 
-        item["details"] = details
-        item["passed"] = bool(item["passed"])
+        raw_passed = item.get("passed")
+        passed_valid = (
+            isinstance(raw_passed, int)
+            and not isinstance(raw_passed, bool)
+            and raw_passed in (0, 1)
+        )
+        item["passed"] = bool(raw_passed) if passed_valid else None
+        item["passed_valid"] = passed_valid
 
         results.append(item)
 

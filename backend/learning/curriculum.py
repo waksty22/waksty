@@ -166,7 +166,7 @@ def _validate_details(
             ensure_ascii=False,
             allow_nan=False
         )
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ValueError(
             f"Les détails ne sont pas compatibles JSON : {exc}"
         ) from exc

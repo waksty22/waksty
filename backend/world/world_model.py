@@ -427,17 +427,27 @@ def upsert_world_entity(
     existing = _fetch_dict(
         db,
         """
-        SELECT user_id, confidence
+        SELECT user_id, confidence, properties_json
         FROM world_entities
         WHERE id = ?
         """,
         (entity_id,)
     )
 
-    if existing and existing["user_id"] != user_id:
-        raise PermissionError(
-            "Cette entité appartient à un autre utilisateur."
-        )
+    if existing:
+        if existing["user_id"] != user_id:
+            raise PermissionError(
+                "Cette entité appartient à un autre utilisateur."
+            )
+        try:
+            existing_properties = json.loads(existing.get("properties_json"))
+        except (TypeError, ValueError):
+            existing_properties = None
+        if not isinstance(existing_properties, dict):
+            raise ValueError(
+                "Les propriétés existantes de l'entité sont corrompues "
+                "et doivent être vérifiées avant toute mise à jour."
+            )
 
     db.execute(
         """

@@ -166,3 +166,34 @@ def test_world_entity_reads_mark_corrupt_properties_instead_of_fabricating_empty
     ).fetchone()["properties_json"]
     assert stored == raw_properties
     db.close()
+
+
+@pytest.mark.parametrize("raw_properties", ["", "{broken", "[]", "null", '"scalar"'])
+def test_upsert_refuses_to_replace_corrupt_world_properties(raw_properties):
+    db = make_db()
+    upsert_world_entity(
+        db, "creator", "object:clock", "object", {"label": "horloge"},
+        source_type="observed", confidence=0.4,
+    )
+    db.execute(
+        "UPDATE world_entities SET properties_json=? WHERE id=? AND user_id=?",
+        (raw_properties, "object:clock", "creator"),
+    )
+    before = dict(db.execute(
+        "SELECT * FROM world_entities WHERE id=? AND user_id=?",
+        ("object:clock", "creator"),
+    ).fetchone())
+
+    with pytest.raises(ValueError, match="propriétés existantes.*corrompues"):
+        upsert_world_entity(
+            db, "creator", "object:clock", "object", {"label": "nouvelle horloge"},
+            source_type="confirmed", confidence=1.0,
+        )
+
+    after = dict(db.execute(
+        "SELECT * FROM world_entities WHERE id=? AND user_id=?",
+        ("object:clock", "creator"),
+    ).fetchone())
+    assert after == before
+    assert after["properties_json"] == raw_properties
+    db.close()

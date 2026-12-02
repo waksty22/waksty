@@ -10,8 +10,11 @@ from learning.perception_fusion import (
     link_temporally_cooccurring_observation,
     review_perception_fusion,
 )
-from learning.perception_promotion import promote_confirmed_perception_fusion
-from world.world_model import init_world_tables
+from learning.perception_promotion import (
+    _stable_entity_id,
+    promote_confirmed_perception_fusion,
+)
+from world.world_model import init_world_tables, upsert_world_entity
 
 
 @pytest.fixture
@@ -238,3 +241,39 @@ def test_promotion_rejects_corrupt_candidate_evidence_without_world_writes(
         (candidate_id,),
     ).fetchone()["evidence_json"]
     assert stored == corrupt_evidence
+
+
+def test_promotion_preserves_corrupt_existing_world_entity_without_partial_writes(db):
+    candidate_id, _, _ = make_confirmed_candidate(db)
+    object_id = _stable_entity_id("creator", "object", "tasse")
+    upsert_world_entity(
+        db, "creator", object_id, "object", {"label": "tasse"},
+        source_type="observed", confidence=0.4,
+    )
+    corrupt_properties = "{broken"
+    db.execute(
+        "UPDATE world_entities SET properties_json=? WHERE id=? AND user_id=?",
+        (corrupt_properties, object_id, "creator"),
+    )
+    evidence_before = db.execute(
+        "SELECT evidence_json FROM perception_fusion_candidates WHERE id=?",
+        (candidate_id,),
+    ).fetchone()["evidence_json"]
+
+    with pytest.raises(ValueError, match="propriétés existantes.*corrompues"):
+        promote_confirmed_perception_fusion(
+            db, "creator", candidate_id, "tasse", "Confirmation explicite."
+        )
+
+    stored_entity = db.execute(
+        "SELECT properties_json FROM world_entities WHERE id=? AND user_id=?",
+        (object_id, "creator"),
+    ).fetchone()
+    assert stored_entity["properties_json"] == corrupt_properties
+    assert db.execute("SELECT COUNT(*) FROM world_entities").fetchone()[0] == 1
+    assert db.execute("SELECT COUNT(*) FROM world_relations").fetchone()[0] == 0
+    evidence_after = db.execute(
+        "SELECT evidence_json FROM perception_fusion_candidates WHERE id=?",
+        (candidate_id,),
+    ).fetchone()["evidence_json"]
+    assert evidence_after == evidence_before

@@ -191,7 +191,7 @@ def test_promotion_rechecks_semantic_analysis_before_world_writes(
 
 
 @pytest.mark.parametrize("unanalysed_modality", ["audio", "vision"])
-@pytest.mark.parametrize("invalid_metadata", ["{broken", "[]"])
+@pytest.mark.parametrize("invalid_metadata", ["", "{broken", "[]", "null", '"not-an-object"'])
 def test_promotion_fails_closed_on_invalid_sensory_metadata(
     db, unanalysed_modality, invalid_metadata
 ):
@@ -215,7 +215,7 @@ def test_promotion_fails_closed_on_invalid_sensory_metadata(
 
 @pytest.mark.parametrize(
     "corrupt_evidence",
-    ["{broken", "[]", "null", '"not-an-object"'],
+    ["", "{broken", "[]", "null", '"not-an-object"'],
 )
 def test_promotion_rejects_corrupt_candidate_evidence_without_world_writes(
     db, corrupt_evidence

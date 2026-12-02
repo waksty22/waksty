@@ -214,10 +214,14 @@ def list_perception_fusions(
     result = []
     for row in rows:
         item = dict(row)
+        raw_evidence = item.pop("evidence_json")
         try:
-            item["evidence"] = json.loads(item.pop("evidence_json") or "{}")
+            parsed_evidence = json.loads(raw_evidence)
         except (TypeError, ValueError):
-            item["evidence"] = {}
+            parsed_evidence = None
+        evidence_valid = isinstance(parsed_evidence, dict)
+        item["evidence"] = parsed_evidence if evidence_valid else None
+        item["evidence_valid"] = evidence_valid
         result.append(item)
     return result
 
@@ -265,7 +269,7 @@ def review_perception_fusion(
         raise ValueError("Ce candidat a déjà été examiné et ne peut plus être modifié.")
 
     try:
-        stored_evidence = json.loads(row["evidence_json"] or "{}")
+        stored_evidence = json.loads(row["evidence_json"])
     except (TypeError, ValueError) as exc:
         raise ValueError("Les preuves du rapprochement sont corrompues.") from exc
     if not isinstance(stored_evidence, dict):

@@ -636,3 +636,41 @@ def test_confirmed_turn_learning_preserves_caller_transaction_on_success(languag
     assert language_db.execute(
         "SELECT COUNT(*) FROM personal_vocabulary"
     ).fetchone()[0] == len(result["heard"])
+
+
+@pytest.mark.parametrize("operation", ["heard", "teaching"])
+def test_vocabulary_learning_rejects_oversized_text_without_writing(language_db, operation):
+    from learning.language import record_explicit_word_teaching
+
+    oversized = "bonjour " * 2000
+    with pytest.raises(ValueError, match="dépasse"):
+        if operation == "heard":
+            record_heard_text(language_db, "creator", oversized)
+        else:
+            record_explicit_word_teaching(language_db, "creator", oversized)
+    assert language_db.execute(
+        "SELECT COUNT(*) FROM personal_vocabulary"
+    ).fetchone()[0] == 0
+
+
+def test_heard_text_rejects_excessive_token_limit_without_writing(language_db):
+    with pytest.raises(ValueError, match="entre 1 et 100"):
+        record_heard_text(
+            language_db, "creator", "Bonjour Chappie", max_tokens=101
+        )
+    assert language_db.execute(
+        "SELECT COUNT(*) FROM personal_vocabulary"
+    ).fetchone()[0] == 0
+
+
+def test_explicit_teaching_caps_definitions_per_message(language_db):
+    from learning.language import record_explicit_word_teaching
+
+    message = " ".join(
+        f"mot{index} signifie une définition distincte." for index in range(40)
+    )
+    taught = record_explicit_word_teaching(language_db, "creator", message)
+    assert len(taught) == 30
+    assert language_db.execute(
+        "SELECT COUNT(*) FROM personal_vocabulary"
+    ).fetchone()[0] == 30

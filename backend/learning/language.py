@@ -15,6 +15,9 @@ WORD_STATES = ("heard", "imitated", "recognized", "understood", "usable")
 STATE_RANK = {state: index for index, state in enumerate(WORD_STATES)}
 MAX_WORD_LENGTH = 80
 MAX_MEANING_LENGTH = 1000
+MAX_LEARNING_TEXT_LENGTH = 12000
+MAX_HEARD_TOKENS = 100
+MAX_EXPLICIT_TEACHINGS = 30
 
 
 def utc_now() -> str:
@@ -131,10 +134,18 @@ def record_heard_text(
     user_id = _require_user_id(user_id)
     if not isinstance(text, str):
         raise ValueError("Le texte entendu doit être une chaîne de caractères.")
+    if len(text) > MAX_LEARNING_TEXT_LENGTH:
+        raise ValueError(f"Le texte entendu dépasse {MAX_LEARNING_TEXT_LENGTH} caractères.")
     if not isinstance(evidence, str):
         raise ValueError("La preuve d'exposition doit être du texte.")
-    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 1:
-        raise ValueError("La limite de mots doit être un entier positif.")
+    if (
+        isinstance(max_tokens, bool)
+        or not isinstance(max_tokens, int)
+        or not 1 <= max_tokens <= MAX_HEARD_TOKENS
+    ):
+        raise ValueError(
+            f"La limite de mots doit être un entier entre 1 et {MAX_HEARD_TOKENS}."
+        )
     tokens = re.findall(r"[\wÀ-ÖØ-öø-ÿ’'-]+", text, flags=re.UNICODE)
     recorded: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -162,6 +173,8 @@ def record_explicit_word_teaching(
     user_id = _require_user_id(user_id)
     if not isinstance(text, str):
         raise ValueError("Le texte enseigné doit être une chaîne de caractères.")
+    if len(text) > MAX_LEARNING_TEXT_LENGTH:
+        raise ValueError(f"Le texte enseigné dépasse {MAX_LEARNING_TEXT_LENGTH} caractères.")
     if not isinstance(evidence, str):
         raise ValueError("La preuve d'enseignement doit être du texte.")
     pattern = re.compile(
@@ -202,6 +215,8 @@ def record_explicit_word_teaching(
         flags=re.IGNORECASE | re.UNICODE,
     )
     for match in pattern.finditer(text):
+        if len(recorded) >= MAX_EXPLICIT_TEACHINGS:
+            break
         # A question or an explicitly uncertain statement is not a lesson.
         # Evaluate only the sentence containing this candidate, so an
         # unrelated question earlier in the same message does not suppress it.

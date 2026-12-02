@@ -552,19 +552,14 @@ def get_world_entity(
     if item is None:
         return None
 
+    raw_properties = item.pop("properties_json", None)
     try:
-        properties = json.loads(
-            item.get("properties_json") or "{}"
-        )
-
-        if not isinstance(properties, dict):
-            properties = {}
-
+        properties = json.loads(raw_properties)
     except (json.JSONDecodeError, TypeError, ValueError):
-        properties = {}
-
-    item["properties"] = properties
-    item.pop("properties_json", None)
+        properties = None
+    properties_valid = isinstance(properties, dict)
+    item["properties"] = properties if properties_valid else None
+    item["properties_valid"] = properties_valid
 
     return item
 
@@ -915,20 +910,14 @@ def search_world_entities(
     results: list[dict[str, Any]] = []
 
     for item in rows:
+        raw_properties = item.pop("properties_json", None)
         try:
-            properties = json.loads(
-                item.get("properties_json") or "{}"
-            )
-
-            if not isinstance(properties, dict):
-                properties = {}
-
+            properties = json.loads(raw_properties)
         except (json.JSONDecodeError, TypeError, ValueError):
-            properties = {}
-
-        item["properties"] = properties
-        item.pop("properties_json", None)
-
+            properties = None
+        properties_valid = isinstance(properties, dict)
+        item["properties"] = properties if properties_valid else None
+        item["properties_valid"] = properties_valid
         results.append(item)
 
     return results

@@ -238,6 +238,7 @@ def correct_object_property(
     evidence: str,
 ) -> dict[str, Any]:
     """Correct one learned object property while retaining its prior evidence."""
+    user_id = _normalize_user_id(user_id)
     word, object_id = _require_known_object(db, user_id, word)
     key = _clean(property_key, "Propriété", 40).casefold()
     if key not in ALLOWED_PROPERTY_KEYS:
@@ -316,6 +317,7 @@ def confirm_object_property(
     evidence: str,
 ) -> dict[str, Any]:
     """Mark an existing object property as explicitly confirmed by its owner."""
+    user_id = _normalize_user_id(user_id)
     word, object_id = _require_known_object(db, user_id, word)
     key = _clean(property_key, "Propriété", 40).casefold()
     if key not in ALLOWED_PROPERTY_KEYS:
@@ -485,6 +487,7 @@ def record_object_experience(
     source_type: str = "observed",
     autobiographical_event_id: int | None = None,
 ) -> dict[str, Any]:
+    user_id = _normalize_user_id(user_id)
     word, object_id = _require_known_object(db, user_id, word)
     if autobiographical_event_id is not None:
         if (

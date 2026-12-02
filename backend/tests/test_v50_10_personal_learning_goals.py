@@ -291,3 +291,47 @@ def test_supervised_goal_assessment_rejects_untyped_timestamp():
     db.commit()
     assert list_goal_skill_assessments(db, "creator", goal_id) == []
     db.close()
+
+
+
+def test_personal_goal_step_and_progress_update_are_atomic():
+    db = make_db()
+    db.execute("INSERT INTO goals(user_id,title) VALUES('creator','Objectif')")
+    goal_id = db.execute("SELECT id FROM goals").fetchone()["id"]
+    db.execute(
+        "INSERT INTO goal_steps(goal_id,description) VALUES(?, 'Étape mesurable')",
+        (goal_id,),
+    )
+    step_id = db.execute("SELECT id FROM goal_steps").fetchone()["id"]
+    db.commit()
+    db.execute("""
+        CREATE TRIGGER reject_goal_progress_update
+        BEFORE UPDATE ON goals
+        BEGIN
+            SELECT RAISE(ABORT, 'goal progress update rejected');
+        END;
+    """)
+    db.commit()
+    db.execute("BEGIN")
+
+    try:
+        record_personal_goal_step(
+            db, "creator", goal_id, step_id, "Preuve vérifiable"
+        )
+        assert False, "La mise à jour refusée de l'objectif doit remonter."
+    except sqlite3.IntegrityError:
+        pass
+
+    step = db.execute(
+        "SELECT status, evidence FROM goal_steps WHERE id=?", (step_id,)
+    ).fetchone()
+    goal = db.execute(
+        "SELECT status, progress FROM goals WHERE id=?", (goal_id,)
+    ).fetchone()
+    assert dict(step) == {"status": "pending", "evidence": ""}
+    assert dict(goal) == {"status": "active", "progress": 0.0}
+    assert db.in_transaction is True
+
+    # The caller retains control of its outer transaction after the rollback.
+    db.commit()
+    db.close()

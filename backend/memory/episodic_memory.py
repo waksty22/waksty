@@ -158,6 +158,24 @@ def _normalize_tags(tags: list[str] | None) -> list[str]:
     return safe_tags
 
 
+def _reject_nonstandard_json_constant(value: str) -> None:
+    raise ValueError(f"Constante JSON non standard : {value}")
+
+
+def _parse_tags(raw: Any) -> list[str]:
+    """Decode persisted tags defensively; corrupt legacy metadata is ignored."""
+    try:
+        parsed = json.loads(
+            raw or "[]",
+            parse_constant=_reject_nonstandard_json_constant,
+        )
+    except (TypeError, ValueError, RecursionError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [tag for tag in parsed if isinstance(tag, str)]
+
+
 def _normalize_importance(importance: int) -> int:
     """Valide et borne l'importance entre 1 et 5."""
     if isinstance(importance, bool) or not isinstance(importance, int):
@@ -361,14 +379,7 @@ def migrate_legacy_memories(db: sqlite3.Connection) -> int:
             access_count = _normalize_limit(row["access_count"], 0, 2_000_000_000)
         except (ValueError, TypeError):
             continue
-        try:
-            tags = json.loads(row.get("tags") or "[]")
-        except (ValueError, TypeError):
-            tags = []
-        legacy_tags = (
-            [tag for tag in tags if isinstance(tag, str)]
-            if isinstance(tags, list) else []
-        )
+        legacy_tags = _parse_tags(row.get("tags"))
         safe_tags = _normalize_tags(
             ["legacy_source_unverified"] + legacy_tags
         )
@@ -634,14 +645,7 @@ def search_episodic_memories(
                     continue
                 content = item["content"]
                 category = item["category"]
-                try:
-                    parsed_tags = json.loads(item.get("tags") or "[]")
-                    tags = (
-                        [tag for tag in parsed_tags if isinstance(tag, str)]
-                        if isinstance(parsed_tags, list) else []
-                    )
-                except (ValueError, TypeError):
-                    tags = []
+                tags = _parse_tags(item.get("tags"))
                 searchable = " ".join(
                     [content, category, " ".join(tags)]
                 ).casefold()
@@ -742,14 +746,7 @@ def search_episodic_memories(
             continue
         if not isinstance(item.get("access_count"), int) or isinstance(item.get("access_count"), bool):
             continue
-        try:
-            parsed_tags = json.loads(item.get("tags") or "[]")
-            item["tags"] = (
-                [tag for tag in parsed_tags if isinstance(tag, str)]
-                if isinstance(parsed_tags, list) else []
-            )
-        except (ValueError, TypeError):
-            item["tags"] = []
+        item["tags"] = _parse_tags(item.get("tags"))
 
         searchable = " ".join([
             str(item.get("content") or ""),

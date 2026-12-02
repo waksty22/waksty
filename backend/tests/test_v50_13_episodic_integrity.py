@@ -1,10 +1,14 @@
 """Corruption-resistant decay and statistics for episodic memories."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from memory.episodic_memory import (
+    _parse_tags,
     apply_memory_decay,
     get_memory_statistics,
     init_memory_tables,
@@ -495,5 +499,76 @@ def test_decay_and_statistics_ignore_invalid_memory_timestamps():
         assert rows["Souvenir avec dates valides"] == 2
         assert rows["Date de création invalide"] == 5
         assert rows["Date de mise à jour invalide"] == 5
+    finally:
+        db.close()
+
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '[NaN]',
+        '[Infinity]',
+        '[{"nested":NaN}]',
+        '{"nested":1}',
+        '{',
+    ],
+)
+def test_persisted_tag_parser_rejects_non_strict_or_non_list_json(raw):
+    assert _parse_tags(raw) == []
+
+
+def test_persisted_tag_parser_handles_deeply_nested_json():
+    raw = '{"nested":' * 12000 + '0' + '}' * 12000
+    assert _parse_tags(raw) == []
+
+
+def test_persisted_tag_parser_keeps_only_string_tags():
+    assert _parse_tags('["ami", 12, null, "objet"]') == ["ami", "objet"]
+
+
+def test_search_ignores_deeply_nested_persisted_tags_without_crashing():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        init_memory_tables(db)
+        save_episodic_memory(db, "owner", "Souvenir du cadran bleu")
+        raw = '{"nested":' * 12000 + '0' + '}' * 12000
+        db.execute(
+            "UPDATE memories_v19 SET tags=? WHERE user_id=?",
+            (raw, "owner"),
+        )
+        db.commit()
+
+        results = search_episodic_memories(db, "owner", "cadran bleu")
+        assert len(results) == 1
+        assert results[0]["tags"] == []
+    finally:
+        db.close()
+
+
+def test_legacy_migration_ignores_deeply_nested_tags_without_losing_memory():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        raw = '{"nested":' * 12000 + '0' + '}' * 12000
+        db.execute("""
+            CREATE TABLE memories (
+                user_id TEXT, category TEXT, content TEXT, importance INTEGER,
+                tags TEXT, access_count INTEGER, created_at TEXT, updated_at TEXT
+            )
+        """)
+        db.execute(
+            "INSERT INTO memories VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            ("owner", "general", "Souvenir legacy conservé", 3, raw, 0,
+             "2026-11-24T00:00:00+00:00", "2026-11-24T00:00:00+00:00"),
+        )
+        init_memory_tables(db)
+        migrated = db.execute(
+            "SELECT content, tags FROM memories_v19 WHERE user_id=?",
+            ("owner",),
+        ).fetchone()
+        assert migrated["content"] == "Souvenir legacy conservé"
+        assert json.loads(migrated["tags"]) == ["legacy_source_unverified"]
     finally:
         db.close()

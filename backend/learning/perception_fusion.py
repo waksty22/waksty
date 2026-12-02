@@ -76,11 +76,10 @@ def link_temporally_cooccurring_observation(
     try:
         current_metadata = json.loads(current["metadata_json"] or "{}")
     except (TypeError, ValueError):
-        current_metadata = {}
-    if (
-        isinstance(current_metadata, dict)
-        and current_metadata.get("semantic_analysis_performed") is False
-    ):
+        return []
+    if not isinstance(current_metadata, dict):
+        return []
+    if current_metadata.get("semantic_analysis_performed") is False:
         return []
 
     def session_id(row: Any) -> str | None:
@@ -130,11 +129,10 @@ def link_temporally_cooccurring_observation(
         try:
             other_metadata = json.loads(other["metadata_json"] or "{}")
         except (TypeError, ValueError):
-            other_metadata = {}
-        if (
-            isinstance(other_metadata, dict)
-            and other_metadata.get("semantic_analysis_performed") is False
-        ):
+            continue
+        if not isinstance(other_metadata, dict):
+            continue
+        if other_metadata.get("semantic_analysis_performed") is False:
             continue
         other_session_id = session_id(other)
         if other_session_id == "":

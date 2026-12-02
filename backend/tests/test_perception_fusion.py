@@ -367,3 +367,51 @@ def test_temporal_fusion_rejects_corrupt_observation_metadata(
 
     assert result == []
     assert list_perception_fusions(db, "creator") == []
+
+
+@pytest.mark.parametrize(
+    "corrupt_evidence",
+    ["", "{broken", "[]", "null", '"not-an-object"'],
+)
+def test_fusion_history_marks_corrupt_evidence_without_fabricating_empty_object(
+    db, corrupt_evidence
+):
+    audio, vision = make_audio_and_vision(db)
+    cursor = db.execute(
+        """INSERT INTO perception_fusion_candidates
+           (user_id,audio_observation_id,vision_observation_id,time_delta_seconds,status,evidence_json,created_at)
+           VALUES (?,?,?,?,?,?,?)""",
+        ("creator", audio["observation_id"], vision["observation_id"], 0.1,
+         "candidate", corrupt_evidence, "2026-12-02T00:00:00+00:00"),
+    )
+
+    item = next(
+        entry for entry in list_perception_fusions(db, "creator")
+        if entry["id"] == cursor.lastrowid
+    )
+
+    assert item["evidence"] is None
+    assert item["evidence_valid"] is False
+    stored = db.execute(
+        "SELECT evidence_json FROM perception_fusion_candidates WHERE id=?",
+        (cursor.lastrowid,),
+    ).fetchone()["evidence_json"]
+    assert stored == corrupt_evidence
+
+
+def test_fusion_history_marks_valid_evidence_explicitly(db):
+    audio, vision = make_audio_and_vision(db)
+    cursor = db.execute(
+        """INSERT INTO perception_fusion_candidates
+           (user_id,audio_observation_id,vision_observation_id,time_delta_seconds,status,evidence_json,created_at)
+           VALUES (?,?,?,?,?,?,?)""",
+        ("creator", audio["observation_id"], vision["observation_id"], 0.1,
+         "candidate", '{"source":"test"}', "2026-12-02T00:00:00+00:00"),
+    )
+
+    item = next(
+        entry for entry in list_perception_fusions(db, "creator")
+        if entry["id"] == cursor.lastrowid
+    )
+    assert item["evidence"] == {"source": "test"}
+    assert item["evidence_valid"] is True

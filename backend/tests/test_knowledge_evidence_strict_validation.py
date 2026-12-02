@@ -114,3 +114,42 @@ def test_assessment_score_requires_finite_numeric_value_in_range(bad_score):
 @pytest.mark.parametrize("valid_score", [0, 70, 85.5, 100])
 def test_assessment_score_preserves_valid_numeric_value(valid_score):
     assert _safe_score(valid_score) == float(valid_score)
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        '{"source":"supervised_assessment","supervisor_approved":true,"extra":NaN}',
+        '{"source":"supervised_assessment","supervisor_approved":true,"extra":Infinity}',
+        '{"nested":' * 12000 + '0' + '}' * 12000,
+    ],
+)
+def test_assessment_retrieval_rejects_non_strict_or_deep_json_details(details):
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE memories_v19 (
+            id INTEGER PRIMARY KEY, user_id TEXT, category TEXT, content TEXT,
+            source_type TEXT, confidence REAL, importance INTEGER,
+            created_at TEXT, updated_at TEXT
+        );
+        CREATE TABLE autobiographical_events (
+            id INTEGER PRIMARY KEY, user_id TEXT, actor TEXT, event_type TEXT,
+            content TEXT, happened_at TEXT, source_conversation_id INTEGER
+        );
+        CREATE TABLE competency_tests (
+            id INTEGER PRIMARY KEY, user_id TEXT, test_name TEXT, passed,
+            score, details TEXT, tested_at TEXT
+        );
+    """)
+    db.execute(
+        "INSERT INTO competency_tests "
+        "(id,user_id,test_name,passed,score,details,tested_at) "
+        "VALUES (1,'creator','vocabulaire',1,95,?,'2026-11-24T00:00:00+00:00')",
+        (details,),
+    )
+    result = retrieve_acquired_knowledge(db, "creator")
+    assert len(result["items"]) == 1
+    assert result["items"][0]["status"] == "assessment_provenance_unconfirmed"
+    assert result["items"][0].get("validated") is not True
+    db.close()

@@ -214,10 +214,14 @@ def list_perception_fusions(
     result = []
     for row in rows:
         item = dict(row)
+        raw_evidence = item.pop("evidence_json")
         try:
-            item["evidence"] = json.loads(item.pop("evidence_json") or "{}")
+            parsed_evidence = json.loads(raw_evidence)
         except (TypeError, ValueError):
-            item["evidence"] = {}
+            parsed_evidence = None
+        evidence_valid = isinstance(parsed_evidence, dict)
+        item["evidence"] = parsed_evidence if evidence_valid else None
+        item["evidence_valid"] = evidence_valid
         result.append(item)
     return result
 

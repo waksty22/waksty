@@ -53,10 +53,10 @@ def promote_confirmed_perception_fusion(
         raise ValueError("Le rapprochement doit d'abord être confirmé explicitement.")
     try:
         stored_evidence = json.loads(candidate["evidence_json"] or "{}")
-    except (TypeError, ValueError):
-        stored_evidence = {}
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Les preuves du rapprochement sont corrompues.") from exc
     if not isinstance(stored_evidence, dict):
-        stored_evidence = {}
+        raise ValueError("Les preuves du rapprochement sont corrompues.")
     review = stored_evidence.get("human_review")
     if not isinstance(review, dict) or review.get("decision") != "confirm":
         raise ValueError("La confirmation humaine est absente ou invalide.")

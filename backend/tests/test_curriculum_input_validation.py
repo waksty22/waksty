@@ -200,6 +200,8 @@ def test_corrupt_pass_flags_do_not_unlock_milestones_or_inflate_statistics():
     assert stats["failed_tests"] == 1
     assert stats["invalid_tests"] == 2
     assert stats["success_rate"] == 0.0
+    assert stats["average_score"] == 90.0
+    assert stats["best_score"] == 90.0
 
     db.close()
 

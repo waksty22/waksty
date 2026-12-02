@@ -6,6 +6,11 @@ import json
 import sqlite3
 from typing import Any
 
+
+def _require_user_id(user_id: str) -> str:
+    user_id = _require_user_id(user_id)
+    return user_id.strip()
+
 from world.world_model import (
     add_world_relation,
     upsert_world_entity,

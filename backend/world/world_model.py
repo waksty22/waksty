@@ -166,6 +166,23 @@ def _validate_properties(
     return properties
 
 
+def _parse_stored_properties(
+    raw_properties: Any,
+) -> tuple[dict[str, Any] | None, bool]:
+    """Parse persisted properties without disguising invalid JSON as empty state."""
+    try:
+        parsed = json.loads(raw_properties)
+    except (TypeError, ValueError):
+        return None, False
+    if not isinstance(parsed, dict):
+        return None, False
+    try:
+        parsed = _validate_properties(parsed)
+    except (TypeError, ValueError):
+        return None, False
+    return parsed, True
+
+
 def _escape_like(value: str) -> str:
     """Échappe les caractères spéciaux SQL LIKE."""
 
@@ -439,13 +456,10 @@ def upsert_world_entity(
             raise PermissionError(
                 "Cette entité appartient à un autre utilisateur."
             )
-        try:
-            existing_properties = json.loads(existing.get("properties_json"))
-            if isinstance(existing_properties, dict):
-                existing_properties = _validate_properties(existing_properties)
-        except (TypeError, ValueError):
-            existing_properties = None
-        if not isinstance(existing_properties, dict):
+        _, existing_properties_valid = _parse_stored_properties(
+            existing.get("properties_json")
+        )
+        if not existing_properties_valid:
             raise ValueError(
                 "Les propriétés existantes de l'entité sont corrompues "
                 "et doivent être vérifiées avant toute mise à jour."
@@ -565,11 +579,7 @@ def get_world_entity(
         return None
 
     raw_properties = item.pop("properties_json", None)
-    try:
-        properties = json.loads(raw_properties)
-    except (json.JSONDecodeError, TypeError, ValueError):
-        properties = None
-    properties_valid = isinstance(properties, dict)
+    properties, properties_valid = _parse_stored_properties(raw_properties)
     item["properties"] = properties if properties_valid else None
     item["properties_valid"] = properties_valid
 
@@ -923,11 +933,7 @@ def search_world_entities(
 
     for item in rows:
         raw_properties = item.pop("properties_json", None)
-        try:
-            properties = json.loads(raw_properties)
-        except (json.JSONDecodeError, TypeError, ValueError):
-            properties = None
-        properties_valid = isinstance(properties, dict)
+        properties, properties_valid = _parse_stored_properties(raw_properties)
         item["properties"] = properties if properties_valid else None
         item["properties_valid"] = properties_valid
         results.append(item)

@@ -131,12 +131,14 @@ def list_observations(
     result = []
     for row in rows:
         item = dict(row)
-        raw_metadata = item.pop("metadata_json") or "{}"
+        raw_metadata = item.pop("metadata_json")
         try:
             parsed_metadata = json.loads(raw_metadata)
         except (TypeError, ValueError):
-            parsed_metadata = {}
-        item["metadata"] = parsed_metadata if isinstance(parsed_metadata, dict) else {}
+            parsed_metadata = None
+        metadata_valid = isinstance(parsed_metadata, dict)
+        item["metadata"] = parsed_metadata if metadata_valid else None
+        item["metadata_valid"] = metadata_valid
         result.append(item)
     return result
 
@@ -177,7 +179,7 @@ def associate_word_with_observation(
             "Une simple réception de trame caméra ne constitue pas une observation visuelle analysée."
         )
     try:
-        observation_metadata = json.loads(observation["metadata_json"] or "{}")
+        observation_metadata = json.loads(observation["metadata_json"])
     except (TypeError, ValueError):
         raise ValueError("Les métadonnées de l'observation visuelle sont invalides.")
     if not isinstance(observation_metadata, dict):

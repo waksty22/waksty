@@ -1,0 +1,55 @@
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from learning.language import init_language_tables
+from learning.sensory import init_sensory_tables, record_observation
+
+
+@pytest.fixture
+def db():
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    init_language_tables(connection)
+    init_sensory_tables(connection)
+    yield connection
+    connection.close()
+
+
+def test_record_observation_rejects_deeply_nested_metadata_without_writing(db):
+    nested = {}
+    current = nested
+    for _ in range(1500):
+        child = {}
+        current["child"] = child
+        current = child
+
+    with pytest.raises(ValueError, match="sérialisables en JSON"):
+        record_observation(
+            db, "creator", "vision", "Objet", "camera",
+            metadata={"nested": nested},
+        )
+
+    assert db.execute(
+        "SELECT COUNT(*) FROM sensory_observations"
+    ).fetchone()[0] == 0
+    assert not db.in_transaction
+
+
+def test_record_observation_rejects_circular_metadata_without_writing(db):
+    metadata = {}
+    metadata["self"] = metadata
+
+    with pytest.raises(ValueError, match="sérialisables en JSON"):
+        record_observation(
+            db, "creator", "vision", "Objet", "camera",
+            metadata=metadata,
+        )
+
+    assert db.execute(
+        "SELECT COUNT(*) FROM sensory_observations"
+    ).fetchone()[0] == 0

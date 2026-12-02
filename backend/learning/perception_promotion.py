@@ -52,7 +52,7 @@ def promote_confirmed_perception_fusion(
     if candidate["status"] != "confirmed":
         raise ValueError("Le rapprochement doit d'abord être confirmé explicitement.")
     try:
-        stored_evidence = json.loads(candidate["evidence_json"] or "{}")
+        stored_evidence = json.loads(candidate["evidence_json"])
     except (TypeError, ValueError) as exc:
         raise ValueError("Les preuves du rapprochement sont corrompues.") from exc
     if not isinstance(stored_evidence, dict):
@@ -87,7 +87,7 @@ def promote_confirmed_perception_fusion(
                 "Une observation explicitement non analysée ne peut pas devenir un fait appris."
             )
 
-    original_evidence_json = candidate["evidence_json"] or "{}"
+    original_evidence_json = candidate["evidence_json"]
     object_id = _stable_entity_id(user_id, "object", object_label.casefold())
     db.execute("SAVEPOINT perception_fusion_promotion")
     try:

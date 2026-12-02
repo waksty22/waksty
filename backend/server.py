@@ -4126,6 +4126,11 @@ def execute_tool(
             if len(evidence) > 1000:
                 raise ValueError("Le message de correction est trop long pour être conservé comme preuve.")
             with db_connection() as correction_db:
+                if not isinstance(word, str) or not word.strip():
+                    return {
+                        "corrected": False,
+                        "error": "Correction refusée : le mot de l'objet est invalide.",
+                    }
                 object_id = "object:" + word.strip().casefold()
                 existing_entity = get_world_entity(correction_db, user_id, object_id)
                 if existing_entity and existing_entity.get("properties_valid") is False:

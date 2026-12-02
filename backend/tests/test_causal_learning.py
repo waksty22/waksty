@@ -517,3 +517,72 @@ def test_inconclusive_evidence_remains_uncertain_after_contradicted_followup(db)
     ).fetchone()
     assert result["status"] == "uncertain"
     assert stored["status"] == "uncertain"
+
+
+
+def test_planning_experiment_rolls_back_insert_when_hypothesis_update_fails(db):
+    _, hypothesis = seed_hypothesis(db)
+    db.execute("""
+        CREATE TRIGGER reject_hypothesis_status_update
+        BEFORE UPDATE ON causal_hypotheses
+        BEGIN
+            SELECT RAISE(ABORT, 'hypothesis update rejected');
+        END;
+    """)
+    db.commit()
+    db.execute("BEGIN")
+
+    with pytest.raises(sqlite3.IntegrityError):
+        plan_experiment(
+            db, "creator", hypothesis["id"], "simulation",
+            "test virtuel", "résultat attendu", True,
+        )
+
+    assert db.execute("SELECT COUNT(*) FROM causal_experiments").fetchone()[0] == 0
+    stored = db.execute(
+        "SELECT status FROM causal_hypotheses WHERE id=?", (hypothesis["id"],)
+    ).fetchone()
+    assert stored["status"] == "proposed"
+    assert db.in_transaction is True
+    db.commit()
+
+
+def test_evaluating_experiment_rolls_back_completion_when_hypothesis_update_fails(db):
+    _, hypothesis = seed_hypothesis(db)
+    experiment = plan_experiment(
+        db, "creator", hypothesis["id"], "simulation",
+        "test virtuel", "la balle tombe", True,
+    )
+    before = db.execute(
+        "SELECT confidence, evidence_count FROM causal_hypotheses WHERE id=?",
+        (hypothesis["id"],),
+    ).fetchone()
+    db.execute("""
+        CREATE TRIGGER reject_hypothesis_evaluation_update
+        BEFORE UPDATE ON causal_hypotheses
+        BEGIN
+            SELECT RAISE(ABORT, 'hypothesis evaluation update rejected');
+        END;
+    """)
+    db.commit()
+    db.execute("BEGIN")
+
+    with pytest.raises(sqlite3.IntegrityError):
+        evaluate_experiment(
+            db, "creator", experiment["id"], "la balle touche le sol", "supported"
+        )
+
+    stored_experiment = db.execute(
+        "SELECT status, result, evaluation FROM causal_experiments WHERE id=?",
+        (experiment["id"],),
+    ).fetchone()
+    stored_hypothesis = db.execute(
+        "SELECT confidence, evidence_count FROM causal_hypotheses WHERE id=?",
+        (hypothesis["id"],),
+    ).fetchone()
+    assert dict(stored_experiment) == {
+        "status": "planned", "result": "", "evaluation": "",
+    }
+    assert dict(stored_hypothesis) == dict(before)
+    assert db.in_transaction is True
+    db.commit()

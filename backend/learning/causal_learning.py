@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -194,38 +195,46 @@ def plan_experiment(
         raise ValueError("Hypothèse introuvable pour cet utilisateur.")
     procedure = _text(procedure, "Protocole")
     prediction = _text(prediction, "Prédiction")
-    now = _now()
-    cur = db.execute(
-        """INSERT INTO causal_experiments
-           (user_id,hypothesis_id,environment,procedure,prediction,supervisor_approved,status,created_at)
-           VALUES (?,?,?,?,?,1,'planned',?)""",
-        (user_id, hypothesis_id, environment, procedure, prediction, now),
-    )
-    evidence = db.execute(
-        """SELECT
-               SUM(CASE WHEN evaluation='supported' THEN 1 ELSE 0 END) AS supported,
-               SUM(CASE WHEN evaluation='contradicted' THEN 1 ELSE 0 END) AS contradicted,
-               SUM(CASE WHEN evaluation='inconclusive' THEN 1 ELSE 0 END) AS inconclusive
-           FROM causal_experiments
-           WHERE user_id=? AND hypothesis_id=? AND status='completed'""",
-        (user_id, hypothesis_id),
-    ).fetchone()
-    has_mixed_evidence = (
-        int(evidence["supported"] or 0) > 0
-        and int(evidence["contradicted"] or 0) > 0
-    )
-    has_inconclusive_evidence = int(evidence["inconclusive"] or 0) > 0
-    next_hypothesis_status = (
-        "uncertain"
-        if hypothesis["status"] == "uncertain"
-        or has_mixed_evidence
-        or has_inconclusive_evidence
-        else "testing"
-    )
-    db.execute(
-        "UPDATE causal_hypotheses SET status=?, updated_at=? WHERE id=? AND user_id=?",
-        (next_hypothesis_status, now, hypothesis_id, user_id),
-    )
+    savepoint = f"plan_experiment_{uuid.uuid4().hex}"
+    db.execute(f"SAVEPOINT {savepoint}")
+    try:
+        now = _now()
+        cur = db.execute(
+            """INSERT INTO causal_experiments
+               (user_id,hypothesis_id,environment,procedure,prediction,supervisor_approved,status,created_at)
+               VALUES (?,?,?,?,?,1,'planned',?)""",
+            (user_id, hypothesis_id, environment, procedure, prediction, now),
+        )
+        evidence = db.execute(
+            """SELECT
+                   SUM(CASE WHEN evaluation='supported' THEN 1 ELSE 0 END) AS supported,
+                   SUM(CASE WHEN evaluation='contradicted' THEN 1 ELSE 0 END) AS contradicted,
+                   SUM(CASE WHEN evaluation='inconclusive' THEN 1 ELSE 0 END) AS inconclusive
+               FROM causal_experiments
+               WHERE user_id=? AND hypothesis_id=? AND status='completed'""",
+            (user_id, hypothesis_id),
+        ).fetchone()
+        has_mixed_evidence = (
+            int(evidence["supported"] or 0) > 0
+            and int(evidence["contradicted"] or 0) > 0
+        )
+        has_inconclusive_evidence = int(evidence["inconclusive"] or 0) > 0
+        next_hypothesis_status = (
+            "uncertain"
+            if hypothesis["status"] == "uncertain"
+            or has_mixed_evidence
+            or has_inconclusive_evidence
+            else "testing"
+        )
+        db.execute(
+            "UPDATE causal_hypotheses SET status=?, updated_at=? WHERE id=? AND user_id=?",
+            (next_hypothesis_status, now, hypothesis_id, user_id),
+        )
+        db.execute(f"RELEASE SAVEPOINT {savepoint}")
+    except Exception:
+        db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+        db.execute(f"RELEASE SAVEPOINT {savepoint}")
+        raise
     db.commit()
     return {"id": cur.lastrowid, "hypothesis_id": hypothesis_id,
             "environment": environment, "procedure": procedure,
@@ -253,57 +262,65 @@ def evaluate_experiment(
     evaluation = evaluation.strip().lower() if isinstance(evaluation, str) else ""
     if evaluation not in ALLOWED_RESULTS:
         raise ValueError("Évaluation attendue : supported, contradicted ou inconclusive.")
-    now = _now()
-    finalized = db.execute(
-        """UPDATE causal_experiments SET status='completed', result=?, evaluation=?, completed_at=?
-           WHERE id=? AND user_id=? AND status='planned'""",
-        (observed_result, evaluation, now, experiment_id, user_id),
-    )
-    if finalized.rowcount != 1:
-        raise ValueError("Cette expérience a déjà été clôturée.")
-    # The conditional write above acquires SQLite's write lock. Read the
-    # confidence only after it succeeds so concurrent experiment evaluations
-    # cannot both calculate from the same stale value and lose an update.
-    current = db.execute(
-        "SELECT confidence FROM causal_hypotheses WHERE id=? AND user_id=?",
-        (row["hid"], user_id),
-    ).fetchone()
-    if current is None:
-        raise ValueError("Hypothèse introuvable pour cet utilisateur.")
-    prior = float(current["confidence"])
-    if evaluation == "supported":
-        updated = min(0.98, prior + (1.0 - prior) * 0.25)
-        hypothesis_status = "supported"
-    elif evaluation == "contradicted":
-        updated = max(0.02, prior * 0.5)
-        hypothesis_status = "contradicted"
-    else:
-        updated = prior
-        hypothesis_status = "uncertain"
-    # A hypothesis with both supporting and contradicting completed tests
-    # must not inherit the label of whichever experiment happened last.
-    evidence = db.execute(
-        """SELECT
-               SUM(CASE WHEN evaluation='supported' THEN 1 ELSE 0 END) AS supported,
-               SUM(CASE WHEN evaluation='contradicted' THEN 1 ELSE 0 END) AS contradicted,
-               SUM(CASE WHEN evaluation='inconclusive' THEN 1 ELSE 0 END) AS inconclusive
-           FROM causal_experiments
-           WHERE user_id=? AND hypothesis_id=? AND status='completed'""",
-        (user_id, row["hid"]),
-    ).fetchone()
-    # An inconclusive result leaves the hypothesis unresolved. A later
-    # favorable or unfavorable result must not silently erase that uncertainty.
-    if (
-        int(evidence["supported"] or 0) > 0
-        and int(evidence["contradicted"] or 0) > 0
-    ) or int(evidence["inconclusive"] or 0) > 0:
-        hypothesis_status = "uncertain"
+    savepoint = f"evaluate_experiment_{uuid.uuid4().hex}"
+    db.execute(f"SAVEPOINT {savepoint}")
+    try:
+        now = _now()
+        finalized = db.execute(
+            """UPDATE causal_experiments SET status='completed', result=?, evaluation=?, completed_at=?
+               WHERE id=? AND user_id=? AND status='planned'""",
+            (observed_result, evaluation, now, experiment_id, user_id),
+        )
+        if finalized.rowcount != 1:
+            raise ValueError("Cette expérience a déjà été clôturée.")
+        # The conditional write above acquires SQLite's write lock. Read the
+        # confidence only after it succeeds so concurrent experiment evaluations
+        # cannot both calculate from the same stale value and lose an update.
+        current = db.execute(
+            "SELECT confidence FROM causal_hypotheses WHERE id=? AND user_id=?",
+            (row["hid"], user_id),
+        ).fetchone()
+        if current is None:
+            raise ValueError("Hypothèse introuvable pour cet utilisateur.")
+        prior = float(current["confidence"])
+        if evaluation == "supported":
+            updated = min(0.98, prior + (1.0 - prior) * 0.25)
+            hypothesis_status = "supported"
+        elif evaluation == "contradicted":
+            updated = max(0.02, prior * 0.5)
+            hypothesis_status = "contradicted"
+        else:
+            updated = prior
+            hypothesis_status = "uncertain"
+        # A hypothesis with both supporting and contradicting completed tests
+        # must not inherit the label of whichever experiment happened last.
+        evidence = db.execute(
+            """SELECT
+                   SUM(CASE WHEN evaluation='supported' THEN 1 ELSE 0 END) AS supported,
+                   SUM(CASE WHEN evaluation='contradicted' THEN 1 ELSE 0 END) AS contradicted,
+                   SUM(CASE WHEN evaluation='inconclusive' THEN 1 ELSE 0 END) AS inconclusive
+               FROM causal_experiments
+               WHERE user_id=? AND hypothesis_id=? AND status='completed'""",
+            (user_id, row["hid"]),
+        ).fetchone()
+        # An inconclusive result leaves the hypothesis unresolved. A later
+        # favorable or unfavorable result must not silently erase that uncertainty.
+        if (
+            int(evidence["supported"] or 0) > 0
+            and int(evidence["contradicted"] or 0) > 0
+        ) or int(evidence["inconclusive"] or 0) > 0:
+            hypothesis_status = "uncertain"
 
-    db.execute(
-        """UPDATE causal_hypotheses SET confidence=?, status=?, evidence_count=evidence_count+1,
-           updated_at=? WHERE id=? AND user_id=?""",
-        (updated, hypothesis_status, now, row["hid"], user_id),
-    )
+        db.execute(
+            """UPDATE causal_hypotheses SET confidence=?, status=?, evidence_count=evidence_count+1,
+               updated_at=? WHERE id=? AND user_id=?""",
+            (updated, hypothesis_status, now, row["hid"], user_id),
+        )
+        db.execute(f"RELEASE SAVEPOINT {savepoint}")
+    except Exception:
+        db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+        db.execute(f"RELEASE SAVEPOINT {savepoint}")
+        raise
     db.commit()
     return {"experiment_id": experiment_id, "hypothesis_id": row["hid"],
             "observed_result": observed_result, "evaluation": evaluation,

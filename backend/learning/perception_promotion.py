@@ -6,16 +6,16 @@ import json
 import sqlite3
 from typing import Any
 
+from world.world_model import (
+    add_world_relation,
+    upsert_world_entity,
+)
+
 
 def _require_user_id(user_id: str) -> str:
     if not isinstance(user_id, str) or not user_id.strip():
         raise ValueError("Identifiant utilisateur invalide.")
     return user_id.strip()
-
-from world.world_model import (
-    add_world_relation,
-    upsert_world_entity,
-)
 
 
 def _stable_entity_id(user_id: str, kind: str, value: str) -> str:

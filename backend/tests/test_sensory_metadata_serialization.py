@@ -80,7 +80,9 @@ def test_record_observation_rejects_oversized_metadata_without_writing(db):
 def test_record_observation_accepts_metadata_at_the_size_limit(db):
     from learning.sensory import MAX_SENSORY_METADATA_BYTES
 
-    payload = "x" * (MAX_SENSORY_METADATA_BYTES - len('{"payload":""}'))
+    prefix = '{"payload": "'
+    suffix = '"}'
+    payload = "x" * (MAX_SENSORY_METADATA_BYTES - len(prefix) - len(suffix))
     result = record_observation(
         db, "creator", "vision", "Objet", "camera",
         metadata={"payload": payload},

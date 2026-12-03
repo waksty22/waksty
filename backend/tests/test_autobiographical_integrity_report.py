@@ -142,7 +142,7 @@ def test_integrity_report_loads_only_referenced_sources_from_large_history():
     assert any(
         "FROM conversations" in statement
         and "id IN (" in statement
-        and "SELECT source_conversation_id" in statement
+        and "WHERE user_id='creator'" in statement
         for statement in statements
     )
     db.close()
@@ -198,13 +198,20 @@ def test_integrity_report_counts_indexed_sources_in_bounded_batches():
         "mismatched_source_events": 0,
         "unindexed_valid_sources": 0,
     }
-    indexed_count_queries = [
+    source_page_queries = [
         statement for statement in statements
-        if "SELECT COUNT(*)" in statement
+        if "SELECT id, user_id, role, content, created_at" in statement
         and "FROM conversations" in statement
         and "id IN (" in statement
     ]
-    assert len(indexed_count_queries) == 3
+    event_page_queries = [
+        statement for statement in statements
+        if "FROM autobiographical_events" in statement
+        and "ORDER BY id ASC" in statement
+        and "LIMIT 500" in statement
+    ]
+    assert len(source_page_queries) == 3
+    assert len(event_page_queries) == 3
     assert db.total_changes == changes_before
     db.close()
 

@@ -45,9 +45,12 @@ def _confidence(value: Any, field: str = "Confiance") -> float:
 
 
 def _user_id(value: Any) -> str:
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str):
         raise ValueError("Identifiant utilisateur invalide.")
-    return value.strip()
+    value = value.strip()
+    if not value or len(value) > 80:
+        raise ValueError("Identifiant utilisateur invalide.")
+    return value
 
 
 def _evidence(value: Any) -> str:

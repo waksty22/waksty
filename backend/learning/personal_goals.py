@@ -15,6 +15,7 @@ from learning.causal_learning import suggest_supervised_learning_agenda
 
 MAX_GOALS = 10
 MAX_EVIDENCE = 2000
+MAX_USER_ID_LENGTH = 80
 MAX_ASSESSMENT_DETAILS_CHARS = 32_000
 
 
@@ -32,9 +33,12 @@ def _clean_text(value: Any, field: str, limit: int) -> str:
 
 
 def _user_id(value: Any) -> str:
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str):
         raise ValueError("Identifiant utilisateur invalide.")
-    return value.strip()
+    value = value.strip()
+    if not value or len(value) > MAX_USER_ID_LENGTH:
+        raise ValueError("Identifiant utilisateur invalide.")
+    return value
 
 
 def _positive_id(value: Any, field: str) -> int:

@@ -126,6 +126,8 @@ def autobiographical_integrity_report(
         # makes source IDs unique across pages; only the current page's IDs
         # are retained in memory.
         indexed_valid_source_count += len(indexed_source_ids)
+        if len(events) < page_size:
+            break
 
     return {
         "source_table_available": True,

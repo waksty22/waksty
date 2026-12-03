@@ -30,9 +30,12 @@ def _required_text(value: Any, field: str, limit: int) -> str:
 
 
 def _user_id(value: Any) -> str:
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str):
         raise ValueError("Identifiant utilisateur invalide.")
-    return value.strip()
+    value = value.strip()
+    if not value or len(value) > 80:
+        raise ValueError("Identifiant utilisateur invalide.")
+    return value
 
 
 def _record_id(value: Any, field: str) -> int:

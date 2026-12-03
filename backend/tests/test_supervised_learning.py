@@ -145,6 +145,12 @@ def test_demonstration_rejects_invalid_user_id_without_writing(db, bad):
     assert db.execute("SELECT COUNT(*) FROM imitation_examples").fetchone()[0] == 0
 
 
+def test_demonstration_rejects_oversized_user_id_without_writing(db):
+    with pytest.raises(ValueError):
+        record_demonstration(db, "u" * 81, "saluer", "preuve")
+    assert db.execute("SELECT COUNT(*) FROM imitation_examples").fetchone()[0] == 0
+
+
 @pytest.mark.parametrize("bad", [None, 7, True, {}, []])
 def test_demonstration_rejects_non_text_context_without_writing(db, bad):
     with pytest.raises(ValueError):

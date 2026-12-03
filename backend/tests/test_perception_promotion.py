@@ -291,7 +291,7 @@ def test_perception_promotion_normalizes_user_identity(db):
 
 @pytest.mark.parametrize(
     "invalid_metadata",
-    ['{"semantic_analysis_performed": NaN}', '{"semantic_analysis_performed": Infinity}', '{"nested":' * 12000 + '0' + '}' * 12000],
+    ['{"semantic_analysis_performed": NaN}', '{"semantic_analysis_performed": Infinity}', '{"nested":{"overflow":1e999}}', '{"nested":' * 12000 + '0' + '}' * 12000],
 )
 @pytest.mark.parametrize("unanalysed_modality", ["audio", "vision"])
 def test_promotion_rejects_non_strict_or_deep_sensory_metadata(
@@ -313,7 +313,7 @@ def test_promotion_rejects_non_strict_or_deep_sensory_metadata(
 
 @pytest.mark.parametrize(
     "corrupt_evidence",
-    ['{"human_review":{"decision":"confirm"},"extra":NaN}', '{"human_review":{"decision":"confirm"},"extra":Infinity}', '{"nested":' * 12000 + '0' + '}' * 12000],
+    ['{"human_review":{"decision":"confirm"},"extra":NaN}', '{"human_review":{"decision":"confirm"},"extra":Infinity}', '{"human_review":{"decision":"confirm"},"extra":1e999}', '{"nested":' * 12000 + '0' + '}' * 12000],
 )
 def test_promotion_rejects_non_strict_or_deep_candidate_evidence(db, corrupt_evidence):
     candidate_id, _, _ = make_confirmed_candidate(db)

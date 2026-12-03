@@ -87,3 +87,10 @@ def test_goal_step_route_rejects_coerced_ids_without_mutation(
     ).fetchone()
     assert goal["status"] == "active"
     assert goal["progress"] == 0
+
+
+def test_personal_goal_user_id_rejects_oversized_identifier():
+    from learning.personal_goals import _user_id
+
+    with pytest.raises(ValueError):
+        _user_id("u" * 81)

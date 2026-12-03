@@ -1699,7 +1699,7 @@ def ensure_user_state_initialized(user_id: str) -> None:
              """INSERT OR IGNORE INTO emotional_state
                 (user_id, joy, fear, curiosity, frustration, sadness, energy, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-             (user_id, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0, now)),
+             (user_id, 40.0, 20.0, 75.0, 5.0, 5.0, 100.0, now)),
             ("relationships",
              """INSERT OR IGNORE INTO relationships
                 (user_id, trust, affection, dependence, updated_at)
@@ -2106,7 +2106,8 @@ def update_emotions_once(
     negative = (
         "triste", "ça va mal", "je souffre", "déçu",
         "déçue", "fatigué", "fatiguée", "seul",
-        "seule", "angoissé", "angoissée",
+        "seule", "angoissé", "angoissée", "malheureux",
+        "malheureuse", "mécontent", "mécontente",
     )
     threat = (
         "danger", "menace", "peur", "effrayant",
@@ -2120,18 +2121,44 @@ def update_emotions_once(
         "tu te trompes", "c'est faux", "erreur",
         "incorrect", "ça ne marche pas",
     )
-    negators = (
-        "ne pas", "n'est pas", "pas du tout",
-        "jamais", "aucun",
-    )
-
     def matched(words: tuple[str, ...]) -> bool:
         for word in words:
-            pos = msg.find(word)
-            if pos < 0:
-                continue
-            context = msg[max(0, pos - 24):pos]
-            if not any(negator in context for negator in negators):
+            # Match whole lexical items: "mécontent" must not trigger the
+            # positive cue "content", and "malheureux" must not trigger
+            # "heureux".
+            pattern = re.compile(
+                rf"(?<!\\w){re.escape(word)}(?!\\w)",
+                flags=re.UNICODE,
+            )
+            for match in pattern.finditer(msg):
+                left = max(
+                    msg.rfind(mark, 0, match.start())
+                    for mark in ".!?;,\\n"
+                ) + 1
+                right_candidates = [
+                    position
+                    for mark in ".!?;,\\n"
+                    if (position := msg.find(mark, match.end())) != -1
+                ]
+                right = min(right_candidates) if right_candidates else len(msg)
+                clause = msg[left:right]
+                prefix = msg[left:match.start()]
+
+                # French circumfix negation can surround the cue ("je ne
+                # souffre pas"); direct negators must immediately precede it.
+                circumfix = (
+                    r"\\bne\\s+(?:\\w+\\s+){0,3}pas\\b",
+                    r"\\bn['’]\\w+\\s+pas\\b",
+                )
+                direct = (
+                    r"\\bpas(?:\\s+du\\s+tout)?\\s*$",
+                    r"\\bjamais\\s*$",
+                    r"\\baucun(?:e)?(?:\\s+\\w+)?\\s*$",
+                )
+                if any(re.search(item, clause) for item in circumfix):
+                    continue
+                if any(re.search(item, prefix) for item in direct):
+                    continue
                 return True
         return False
 

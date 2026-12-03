@@ -2127,17 +2127,17 @@ def update_emotions_once(
             # positive cue "content", and "malheureux" must not trigger
             # "heureux".
             pattern = re.compile(
-                rf"(?<!\\w){re.escape(word)}(?!\\w)",
+                rf"(?<!\w){re.escape(word)}(?!\w)",
                 flags=re.UNICODE,
             )
             for match in pattern.finditer(msg):
                 left = max(
                     msg.rfind(mark, 0, match.start())
-                    for mark in ".!?;,\\n"
+                    for mark in ".!?;,\n"
                 ) + 1
                 right_candidates = [
                     position
-                    for mark in ".!?;,\\n"
+                    for mark in ".!?;,\n"
                     if (position := msg.find(mark, match.end())) != -1
                 ]
                 right = min(right_candidates) if right_candidates else len(msg)
@@ -2147,13 +2147,13 @@ def update_emotions_once(
                 # French circumfix negation can surround the cue ("je ne
                 # souffre pas"); direct negators must immediately precede it.
                 circumfix = (
-                    r"\\bne\\s+(?:\\w+\\s+){0,3}pas\\b",
-                    r"\\bn['’]\\w+\\s+pas\\b",
+                    r"\bne\s+(?:\w+\s+){0,3}pas\b",
+                    r"\bn['’]\w+\s+pas\b",
                 )
                 direct = (
-                    r"\\bpas(?:\\s+du\\s+tout)?\\s*$",
-                    r"\\bjamais\\s*$",
-                    r"\\baucun(?:e)?(?:\\s+\\w+)?\\s*$",
+                    r"\bpas(?:\s+du\s+tout)?\s*$",
+                    r"\bjamais\s*$",
+                    r"\baucun(?:e)?(?:\s+\w+)?\s*$",
                 )
                 if any(re.search(item, clause) for item in circumfix):
                     continue

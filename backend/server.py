@@ -1758,8 +1758,8 @@ def get_emotions(user_id: str) -> dict[str, Any]:
     if row:
         return dict(row)
     return {
-        "user_id": user_id, "joy": 0.0, "fear": 0.0, "curiosity": 0.0,
-        "frustration": 0.0, "sadness": 0.0, "energy": 100.0,
+        "user_id": user_id, "joy": 40.0, "fear": 20.0, "curiosity": 75.0,
+        "frustration": 5.0, "sadness": 5.0, "energy": 100.0,
         "updated_at": utc_now(),
     }
 

@@ -199,3 +199,26 @@ def test_reading_missing_emotional_state_returns_baseline_without_writing(tmp_pa
             ("creator",),
         ).fetchone()[0]
     assert count == 0
+
+def test_negation_does_not_suppress_a_later_positive_cue_in_the_same_clause(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "emotion-negation-scope.sqlite3"
+    _isolate_database(monkeypatch, database)
+    server.ensure_user_state_initialized("creator")
+    with server.db_connection() as db:
+        db.execute(
+            """UPDATE emotional_state
+               SET joy=0, fear=0, curiosity=0, frustration=0, sadness=0,
+                   energy=100, updated_at=?
+               WHERE user_id=?""",
+            (server.utc_now(), "creator"),
+        )
+        db.commit()
+
+    result = server.update_emotions_once(
+        "creator",
+        "Je ne suis pas content mais je suis heureux.",
+    )
+
+    assert result["joy"] >= 3.49

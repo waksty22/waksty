@@ -442,3 +442,9 @@ def test_perception_fusion_normalizes_user_identity_across_operations(db):
         "SELECT user_id FROM perception_fusion_candidates WHERE id=?",
         (candidate_id,),
     ).fetchone()["user_id"] == "creator"
+
+
+def test_user_identity_helper_rejects_oversized_identifier():
+    from learning.perception_fusion import _require_user_id
+    with pytest.raises(ValueError):
+        _require_user_id("u" * 81)

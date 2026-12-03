@@ -466,3 +466,9 @@ def test_visual_association_failure_does_not_advance_vocabulary(db):
     ).fetchone()[0] == 0
     # The savepoint must not commit or roll back the caller's outer transaction.
     assert db.in_transaction
+
+
+def test_user_identity_helper_rejects_oversized_identifier():
+    from learning.sensory import _require_user_id
+    with pytest.raises(ValueError):
+        _require_user_id("u" * 81)

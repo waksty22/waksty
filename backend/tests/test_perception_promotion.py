@@ -327,3 +327,9 @@ def test_promotion_rejects_non_strict_or_deep_candidate_evidence(db, corrupt_evi
         )
     assert db.execute("SELECT COUNT(*) FROM world_entities").fetchone()[0] == 0
     assert db.execute("SELECT COUNT(*) FROM world_relations").fetchone()[0] == 0
+
+
+def test_user_identity_helper_rejects_oversized_identifier():
+    from learning.perception_promotion import _require_user_id
+    with pytest.raises(ValueError):
+        _require_user_id("u" * 81)

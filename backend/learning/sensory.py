@@ -18,9 +18,12 @@ def utc_now() -> str:
 
 
 def _require_user_id(user_id: str) -> str:
-    if not isinstance(user_id, str) or not user_id.strip():
+    if not isinstance(user_id, str):
         raise ValueError("Identifiant utilisateur invalide.")
-    return user_id.strip()
+    user_id = user_id.strip()
+    if not user_id or len(user_id) > 80:
+        raise ValueError("Identifiant utilisateur invalide.")
+    return user_id
 
 
 def _load_strict_metadata(raw: Any) -> dict[str, Any]:

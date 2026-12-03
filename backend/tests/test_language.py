@@ -674,3 +674,9 @@ def test_explicit_teaching_caps_definitions_per_message(language_db):
     assert language_db.execute(
         "SELECT COUNT(*) FROM personal_vocabulary"
     ).fetchone()[0] == 30
+
+
+def test_user_identity_helper_rejects_oversized_identifier():
+    from learning.language import _require_user_id
+    with pytest.raises(ValueError):
+        _require_user_id("u" * 81)

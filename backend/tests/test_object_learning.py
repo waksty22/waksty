@@ -870,3 +870,9 @@ def test_object_learning_normalizes_user_identity_across_all_operations(db):
     assert db.execute(
         "SELECT COUNT(*) FROM object_experiences WHERE user_id=' creator '"
     ).fetchone()[0] == 0
+
+
+def test_user_identity_helper_rejects_oversized_identifier():
+    from learning.object_learning import _normalize_user_id
+    with pytest.raises(ValueError):
+        _normalize_user_id("u" * 81)

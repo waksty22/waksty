@@ -60,3 +60,35 @@ def test_persisted_metadata_rejects_exponent_overflow_without_normalizing_it():
 
     with pytest.raises(ValueError, match="métadonnées.*invalides"):
         _load_strict_metadata('{"confidence": 1e999}')
+
+
+def test_record_observation_rejects_oversized_metadata_without_writing(db):
+    oversized = {"payload": "x" * (64 * 1024)}
+
+    with pytest.raises(ValueError, match="65536 octets"):
+        record_observation(
+            db, "creator", "vision", "Objet", "camera",
+            metadata=oversized,
+        )
+
+    assert db.execute(
+        "SELECT COUNT(*) FROM sensory_observations"
+    ).fetchone()[0] == 0
+    assert not db.in_transaction
+
+
+def test_record_observation_accepts_metadata_at_the_size_limit(db):
+    from learning.sensory import MAX_SENSORY_METADATA_BYTES
+
+    payload = "x" * (MAX_SENSORY_METADATA_BYTES - len('{"payload":""}'))
+    result = record_observation(
+        db, "creator", "vision", "Objet", "camera",
+        metadata={"payload": payload},
+    )
+
+    assert result["metadata"]["payload"] == payload
+    stored = db.execute(
+        "SELECT LENGTH(metadata_json) FROM sensory_observations WHERE observation_id=?",
+        (result["observation_id"],),
+    ).fetchone()[0]
+    assert stored == MAX_SENSORY_METADATA_BYTES

@@ -2094,181 +2094,176 @@ def update_emotions_once(
     message: str,
 ) -> dict[str, float]:
     ensure_user_state_initialized(user_id)
-    em = get_emotions(user_id)  
-    analyze_user_intent(user_id, message)  
+    user_id = valid_user(user_id)
+    analyze_user_intent(user_id, message)
 
-    msg = message.casefold()  
+    msg = message.casefold()
 
-    positive = (  
-        "merci", "bravo", "super", "content", "heureux",  
-        "bien joué", "ça marche", "réussi", "génial",  
-    )  
+    positive = (
+        "merci", "bravo", "super", "content", "heureux",
+        "bien joué", "ça marche", "réussi", "génial",
+    )
+    negative = (
+        "triste", "ça va mal", "je souffre", "déçu",
+        "déçue", "fatigué", "fatiguée", "seul",
+        "seule", "angoissé", "angoissée",
+    )
+    threat = (
+        "danger", "menace", "peur", "effrayant",
+        "effrayante", "urgence",
+    )
+    curious = (
+        "pourquoi", "comment", "explique", "apprendre",
+        "comprendre", "découvrir", "comment fonctionne",
+    )
+    correction = (
+        "tu te trompes", "c'est faux", "erreur",
+        "incorrect", "ça ne marche pas",
+    )
+    negators = (
+        "ne pas", "n'est pas", "pas du tout",
+        "jamais", "aucun",
+    )
 
-    negative = (  
-        "triste", "ça va mal", "je souffre", "déçu",  
-        "déçue", "fatigué", "fatiguée", "seul",  
-        "seule", "angoissé", "angoissée",  
-    )  
+    def matched(words: tuple[str, ...]) -> bool:
+        for word in words:
+            pos = msg.find(word)
+            if pos < 0:
+                continue
+            context = msg[max(0, pos - 24):pos]
+            if not any(negator in context for negator in negators):
+                return True
+        return False
 
-    threat = (  
-        "danger", "menace", "peur", "effrayant",  
-        "effrayante", "urgence",  
-    )  
+    # Read/modify/write is guarded by compare-and-swap on updated_at. Chat
+    # and Live can complete turns concurrently; an unconditional UPDATE after
+    # a stale read would silently discard one turn's emotional contribution.
+    # A losing writer reloads the latest persisted state and recomputes.
+    for _attempt in range(5):
+        em = get_emotions(user_id)
+        joy = float(em["joy"])
+        fear = float(em["fear"])
+        curiosity = float(em["curiosity"])
+        frustration = float(em["frustration"])
+        sadness = float(em["sadness"])
+        energy = float(em["energy"])
 
-    curious = (  
-        "pourquoi", "comment", "explique", "apprendre",  
-        "comprendre", "découvrir", "comment fonctionne",  
-    )  
-
-    correction = (  
-        "tu te trompes", "c'est faux", "erreur",  
-        "incorrect", "ça ne marche pas",  
-    )  
-
-    negators = (  
-        "ne pas", "n'est pas", "pas du tout",  
-        "jamais", "aucun",  
-    )  
-
-    def matched(words: tuple[str, ...]) -> bool:  
-        for word in words:  
-            pos = msg.find(word)  
-            if pos < 0:  
-                continue  
-
-            context = msg[max(0, pos - 24):pos]  
-
-            if not any(n in context for n in negators):  
-                return True  
-
-        return False  
-
-    joy = float(em["joy"])
-    fear = float(em["fear"])
-    curiosity = float(em["curiosity"])
-    frustration = float(em["frustration"])
-    sadness = float(em["sadness"])
-    energy = float(em["energy"])
-
-    # V26 : les états affectifs perdent progressivement leur intensité
-    # au fil du temps (demi-vie de 3 heures), sans effacer l'historique.
-    # L'énergie récupère lentement entre les interactions.
-    elapsed_minutes = 0.0
-    try:
-        previous = datetime.fromisoformat(str(em.get("updated_at", "")))
-        if previous.tzinfo is None:
-            previous = previous.replace(tzinfo=timezone.utc)
-        elapsed_minutes = max(
-            0.0,
-            min(7 * 24 * 60, (datetime.now(timezone.utc) - previous).total_seconds() / 60.0),
-        )
-    except (TypeError, ValueError, OverflowError):
         elapsed_minutes = 0.0
+        try:
+            previous = datetime.fromisoformat(str(em.get("updated_at", "")))
+            if previous.tzinfo is None:
+                previous = previous.replace(tzinfo=timezone.utc)
+            elapsed_minutes = max(
+                0.0,
+                min(
+                    7 * 24 * 60,
+                    (datetime.now(timezone.utc) - previous).total_seconds() / 60.0,
+                ),
+            )
+        except (TypeError, ValueError, OverflowError):
+            previous = None
+            elapsed_minutes = 0.0
 
-    decay = math.pow(0.5, elapsed_minutes / 180.0)
-    joy *= decay
-    fear *= decay
-    curiosity *= decay
-    frustration *= decay
-    sadness *= decay
-    energy = min(100.0, energy + elapsed_minutes * 0.25)
+        decay = math.pow(0.5, elapsed_minutes / 180.0)
+        joy *= decay
+        fear *= decay
+        curiosity *= decay
+        frustration *= decay
+        sadness *= decay
+        energy = min(100.0, energy + elapsed_minutes * 0.25)
 
-    valence = 0.0  
-    arousal = 0.0  
-    event = "neutre"  
+        valence = 0.0
+        arousal = 0.0
+        event = "neutre"
+        if matched(positive):
+            joy += 3.5
+            sadness -= 1.5
+            fear -= 1.0
+            valence += 0.6
+            arousal += 0.2
+            event = "signal positif"
+        if matched(negative):
+            sadness += 3.0
+            joy -= 1.5
+            valence -= 0.5
+            arousal += 0.15
+            event = "signal de difficulté"
+        if matched(threat):
+            fear += 3.0
+            sadness += 1.0
+            joy -= 1.0
+            valence -= 0.4
+            arousal += 0.5
+            event = "signal de menace"
+        if matched(curious):
+            curiosity += 4.0
+            event = "signal de curiosité"
+        if matched(correction):
+            curiosity += 2.0
+            frustration += 0.5
+            event = "correction à examiner"
 
-    if matched(positive):  
-        joy += 3.5  
-        sadness -= 1.5  
-        fear -= 1.0  
-        valence += 0.6  
-        arousal += 0.2  
-        event = "signal positif"  
+        energy -= 1.5
+        vals = {
+            key: max(0.0, min(100.0, float(value)))
+            for key, value in {
+                "joy": joy,
+                "fear": fear,
+                "curiosity": curiosity,
+                "frustration": frustration,
+                "sadness": sadness,
+                "energy": energy,
+            }.items()
+        }
 
-    if matched(negative):  
-        sadness += 3.0  
-        joy -= 1.5  
-        valence -= 0.5  
-        arousal += 0.15  
-        event = "signal de difficulté"  
+        # Ensure the version token always changes, even if two updates occur
+        # within the same clock tick or the host clock moves slightly backward.
+        now_dt = datetime.now(timezone.utc)
+        if previous is not None and now_dt <= previous:
+            from datetime import timedelta
+            now_dt = previous + timedelta(microseconds=1)
+        now = now_dt.isoformat()
 
-    if matched(threat):  
-        fear += 3.0  
-        sadness += 1.0  
-        joy -= 1.0  
-        valence -= 0.4  
-        arousal += 0.5  
-        event = "signal de menace"  
+        with db_connection() as db:
+            cursor = db.execute(
+                """
+                UPDATE emotional_state
+                SET joy=?, fear=?, curiosity=?, frustration=?,
+                    sadness=?, energy=?, updated_at=?
+                WHERE user_id=? AND updated_at=?
+                """,
+                (
+                    vals["joy"], vals["fear"], vals["curiosity"],
+                    vals["frustration"], vals["sadness"], vals["energy"],
+                    now, user_id, em.get("updated_at"),
+                ),
+            )
+            if cursor.rowcount != 1:
+                continue
 
-    if matched(curious):  
-        curiosity += 4.0  
-        event = "signal de curiosité"  
+            db.execute(
+                """
+                UPDATE maintenance_state
+                SET last_active_at=?, updated_at=?
+                WHERE user_id=?
+                """,
+                (now, now, user_id),
+            )
+            db.execute(
+                """
+                INSERT INTO mood_events(
+                    user_id, event, valence, arousal, created_at
+                )
+                VALUES(?,?,?,?,?)
+                """,
+                (user_id, event, valence, arousal, now),
+            )
+            db.commit()
+            return vals
 
-    if matched(correction):  
-        curiosity += 2.0  
-        frustration += 0.5  
-        event = "correction à examiner"  
-
-    energy -= 1.5  
-
-    vals = {  
-        "joy": joy,  
-        "fear": fear,  
-        "curiosity": curiosity,  
-        "frustration": frustration,  
-        "sadness": sadness,  
-        "energy": energy,  
-    }  
-
-    vals = {  
-        k: max(0.0, min(100.0, float(v)))  
-        for k, v in vals.items()  
-    }  
-
-    now = utc_now()  
-
-    with db_connection() as db:  
-        db.execute(  
-            """  
-            UPDATE emotional_state  
-            SET joy=?, fear=?, curiosity=?, frustration=?,  
-                sadness=?, energy=?, updated_at=?  
-            WHERE user_id=?  
-            """,  
-            (  
-                vals["joy"],  
-                vals["fear"],  
-                vals["curiosity"],  
-                vals["frustration"],  
-                vals["sadness"],  
-                vals["energy"],  
-                now,  
-                user_id,  
-            ),  
-        )  
-
-        db.execute(  
-            """  
-            UPDATE maintenance_state  
-            SET last_active_at=?, updated_at=?  
-            WHERE user_id=?  
-            """,  
-            (now, now, user_id),  
-        )  
-
-        db.execute(  
-            """  
-            INSERT INTO mood_events(  
-                user_id, event, valence, arousal, created_at  
-            )  
-            VALUES(?,?,?,?,?)  
-            """,  
-            (user_id, event, valence, arousal, now),  
-        )  
-
-        db.commit()  
-
-    return vals
+    raise RuntimeError(
+        "Impossible de mettre à jour l'état émotionnel après plusieurs conflits concurrents."
+    )
 
 def remember(
     user_id: str,

@@ -29,7 +29,10 @@ def _load_strict_object(raw: Any, error_message: str) -> dict[str, Any]:
                 ValueError(f"Constante JSON non standard : {constant}")
             ),
         )
-    except (TypeError, ValueError, RecursionError) as exc:
+        # Reject exponent overflow (for example 1e999), which json.loads
+        # converts to infinity without invoking parse_constant.
+        json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ValueError(error_message) from exc
     if not isinstance(value, dict):
         raise ValueError(error_message)

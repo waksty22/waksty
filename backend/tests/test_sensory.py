@@ -28,7 +28,7 @@ def db():
 
 @pytest.mark.parametrize(
     "invalid_confidence",
-    [float("nan"), float("inf"), float("-inf"), "nan", "inf", "-inf"],
+    [float("nan"), float("inf"), float("-inf"), "nan", "inf", "-inf", "0.7"],
 )
 def test_observation_rejects_non_finite_confidence_without_writing(
     db, invalid_confidence

@@ -12,6 +12,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+MAX_SENSORY_METADATA_BYTES = 64 * 1024
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -118,6 +120,10 @@ def record_observation(
         )
     except (TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ValueError("Les métadonnées doivent être sérialisables en JSON.") from exc
+    if len(metadata_json.encode("utf-8")) > MAX_SENSORY_METADATA_BYTES:
+        raise ValueError(
+            "Les métadonnées sensorielles dépassent la limite de 65536 octets."
+        )
     observation_id = uuid.uuid4().hex
     created_at = utc_now()
     db.execute(

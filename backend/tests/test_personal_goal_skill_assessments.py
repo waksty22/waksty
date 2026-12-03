@@ -79,6 +79,8 @@ def test_goal_assessment_listing_ignores_non_strict_or_corrupt_details():
     except RecursionError:
         nested_json = '{"nested":' * 1200 + "0" + "}" * 1200
     _insert(db, nested_json, 6)
+    oversized = json.dumps({**_details(), "padding": "x" * 40000})
+    _insert(db, oversized, 7)
 
     result = list_goal_skill_assessments(db, "creator", 1)
     assert len(result) == 1

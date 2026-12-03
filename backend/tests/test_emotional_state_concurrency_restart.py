@@ -178,3 +178,24 @@ def test_emotion_matching_respects_french_negation_and_word_boundaries(tmp_path,
         "Je ne suis pas content, mais je suis heureux.",
     )
     assert positive["joy"] > negative["joy"]
+
+
+
+def test_reading_missing_emotional_state_returns_baseline_without_writing(tmp_path, monkeypatch):
+    database = tmp_path / "emotion-read-default.sqlite3"
+    _isolate_database(monkeypatch, database)
+
+    state = server.get_emotions("creator")
+    assert state["joy"] == 40.0
+    assert state["fear"] == 20.0
+    assert state["curiosity"] == 75.0
+    assert state["frustration"] == 5.0
+    assert state["sadness"] == 5.0
+    assert state["energy"] == 100.0
+
+    with server.db_connection() as db:
+        count = db.execute(
+            "SELECT COUNT(*) FROM emotional_state WHERE user_id=?",
+            ("creator",),
+        ).fetchone()[0]
+    assert count == 0

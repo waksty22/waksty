@@ -2121,6 +2121,7 @@ def update_emotions_once(
         "tu te trompes", "c'est faux", "erreur",
         "incorrect", "ça ne marche pas",
     )
+
     def matched(words: tuple[str, ...]) -> bool:
         for word in words:
             # Match whole lexical items: "mécontent" must not trigger the

@@ -105,8 +105,8 @@ def record_observation(
     content = content.strip()
     if not content or len(content) > 12000:
         raise ValueError("Observation vide ou trop longue.")
-    if isinstance(confidence, bool):
-        raise ValueError("Confiance invalide.")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        raise ValueError("Confiance sensorielle invalide.")
     try:
         confidence = float(confidence)
     except (TypeError, ValueError, OverflowError) as exc:

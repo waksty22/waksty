@@ -2145,20 +2145,19 @@ def update_emotions_once(
                 clause = msg[left:right]
                 prefix = msg[left:match.start()]
 
-                # French circumfix negation can surround the cue ("je ne
-                # souffre pas"); direct negators must immediately precede it.
+                # Scope negation to the cue itself. Searching the whole clause
+                # incorrectly suppresses a later positive cue in sentences such
+                # as "je ne suis pas content mais je suis heureux".
                 circumfix = (
-                    r"\bne\s+(?:\w+\s+){0,3}pas\b",
-                    r"\bn['’]\w+\s+pas\b",
+                    r"\bne\s+(?:\w+\s+){0,3}pas(?:\s+du\s+tout)?\s*$",
+                    r"\bn['’]\w+\s+pas(?:\s+du\s+tout)?\s*$",
                 )
                 direct = (
                     r"\bpas(?:\s+du\s+tout)?\s*$",
                     r"\bjamais\s*$",
                     r"\baucun(?:e)?(?:\s+\w+)?\s*$",
                 )
-                if any(re.search(item, clause) for item in circumfix):
-                    continue
-                if any(re.search(item, prefix) for item in direct):
+                if any(re.search(item, prefix) for item in (*circumfix, *direct)):
                     continue
                 return True
         return False

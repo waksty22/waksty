@@ -15,6 +15,7 @@ from learning.causal_learning import suggest_supervised_learning_agenda
 
 MAX_GOALS = 10
 MAX_EVIDENCE = 2000
+MAX_ASSESSMENT_DETAILS_CHARS = 32_000
 
 
 def _reject_non_json_constant(value: str) -> None:
@@ -227,7 +228,11 @@ def list_goal_skill_assessments(
     linked: list[dict[str, Any]] = []
     for row in rows:
         raw_details = row["details"]
-        if not isinstance(raw_details, str) or not raw_details:
+        if (
+            not isinstance(raw_details, str)
+            or not raw_details
+            or len(raw_details) > MAX_ASSESSMENT_DETAILS_CHARS
+        ):
             continue
         try:
             details = json.loads(

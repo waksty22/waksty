@@ -121,7 +121,8 @@ def test_assessment_score_preserves_valid_numeric_value(valid_score):
     [
         '{"source":"supervised_assessment","supervisor_approved":true,"extra":NaN}',
         '{"source":"supervised_assessment","supervisor_approved":true,"extra":Infinity}',
-        '{"nested":' * 12000 + '0' + '}' * 12000,
+        '{"nested":' * 1200 + '0' + '}' * 1200,
+        '{"source":"supervised_assessment","supervisor_approved":true,"padding":"' + ('x' * 40000) + '"}',
     ],
 )
 def test_assessment_retrieval_rejects_non_strict_or_deep_json_details(details):

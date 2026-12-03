@@ -120,7 +120,13 @@ def record_observation(
         )
     except (TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ValueError("Les métadonnées doivent être sérialisables en JSON.") from exc
-    if len(metadata_json.encode("utf-8")) > MAX_SENSORY_METADATA_BYTES:
+    try:
+        metadata_bytes = metadata_json.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(
+            "Les métadonnées doivent être du JSON UTF-8 valide."
+        ) from exc
+    if len(metadata_bytes) > MAX_SENSORY_METADATA_BYTES:
         raise ValueError(
             "Les métadonnées sensorielles dépassent la limite de 65536 octets."
         )

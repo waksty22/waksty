@@ -94,3 +94,15 @@ def test_record_observation_accepts_metadata_at_the_size_limit(db):
         (result["observation_id"],),
     ).fetchone()[0]
     assert stored == MAX_SENSORY_METADATA_BYTES
+
+def test_record_observation_rejects_non_utf8_metadata_without_writing(db):
+    with pytest.raises(ValueError, match="JSON UTF-8 valide"):
+        record_observation(
+            db, "creator", "vision", "Objet", "camera",
+            metadata={"label": "\ud800"},
+        )
+
+    assert db.execute(
+        "SELECT COUNT(*) FROM sensory_observations"
+    ).fetchone()[0] == 0
+    assert not db.in_transaction

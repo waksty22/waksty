@@ -53,3 +53,10 @@ def test_record_observation_rejects_circular_metadata_without_writing(db):
     assert db.execute(
         "SELECT COUNT(*) FROM sensory_observations"
     ).fetchone()[0] == 0
+
+
+def test_persisted_metadata_rejects_exponent_overflow_without_normalizing_it():
+    from learning.sensory import _load_strict_metadata
+
+    with pytest.raises(ValueError, match="métadonnées.*invalides"):
+        _load_strict_metadata('{"confidence": 1e999}')

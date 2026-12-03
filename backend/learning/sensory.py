@@ -35,7 +35,10 @@ def _load_strict_metadata(raw: Any) -> dict[str, Any]:
                 ValueError(f"Constante JSON non standard : {constant}")
             ),
         )
-    except (TypeError, ValueError, RecursionError) as exc:
+        # json.loads accepts exponent overflow such as 1e999 as float('inf').
+        # Round-trip with allow_nan=False to reject non-finite nested numbers too.
+        json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
         raise ValueError("Les métadonnées de l'observation visuelle sont invalides.") from exc
     if not isinstance(value, dict):
         raise ValueError("Les métadonnées de l'observation visuelle sont invalides.")

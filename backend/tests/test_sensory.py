@@ -472,3 +472,55 @@ def test_user_identity_helper_rejects_oversized_identifier():
     from learning.sensory import _require_user_id
     with pytest.raises(ValueError):
         _require_user_id("u" * 81)
+
+
+@pytest.mark.parametrize(
+    "invalid_metadata",
+    ['{"label": "\\ud800"}', "x" * 65537, "é" * 32769],
+)
+def test_list_observations_rejects_oversized_or_invalid_utf8_metadata(
+    db, invalid_metadata
+):
+    observation = record_observation(
+        db, "creator", "vision", "Objet", "camera"
+    )
+    db.execute(
+        "UPDATE sensory_observations SET metadata_json=? WHERE observation_id=?",
+        (invalid_metadata, observation["observation_id"]),
+    )
+
+    item = list_observations(db, "creator")[0]
+
+    assert item["metadata"] is None
+    assert item["metadata_valid"] is False
+    stored = db.execute(
+        "SELECT metadata_json FROM sensory_observations WHERE observation_id=?",
+        (observation["observation_id"],),
+    ).fetchone()["metadata_json"]
+    assert stored == invalid_metadata
+
+
+def test_visual_association_rejects_escaped_lone_surrogate_without_learning(db):
+    record_heard_word(db, "creator", "coq")
+    advance_word(db, "creator", "coq", "imitated")
+    observation = record_observation(
+        db, "creator", "vision", "Un coq", "camera"
+    )
+    invalid_metadata = '{"label": "\\ud800"}'
+    db.execute(
+        "UPDATE sensory_observations SET metadata_json=? WHERE observation_id=?",
+        (invalid_metadata, observation["observation_id"]),
+    )
+
+    with pytest.raises(ValueError, match="métadonnées"):
+        associate_word_with_observation(
+            db, "creator", "coq", observation["observation_id"],
+            "Validation explicite du mot",
+        )
+
+    assert db.execute(
+        "SELECT state FROM personal_vocabulary WHERE user_id='creator' AND word='coq'"
+    ).fetchone()["state"] == "imitated"
+    assert db.execute(
+        "SELECT COUNT(*) FROM word_visual_associations"
+    ).fetchone()[0] == 0

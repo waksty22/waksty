@@ -70,8 +70,8 @@ def test_concurrent_chat_and_live_emotion_updates_are_not_lost(tmp_path, monkeyp
 
     # Each completed turn contributes +3.5 joy. The CAS retry must apply
     # both contributions rather than allowing one stale writer to overwrite.
-    assert state["joy"] >= 6.99
-    assert state["joy"] <= 7.0
+    assert state["joy"] >= 46.99
+    assert state["joy"] <= 47.0
     assert events == 2
 
 
@@ -124,3 +124,78 @@ def test_emotional_state_survives_a_fresh_process_restart(tmp_path, monkeypatch)
     assert persisted["curiosity"] == pytest.approx(updated["curiosity"])
     assert persisted["energy"] == pytest.approx(updated["energy"])
     assert persisted["updated_at"]
+
+
+
+def test_new_user_receives_the_configured_newborn_emotional_baseline(tmp_path, monkeypatch):
+    database = tmp_path / "emotion-baseline.sqlite3"
+    _isolate_database(monkeypatch, database)
+    server.ensure_user_state_initialized("creator")
+
+    state = server.get_emotions("creator")
+    assert state["joy"] == 40.0
+    assert state["fear"] == 20.0
+    assert state["curiosity"] == 75.0
+    assert state["frustration"] == 5.0
+    assert state["sadness"] == 5.0
+    assert state["energy"] == 100.0
+
+
+def test_emotion_matching_respects_french_negation_and_word_boundaries(tmp_path, monkeypatch):
+    database = tmp_path / "emotion-language.sqlite3"
+    _isolate_database(monkeypatch, database)
+    server.ensure_user_state_initialized("creator")
+    with server.db_connection() as db:
+        db.execute(
+            """UPDATE emotional_state
+               SET joy=0, fear=0, curiosity=0, frustration=0, sadness=0,
+                   energy=100, updated_at=?
+               WHERE user_id=?""",
+            (server.utc_now(), "creator"),
+        )
+        db.commit()
+
+    negated = server.update_emotions_once(
+        "creator",
+        "Je ne suis pas content et je ne suis pas triste.",
+    )
+    assert negated["joy"] == 0.0
+    assert negated["sadness"] == 0.0
+
+    # Whole-word matching prevents the positive cue "content" from firing
+    # inside "mécontent", while the negative vocabulary recognizes it.
+    negative = server.update_emotions_once(
+        "creator",
+        "Je suis mécontent et malheureux.",
+    )
+    assert negative["joy"] == 0.0
+    assert negative["sadness"] >= 2.99
+
+    # A comma ends the negated clause, so a later positive statement remains
+    # visible to the lightweight affect classifier.
+    positive = server.update_emotions_once(
+        "creator",
+        "Je ne suis pas content, mais je suis heureux.",
+    )
+    assert positive["joy"] > negative["joy"]
+
+
+
+def test_reading_missing_emotional_state_returns_baseline_without_writing(tmp_path, monkeypatch):
+    database = tmp_path / "emotion-read-default.sqlite3"
+    _isolate_database(monkeypatch, database)
+
+    state = server.get_emotions("creator")
+    assert state["joy"] == 40.0
+    assert state["fear"] == 20.0
+    assert state["curiosity"] == 75.0
+    assert state["frustration"] == 5.0
+    assert state["sadness"] == 5.0
+    assert state["energy"] == 100.0
+
+    with server.db_connection() as db:
+        count = db.execute(
+            "SELECT COUNT(*) FROM emotional_state WHERE user_id=?",
+            ("creator",),
+        ).fetchone()[0]
+    assert count == 0

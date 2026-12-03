@@ -29,8 +29,13 @@ def _require_user_id(user_id: str) -> str:
 
 
 def _load_strict_metadata(raw: Any) -> dict[str, Any]:
-    """Decode persisted metadata as strict JSON, rejecting NaN and deep nesting."""
+    """Decode bounded persisted metadata as strict, UTF-8-safe JSON."""
+    if not isinstance(raw, str) or len(raw) > MAX_SENSORY_METADATA_BYTES:
+        raise ValueError("Les métadonnées de l'observation visuelle sont invalides.")
     try:
+        raw_bytes = raw.encode("utf-8")
+        if len(raw_bytes) > MAX_SENSORY_METADATA_BYTES:
+            raise ValueError("Métadonnées trop volumineuses.")
         value = json.loads(
             raw,
             parse_constant=lambda constant: (_ for _ in ()).throw(
@@ -39,8 +44,11 @@ def _load_strict_metadata(raw: Any) -> dict[str, Any]:
         )
         # json.loads accepts exponent overflow such as 1e999 as float('inf').
         # Round-trip with allow_nan=False to reject non-finite nested numbers too.
-        json.dumps(value, ensure_ascii=False, allow_nan=False)
-    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+        normalized = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        # Escaped lone surrogates can be decoded from otherwise valid JSON.
+        # Ensure returned metadata can safely cross UTF-8 APIs and transports.
+        normalized.encode("utf-8")
+    except (TypeError, ValueError, UnicodeEncodeError, OverflowError, RecursionError) as exc:
         raise ValueError("Les métadonnées de l'observation visuelle sont invalides.") from exc
     if not isinstance(value, dict):
         raise ValueError("Les métadonnées de l'observation visuelle sont invalides.")
@@ -97,8 +105,8 @@ def record_observation(
     content = content.strip()
     if not content or len(content) > 12000:
         raise ValueError("Observation vide ou trop longue.")
-    if isinstance(confidence, bool):
-        raise ValueError("Confiance invalide.")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        raise ValueError("Confiance sensorielle invalide.")
     try:
         confidence = float(confidence)
     except (TypeError, ValueError, OverflowError) as exc:

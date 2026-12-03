@@ -274,6 +274,12 @@ def test_causal_observation_rejects_invalid_user_identity(db, bad):
     assert db.execute("SELECT COUNT(*) FROM causal_observations").fetchone()[0] == 0
 
 
+def test_causal_observation_rejects_oversized_user_identity_without_writing(db):
+    with pytest.raises(ValueError):
+        record_observation(db, "u" * 81, "événement", "résultat")
+    assert db.execute("SELECT COUNT(*) FROM causal_observations").fetchone()[0] == 0
+
+
 @pytest.mark.parametrize("bad", [0, -1, True, 1.5, "5", None])
 def test_causal_review_rejects_invalid_limit(db, bad):
     from learning.causal_learning import review_causal_learning

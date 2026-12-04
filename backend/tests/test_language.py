@@ -696,3 +696,60 @@ def test_word_normalization_rejects_unicode_casefold_expansion_over_limit():
     # Each character is one code point but casefold expands it to two.
     with pytest.raises(ValueError, match="80 caractères"):
         normalize_word("ß" * 41)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("meaning", "m" * 1001),
+        ("evidence", "e" * 501),
+    ],
+)
+def test_word_progression_rejects_oversized_raw_metadata_before_trimming(
+    language_db, field, value
+):
+    record_heard_word(language_db, "creator", "pomme")
+    kwargs = {field: value}
+    with pytest.raises(ValueError, match="longue"):
+        advance_word(language_db, "creator", "pomme", "imitated", **kwargs)
+    row = language_db.execute(
+        "SELECT state, meaning, evidence FROM personal_vocabulary "
+        "WHERE user_id=? AND word=?",
+        ("creator", "pomme"),
+    ).fetchone()
+    assert row["state"] == "heard"
+    assert row["meaning"] == ""
+    assert row["evidence"] == "Mot entendu"
+
+
+@pytest.mark.parametrize(
+    ("meaning", "evidence"),
+    [
+        ("m" * 1001, "preuve explicite suffisamment longue"),
+        ("définition valide", "e" * 501),
+    ],
+)
+def test_word_definition_correction_rejects_oversized_raw_metadata_without_history(
+    language_db, meaning, evidence
+):
+    from learning.language import correct_word_definition
+
+    record_heard_word(language_db, "creator", "pomme")
+    advance_word(
+        language_db, "creator", "pomme", "imitated",
+        meaning="Un fruit comestible",
+    )
+    with pytest.raises(ValueError):
+        correct_word_definition(
+            language_db, "creator", "pomme", meaning, evidence
+        )
+    row = language_db.execute(
+        "SELECT meaning, state FROM personal_vocabulary "
+        "WHERE user_id=? AND word=?",
+        ("creator", "pomme"),
+    ).fetchone()
+    assert row["meaning"] == "Un fruit comestible"
+    assert row["state"] == "imitated"
+    assert language_db.execute(
+        "SELECT COUNT(*) FROM personal_vocabulary_history"
+    ).fetchone()[0] == 0

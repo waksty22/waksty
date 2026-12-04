@@ -151,6 +151,11 @@ class LibSQLConnectionAdapter:
         self._close_on_context_exit = close_on_context_exit
 
     @property
+    def supports_remote_transactions_only(self) -> bool:
+        """Remote libSQL sessions must not emulate nested savepoints."""
+        return True
+
+    @property
     def in_transaction(self) -> bool:
         """Expose the native driver's transaction state without guessing."""
         self._ensure_open()

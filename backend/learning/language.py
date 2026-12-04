@@ -300,11 +300,15 @@ def correct_word_definition(
     clean = normalize_word(word)
     if not isinstance(meaning, str):
         raise ValueError("La nouvelle définition doit être du texte.")
+    if len(meaning) > MAX_MEANING_LENGTH:
+        raise ValueError("La nouvelle définition est vide ou trop longue.")
     corrected_meaning = meaning.strip()
     if not corrected_meaning or len(corrected_meaning) > MAX_MEANING_LENGTH:
         raise ValueError("La nouvelle définition est vide ou trop longue.")
     if not isinstance(evidence, str):
         raise ValueError("La preuve de correction doit être du texte.")
+    if len(evidence) > 500:
+        raise ValueError("Une preuve explicite de correction (20 à 500 caractères) est obligatoire.")
     correction_evidence = evidence.strip()
     if len(correction_evidence) < 20 or len(correction_evidence) > 500:
         raise ValueError("Une preuve explicite de correction (20 à 500 caractères) est obligatoire.")
@@ -406,6 +410,10 @@ def advance_word(
         raise ValueError("La définition doit être du texte.")
     if not isinstance(evidence, str):
         raise ValueError("La preuve de progression doit être du texte.")
+    if len(meaning) > MAX_MEANING_LENGTH:
+        raise ValueError("La définition est trop longue.")
+    if len(evidence) > 500:
+        raise ValueError("La preuve de progression est trop longue.")
     meaning = meaning.strip()
     if len(meaning) > MAX_MEANING_LENGTH:
         raise ValueError("La définition est trop longue.")

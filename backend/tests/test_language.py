@@ -680,3 +680,19 @@ def test_user_identity_helper_rejects_oversized_identifier():
     from learning.language import _require_user_id
     with pytest.raises(ValueError):
         _require_user_id("u" * 81)
+
+
+@pytest.mark.parametrize("invalid_word", ["w" * 81, " " * 81])
+def test_word_normalization_rejects_oversized_raw_input_before_processing(invalid_word):
+    from learning.language import normalize_word
+
+    with pytest.raises(ValueError, match="80 caractères"):
+        normalize_word(invalid_word)
+
+
+def test_word_normalization_rejects_unicode_casefold_expansion_over_limit():
+    from learning.language import normalize_word
+
+    # Each character is one code point but casefold expands it to two.
+    with pytest.raises(ValueError, match="80 caractères"):
+        normalize_word("ß" * 41)

@@ -42,6 +42,7 @@ MAX_TAG_LENGTH = 40
 MAX_TAGS = 20
 # Bound work on caller-provided collections before validating individual tags.
 MAX_TAG_INPUT_COUNT = MAX_TAGS * 10
+MAX_TAG_INPUT_LENGTH = MAX_TAG_LENGTH * 10
 MAX_SEARCH_LENGTH = 200
 
 
@@ -140,14 +141,16 @@ def _normalize_tags(tags: list[str] | None) -> list[str]:
 
     if any(not isinstance(tag, str) for tag in tags):
         raise ValueError("Chaque tag doit être du texte.")
+    if any(len(tag) > MAX_TAG_INPUT_LENGTH for tag in tags):
+        raise ValueError(
+            f"Chaque tag doit contenir au maximum {MAX_TAG_INPUT_LENGTH} caractères."
+        )
 
     safe_tags: list[str] = []
     seen: set[str] = set()
 
     for tag in tags:
-        # Slice before strip/casefold so a single enormous string cannot make
-        # normalization scan or allocate in proportion to attacker input size.
-        clean = tag[:MAX_TAG_LENGTH + 1].strip()[:MAX_TAG_LENGTH]
+        clean = tag.strip()[:MAX_TAG_LENGTH]
 
         if not clean:
             continue

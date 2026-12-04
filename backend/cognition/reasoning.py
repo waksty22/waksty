@@ -447,9 +447,11 @@ def evaluate_memory_relevance_doubt(
 ) -> Optional[dict[str, Any]]:
     """Evaluate uncertainty only when retrieved memory evidence exists.
 
-    An empty retrieval is absence of evidence, not a low-confidence result.
-    This helper intentionally consumes memory confidence metadata only; it
-    does not inspect user wording or model-private reasoning.
+    The legacy confidence field remains the mean of valid measured
+    confidences for compatibility. The conservative guard is evaluated
+    against minimum_confidence so one weak memory cannot be hidden by
+    unrelated high-confidence results. Missing or malformed values remain
+    unknown; no defaults are invented.
     """
     if not isinstance(relevant_memories, list) or not relevant_memories:
         return None
@@ -458,8 +460,6 @@ def evaluate_memory_relevance_doubt(
     for memory in relevant_memories:
         if not isinstance(memory, dict):
             continue
-        # Missing or malformed confidence is unknown, not an invitation
-        # to assign a plausible-looking default.
         try:
             confidences.append(_validated_confidence(
                 memory.get("confidence"), "memory confidence"
@@ -470,8 +470,16 @@ def evaluate_memory_relevance_doubt(
     if not confidences:
         return None
 
-    average = sum(confidences) / len(confidences)
-    return evaluate_decision_doubt(average, threshold=threshold)
+    minimum_confidence = min(confidences)
+    result = evaluate_decision_doubt(
+        minimum_confidence, threshold=threshold
+    )
+    result["confidence"] = round(
+        sum(confidences) / len(confidences), 4
+    )
+    result["minimum_confidence"] = round(minimum_confidence, 4)
+    result["confidence_sample_count"] = len(confidences)
+    return result
 
 
 # ============================================================

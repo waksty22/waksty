@@ -1698,10 +1698,15 @@ def test_one_weak_memory_cannot_be_masked_by_high_confidence_results(
     assert result is not None
     assert result["requires_doubt"] is doubt_expected
     if doubt_expected:
-        assert result["confidence"] == min(
+        assert result["minimum_confidence"] == min(
             value for value in confidences
             if isinstance(value, (int, float)) and not isinstance(value, bool)
         )
+        valid = [
+            value for value in confidences
+            if isinstance(value, (int, float)) and not isinstance(value, bool)
+        ]
+        assert result["confidence"] == round(sum(valid) / len(valid), 4)
 
 
 def test_memory_relevance_doubt_ignores_only_unmeasured_confidence():

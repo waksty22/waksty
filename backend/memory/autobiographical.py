@@ -256,119 +256,125 @@ def sync_autobiographical_events(
         params,
     ).fetchall()
 
-    # Revert the complete index/link batch on failure without cancelling an outer transaction.
-    savepoint = f"autobiographical_sync_{uuid.uuid4().hex}"
-    db.execute(f"SAVEPOINT {savepoint}")
+    # Turso's remote libSQL driver does not reliably preserve nested SAVEPOINTs
+    # across statements. Own a real transaction when possible; if the caller
+    # already owns one, leave rollback responsibility with that caller.
+    owns_transaction = not bool(getattr(db, "in_transaction", False))
+    if owns_transaction:
+        db.execute("BEGIN")
     try:
-        inserted = 0
-        for row in rows:
-            actor = row["role"]
-            raw_content = row["content"]
-            source_id = row["id"]
-            created_at = row["created_at"]
-            if actor not in {"user", "assistant"} or not isinstance(raw_content, str):
-                continue
-            if isinstance(source_id, bool) or not isinstance(source_id, int) or source_id < 1:
-                continue
-            if not isinstance(created_at, str) or not created_at.strip():
-                continue
-            content = raw_content.strip()
-            if not content:
-                continue
-            event_type = "user_statement" if actor == "user" else "chappie_response"
-            importance = 3 if actor == "user" else 1
-            cursor = db.execute(
-                """
-                INSERT OR IGNORE INTO autobiographical_events
-                    (user_id, source_conversation_id, actor, event_type,
-                     content, happened_at, importance, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (user_id, source_id, actor, event_type, content[:8000],
-                 created_at, importance, created_at),
-            )
-            inserted += max(0, cursor.rowcount)
-
-        # Un enregistrement ciblé ne doit examiner que les réponses nouvellement
-        # indexées : reparcourir tout l'historique à chaque tour rendrait le coût
-        # cumulé quadratique. Le rattrapage sans filtre conserve le balayage complet.
-        link_filter = ""
-        link_params: list[Any] = [user_id]
-        if conversation_ids is not None:
-            target_ids = list(dict.fromkeys(validated_ids))
-            if not target_ids:
-                link_filter = " AND 0"
-            else:
-                placeholders = ",".join("?" for _ in target_ids)
-                link_filter = f" AND assistant_message.id IN ({placeholders})"
-                link_params.extend(target_ids)
-
-        # Relie uniquement deux messages adjacents dans l'historique de CE
-        # user. Les IDs de conversations sont globaux : un message d'un autre
-        # utilisateur peut légitimement se glisser entre les deux IDs.
-        # L'horodatage doit aussi correspondre pour éviter de relier deux tours.
-        db.execute(
-            f"""
-            INSERT OR IGNORE INTO autobiographical_links
-                (user_id, source_event_id, target_event_id, relation_type, created_at)
-            SELECT u.user_id, u.id, a.id, 'same_dialogue_turn', u.created_at
-            FROM conversations user_message
-            JOIN conversations assistant_message
-              ON assistant_message.user_id=user_message.user_id
-             AND assistant_message.id > user_message.id
-             AND assistant_message.role='assistant'
-             AND assistant_message.created_at=user_message.created_at
-            JOIN autobiographical_events u
-              ON u.user_id=user_message.user_id
-             AND u.source_conversation_id=user_message.id
-             AND u.actor='user'
-            JOIN autobiographical_events a
-              ON a.user_id=assistant_message.user_id
-             AND a.source_conversation_id=assistant_message.id
-             AND a.actor='assistant'
-            WHERE user_message.user_id=?
-              AND user_message.role='user'
-              {link_filter}
-              AND EXISTS (
-                  SELECT 1 FROM conversations user_source
-                  WHERE user_source.id=u.source_conversation_id
-                    AND user_source.user_id=u.user_id
-                    AND user_source.role=u.actor
-                    AND typeof(user_source.content)='text'
-                    AND substr(trim(user_source.content, {_SQL_STRIP_CHARSET}), 1, 8000)=u.content
-                    AND user_source.created_at=u.happened_at
-              )
-              AND EXISTS (
-                  SELECT 1 FROM conversations assistant_source
-                  WHERE assistant_source.id=a.source_conversation_id
-                    AND assistant_source.user_id=a.user_id
-                    AND assistant_source.role=a.actor
-                    AND typeof(assistant_source.content)='text'
-                    AND substr(trim(assistant_source.content, {_SQL_STRIP_CHARSET}), 1, 8000)=a.content
-                    AND assistant_source.created_at=a.happened_at
-              )
-              AND COALESCE((
-                  SELECT previous_same_user.role
-                  FROM conversations previous_same_user
-                  WHERE previous_same_user.user_id=user_message.user_id
-                    AND previous_same_user.id < user_message.id
-                  ORDER BY previous_same_user.id DESC
-                  LIMIT 1
-              ), '') != 'user'
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM conversations between_turn
-                  WHERE between_turn.user_id=user_message.user_id
-                    AND between_turn.id > user_message.id
-                    AND between_turn.id < assistant_message.id
-              )
+    inserted = 0
+    for row in rows:
+        actor = row["role"]
+        raw_content = row["content"]
+        source_id = row["id"]
+        created_at = row["created_at"]
+        if actor not in {"user", "assistant"} or not isinstance(raw_content, str):
+            continue
+        if isinstance(source_id, bool) or not isinstance(source_id, int) or source_id < 1:
+            continue
+        if not isinstance(created_at, str) or not created_at.strip():
+            continue
+        content = raw_content.strip()
+        if not content:
+            continue
+        event_type = "user_statement" if actor == "user" else "chappie_response"
+        importance = 3 if actor == "user" else 1
+        cursor = db.execute(
+            """
+            INSERT OR IGNORE INTO autobiographical_events
+                (user_id, source_conversation_id, actor, event_type,
+                 content, happened_at, importance, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            link_params,
+            (user_id, source_id, actor, event_type, content[:8000],
+             created_at, importance, created_at),
         )
-        db.execute(f"RELEASE SAVEPOINT {savepoint}")
-    except Exception:
-        db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
-        db.execute(f"RELEASE SAVEPOINT {savepoint}")
+        inserted += max(0, cursor.rowcount)
+
+    # Un enregistrement ciblé ne doit examiner que les réponses nouvellement
+    # indexées : reparcourir tout l'historique à chaque tour rendrait le coût
+    # cumulé quadratique. Le rattrapage sans filtre conserve le balayage complet.
+    link_filter = ""
+    link_params: list[Any] = [user_id]
+    if conversation_ids is not None:
+        target_ids = list(dict.fromkeys(validated_ids))
+        if not target_ids:
+            link_filter = " AND 0"
+        else:
+            placeholders = ",".join("?" for _ in target_ids)
+            link_filter = f" AND assistant_message.id IN ({placeholders})"
+            link_params.extend(target_ids)
+
+    # Relie uniquement deux messages adjacents dans l'historique de CE
+    # user. Les IDs de conversations sont globaux : un message d'un autre
+    # utilisateur peut légitimement se glisser entre les deux IDs.
+    # L'horodatage doit aussi correspondre pour éviter de relier deux tours.
+    db.execute(
+        f"""
+        INSERT OR IGNORE INTO autobiographical_links
+            (user_id, source_event_id, target_event_id, relation_type, created_at)
+        SELECT u.user_id, u.id, a.id, 'same_dialogue_turn', u.created_at
+        FROM conversations user_message
+        JOIN conversations assistant_message
+          ON assistant_message.user_id=user_message.user_id
+         AND assistant_message.id > user_message.id
+         AND assistant_message.role='assistant'
+         AND assistant_message.created_at=user_message.created_at
+        JOIN autobiographical_events u
+          ON u.user_id=user_message.user_id
+         AND u.source_conversation_id=user_message.id
+         AND u.actor='user'
+        JOIN autobiographical_events a
+          ON a.user_id=assistant_message.user_id
+         AND a.source_conversation_id=assistant_message.id
+         AND a.actor='assistant'
+        WHERE user_message.user_id=?
+          AND user_message.role='user'
+          {link_filter}
+          AND EXISTS (
+              SELECT 1 FROM conversations user_source
+              WHERE user_source.id=u.source_conversation_id
+                AND user_source.user_id=u.user_id
+                AND user_source.role=u.actor
+                AND typeof(user_source.content)='text'
+                AND substr(trim(user_source.content, {_SQL_STRIP_CHARSET}), 1, 8000)=u.content
+                AND user_source.created_at=u.happened_at
+          )
+          AND EXISTS (
+              SELECT 1 FROM conversations assistant_source
+              WHERE assistant_source.id=a.source_conversation_id
+                AND assistant_source.user_id=a.user_id
+                AND assistant_source.role=a.actor
+                AND typeof(assistant_source.content)='text'
+                AND substr(trim(assistant_source.content, {_SQL_STRIP_CHARSET}), 1, 8000)=a.content
+                AND assistant_source.created_at=a.happened_at
+          )
+          AND COALESCE((
+              SELECT previous_same_user.role
+              FROM conversations previous_same_user
+              WHERE previous_same_user.user_id=user_message.user_id
+                AND previous_same_user.id < user_message.id
+              ORDER BY previous_same_user.id DESC
+              LIMIT 1
+          ), '') != 'user'
+          AND NOT EXISTS (
+              SELECT 1
+              FROM conversations between_turn
+              WHERE between_turn.user_id=user_message.user_id
+                AND between_turn.id > user_message.id
+                AND between_turn.id < assistant_message.id
+          )
+        """,
+        link_params,
+    )
+    except BaseException:
+        if owns_transaction:
+            try:
+                db.rollback()
+            except Exception:
+                # Preserve the original indexing/linking failure.
+                pass
         raise
     if commit:
         db.commit()

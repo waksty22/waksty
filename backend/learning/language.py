@@ -36,6 +36,10 @@ def _require_user_id(user_id: str) -> str:
 def normalize_word(value: str) -> str:
     if not isinstance(value, str):
         raise ValueError("Le mot doit être une chaîne de caractères.")
+    # Bound work before strip/casefold: Unicode case folding can expand text
+    # (for example, ß -> ss), so validate the normalized result as well.
+    if len(value) > MAX_WORD_LENGTH:
+        raise ValueError("Saisis un seul mot (80 caractères maximum).")
     word = value.strip().casefold()
     word = re.sub(r"^[^\wÀ-ÖØ-öø-ÿ’'-]+|[^\wÀ-ÖØ-öø-ÿ’'-]+$", "", word)
     if not word or len(word) > MAX_WORD_LENGTH or len(word.split()) != 1:

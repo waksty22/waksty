@@ -1641,3 +1641,35 @@ def test_chat_applies_memory_confidence_guard_before_generation(
     if guard_expected:
         assert "confiance mesurée insuffisante" in prompt_text
         assert "demande une précision" in prompt_text
+
+
+@pytest.mark.parametrize(
+    ("confidence", "doubt_expected"),
+    [(0.2, True), (0.9, False), (None, False)],
+)
+def test_shared_memory_search_exposes_reliability_to_live_tool_calls(
+    monkeypatch, confidence, doubt_expected
+):
+    """Gemini Live receives the same confidence policy when it searches memories."""
+    import server
+
+    monkeypatch.setattr(
+        server,
+        "retrieve_memories",
+        lambda user_id, query="", limit=10: [
+            {"content": "Souvenir synthétique", "confidence": confidence}
+        ],
+    )
+    result = server.execute_tool(
+        "search_memories", {"query": "souvenir"}, "creator"
+    )
+
+    assert result["user_scoped"] is True
+    assert result["read_only"] is True
+    assert result["memory_reliability"]["requires_doubt"] is doubt_expected
+    if confidence is None:
+        assert result["memory_reliability"]["confidence_available"] is False
+    else:
+        assert result["memory_reliability"]["confidence_available"] is True
+    if doubt_expected:
+        assert "Confiance mesurée insuffisante" in result["memory_reliability"]["guidance"]

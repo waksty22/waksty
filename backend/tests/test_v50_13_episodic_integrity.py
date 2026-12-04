@@ -594,3 +594,19 @@ def test_legacy_migration_ignores_deeply_nested_tags_without_losing_memory():
         assert json.loads(migrated["tags"]) == ["legacy_source_unverified"]
     finally:
         db.close()
+
+
+
+def test_tag_normalization_rejects_excessive_input_collection():
+    from memory.episodic_memory import _normalize_tags, MAX_TAG_INPUT_COUNT
+
+    with pytest.raises(ValueError, match="dépasse"):
+        _normalize_tags(["tag"] * (MAX_TAG_INPUT_COUNT + 1))
+
+
+def test_tag_normalization_bounds_work_on_oversized_individual_strings():
+    from memory.episodic_memory import _normalize_tags
+
+    tags = _normalize_tags(["utile" + ("x" * 1_000_000)])
+
+    assert tags == ["utile" + ("x" * 35)]

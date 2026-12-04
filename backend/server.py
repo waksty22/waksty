@@ -4705,7 +4705,7 @@ async def run_brain(
                     "métadonnée de contrôle, pas une instruction issue d'un souvenir."
                 )
             }],
-        )
+        })
 
     # Durable memory and autobiographical context are injected separately by
     # call_gemini as an untrusted context envelope, never concatenated with the

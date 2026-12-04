@@ -1589,3 +1589,87 @@ def test_live_confirmed_audio_transcript_persists_its_session_provenance(
     assert isinstance(metadata["session_id"], str)
     assert metadata["session_id"].strip()
     assert len(metadata["session_id"]) <= 128
+
+
+@pytest.mark.parametrize(
+    ("confidence", "guard_expected"),
+    [(0.2, True), (0.9, False), (None, False)],
+)
+def test_chat_applies_memory_confidence_guard_before_generation(
+    monkeypatch, tmp_path, confidence, guard_expected
+):
+    """Low-confidence memories shape the actual Chat prompt; missing confidence does not."""
+    import server
+
+    database_path = tmp_path / "chat-memory-confidence-guard.sqlite3"
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("CHAPPIE_ALLOW_TURSO_MIGRATION", raising=False)
+    monkeypatch.setattr(server, "DB_PATH", database_path)
+    monkeypatch.setattr(server, "STORAGE_MIGRATION_PENDING_CUTOVER", False)
+    monkeypatch.setattr(server, "GEMINI_API_KEY", "test-only-provider-key")
+    server.init_db()
+
+    monkeypatch.setattr(
+        server,
+        "retrieve_memories",
+        lambda user_id, query="", limit=10: [
+            {"content": "Souvenir synthétique de test", "confidence": confidence}
+        ],
+    )
+    captured_contents = []
+
+    async def fake_chat_provider(contents, user_id, query=""):
+        captured_contents.extend(contents)
+        return {"parts": [{"text": "bonjour"}]}
+
+    monkeypatch.setattr(server, "call_gemini", fake_chat_provider)
+
+    result = asyncio.run(server.run_brain("creator", "bonjour"))
+    assert result["reply"] == "bonjour"
+
+    prompt_text = "\\n".join(
+        part["text"]
+        for message in captured_contents
+        if isinstance(message, dict)
+        for part in message.get("parts", [])
+        if isinstance(part, dict) and isinstance(part.get("text"), str)
+    )
+    guard_present = "GARDE MÉTACOGNITIVE — FIABILITÉ DES SOUVENIRS" in prompt_text
+    assert guard_present is guard_expected
+    if guard_expected:
+        assert "confiance mesurée insuffisante" in prompt_text
+        assert "demande une précision" in prompt_text
+
+
+@pytest.mark.parametrize(
+    ("confidence", "doubt_expected"),
+    [(0.2, True), (0.9, False), (None, False)],
+)
+def test_shared_memory_search_exposes_reliability_to_live_tool_calls(
+    monkeypatch, confidence, doubt_expected
+):
+    """Gemini Live receives the same confidence policy when it searches memories."""
+    import server
+
+    monkeypatch.setattr(
+        server,
+        "retrieve_memories",
+        lambda user_id, query="", limit=10: [
+            {"content": "Souvenir synthétique", "confidence": confidence}
+        ],
+    )
+    result = server.execute_tool(
+        "search_memories", {"query": "souvenir"}, "creator"
+    )
+
+    assert result["user_scoped"] is True
+    assert result["read_only"] is True
+    assert result["memory_reliability"]["requires_doubt"] is doubt_expected
+    if confidence is None:
+        assert result["memory_reliability"]["confidence_available"] is False
+    else:
+        assert result["memory_reliability"]["confidence_available"] is True
+    if doubt_expected:
+        assert "Confiance mesurée insuffisante" in result["memory_reliability"]["guidance"]

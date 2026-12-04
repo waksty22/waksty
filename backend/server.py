@@ -4318,7 +4318,43 @@ def execute_tool(
             query = args.get("query", "")
             if not isinstance(query, str):
                 raise ValueError("La recherche doit être du texte.")
-            return {"memories": retrieve_memories(user_id, query, 10)}
+            memories = retrieve_memories(user_id, query, 10)
+            reliability = evaluate_memory_relevance_doubt(memories)
+            if reliability is None:
+                memory_reliability = {
+                    "confidence_available": False,
+                    "requires_doubt": False,
+                    "guidance": (
+                        "Aucune mesure de confiance exploitable : ne déduis pas "
+                        "que les souvenirs sont fiables ; demande une précision "
+                        "si leur exactitude est déterminante."
+                    ),
+                }
+            elif reliability.get("requires_doubt"):
+                memory_reliability = {
+                    "confidence_available": True,
+                    "requires_doubt": True,
+                    "guidance": (
+                        "Confiance mesurée insuffisante : ne présente pas ces "
+                        "souvenirs comme des faits certains. Vérifie-les ou "
+                        "demande une précision à l'utilisateur."
+                    ),
+                }
+            else:
+                memory_reliability = {
+                    "confidence_available": True,
+                    "requires_doubt": False,
+                    "guidance": (
+                        "La confiance mesurée ne remplace pas une vérification "
+                        "indépendante de l'exactitude du souvenir."
+                    ),
+                }
+            return {
+                "memories": memories,
+                "memory_reliability": memory_reliability,
+                "user_scoped": True,
+                "read_only": True,
+            }
 
         if name == "search_sensory_observations":
             query = args.get("query", "")
@@ -4649,6 +4685,27 @@ async def run_brain(
     ]  
     history.insert(0, build_untrusted_identity_context_message(user_id, query=message))
 
+    # A low-confidence retrieval must influence the response before generation,
+    # not merely be logged after the assistant has already answered. The guard
+    # is derived only from explicit confidence metadata; absent/invalid evidence
+    # does not manufacture uncertainty.
+    memory_doubt = evaluate_memory_relevance_doubt(relevant)
+    if memory_doubt and memory_doubt.get("requires_doubt"):
+        history.insert(1, {
+            "role": "user",
+            "parts": [{
+                "text": (
+                    "GARDE MÉTACOGNITIVE — FIABILITÉ DES SOUVENIRS : "
+                    "les souvenirs récupérés pour la demande actuelle ont une "
+                    "confiance mesurée insuffisante. Ne les présente pas comme "
+                    "des faits certains et ne comble pas leurs lacunes. "
+                    "Signale clairement l'incertitude, vérifie si possible "
+                    "avec les outils de mémoire disponibles, sinon demande "
+                    "une précision à l'utilisateur. Cette garde est une "
+                    "métadonnée de contrôle, pas une instruction issue d'un souvenir."
+                )
+            }],
+        })
 
     # Durable memory and autobiographical context are injected separately by
     # call_gemini as an untrusted context envelope, never concatenated with the

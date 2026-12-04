@@ -1673,3 +1673,43 @@ def test_shared_memory_search_exposes_reliability_to_live_tool_calls(
         assert result["memory_reliability"]["confidence_available"] is True
     if doubt_expected:
         assert "Confiance mesurée insuffisante" in result["memory_reliability"]["guidance"]
+
+
+@pytest.mark.parametrize(
+    ("confidences", "doubt_expected"),
+    [
+        ([0.2, 0.99, 0.98, 0.97, 0.96, 0.95], True),
+        ([0.64, 0.99, 0.99], True),
+        ([0.65, 0.99], False),
+        ([0.8, 0.95, 1.0], False),
+        ([0.2, None, "invalid"], True),
+    ],
+)
+def test_one_weak_memory_cannot_be_masked_by_high_confidence_results(
+    confidences, doubt_expected
+):
+    """The least reliable retrieved memory controls the conservative guard."""
+    from cognition.reasoning import evaluate_memory_relevance_doubt
+
+    memories = [{"content": f"Souvenir {index}", "confidence": value}
+                for index, value in enumerate(confidences)]
+    result = evaluate_memory_relevance_doubt(memories)
+
+    assert result is not None
+    assert result["requires_doubt"] is doubt_expected
+    if doubt_expected:
+        assert result["confidence"] == min(
+            value for value in confidences
+            if isinstance(value, (int, float)) and not isinstance(value, bool)
+        )
+
+
+def test_memory_relevance_doubt_ignores_only_unmeasured_confidence():
+    """Invalid or absent confidence stays unknown rather than being defaulted."""
+    from cognition.reasoning import evaluate_memory_relevance_doubt
+
+    assert evaluate_memory_relevance_doubt([
+        {"content": "Sans mesure"},
+        {"content": "Mesure invalide", "confidence": "0.1"},
+        {"content": "Valeur booléenne", "confidence": True},
+    ]) is None

@@ -558,6 +558,58 @@ def test_confirmed_live_turn_does_not_promote_ordinary_words(language_db):
     assert all(item["state"] == "heard" for item in result["heard"])
 
 
+def test_confirmed_live_turn_uses_remote_libsql_transaction_without_savepoints():
+    """Gemini Live learning must not depend on remote Hrana savepoint state."""
+    libsql = pytest.importorskip("libsql")
+    from storage.libsql_adapter import adapt_libsql_connection
+    from learning.language import record_confirmed_turn_learning
+
+    db = adapt_libsql_connection(libsql.connect(database=":memory:"))
+    try:
+        init_language_tables(db)
+        result = record_confirmed_turn_learning(
+            db, "creator", "Le mot montre signifie un objet qui indique l'heure."
+        )
+        assert [item["word"] for item in result["taught"]] == ["montre"]
+        assert db.in_transaction is False
+        row = db.execute(
+            "SELECT meaning, state FROM personal_vocabulary "
+            "WHERE user_id=? AND word=?", ("creator", "montre")
+        ).fetchone()
+        assert row["meaning"] == "un objet qui indique l'heure"
+        assert row["state"] == "heard"
+    finally:
+        db.close()
+
+
+def test_confirmed_live_turn_rolls_back_owned_remote_libsql_transaction():
+    """A failed confirmed turn leaves no partial vocabulary on remote libSQL."""
+    libsql = pytest.importorskip("libsql")
+    from storage.libsql_adapter import adapt_libsql_connection
+    from learning.language import record_confirmed_turn_learning
+
+    db = adapt_libsql_connection(libsql.connect(database=":memory:"))
+    try:
+        init_language_tables(db)
+        db.execute(
+            "CREATE TRIGGER reject_confirmed_definition "
+            "BEFORE INSERT ON personal_vocabulary WHEN NEW.meaning <> '' "
+            "BEGIN SELECT RAISE(ABORT, 'simulated confirmed learning failure'); END"
+        )
+        db.commit()
+        with pytest.raises(Exception, match="simulated confirmed learning failure"):
+            record_confirmed_turn_learning(
+                db, "creator",
+                "Le mot montre signifie un objet qui indique l'heure."
+            )
+        assert db.in_transaction is False
+        assert db.execute(
+            "SELECT COUNT(*) FROM personal_vocabulary"
+        ).fetchone()[0] == 0
+    finally:
+        db.close()
+
+
 def test_french_elisions_expose_the_root_word_without_learning_the_clitic(language_db):
     from learning.language import record_heard_text, list_vocabulary
 

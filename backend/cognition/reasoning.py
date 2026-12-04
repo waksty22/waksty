@@ -448,8 +448,10 @@ def evaluate_memory_relevance_doubt(
     """Evaluate uncertainty only when retrieved memory evidence exists.
 
     An empty retrieval is absence of evidence, not a low-confidence result.
-    This helper intentionally consumes memory confidence metadata only; it
-    does not inspect user wording or model-private reasoning.
+    Confidence belongs to each memory independently. Use the lowest valid
+    confidence so a weak item cannot be hidden by averaging it with unrelated
+    high-confidence memories. Missing or malformed values remain unknown.
+    This helper does not inspect user wording or model-private reasoning.
     """
     if not isinstance(relevant_memories, list) or not relevant_memories:
         return None
@@ -470,8 +472,9 @@ def evaluate_memory_relevance_doubt(
     if not confidences:
         return None
 
-    average = sum(confidences) / len(confidences)
-    return evaluate_decision_doubt(average, threshold=threshold)
+    # A low-confidence memory must remain visible to the guard even when
+    # several unrelated high-confidence memories are retrieved alongside it.
+    return evaluate_decision_doubt(min(confidences), threshold=threshold)
 
 
 # ============================================================

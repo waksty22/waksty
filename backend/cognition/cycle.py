@@ -94,6 +94,23 @@ def _json_object(value: Any) -> str:
     return encoded
 
 
+def _parse_persisted_evidence(raw: Any) -> dict[str, Any]:
+    """Decode bounded, strict JSON evidence from the durable cycle journal."""
+    if not isinstance(raw, str) or not raw or len(raw) > MAX_EVIDENCE_CHARS:
+        raise ValueError("Persisted cognitive-cycle evidence is invalid.")
+
+    def reject_constant(value: str) -> None:
+        raise ValueError(f"Non-standard JSON constant: {value}")
+
+    try:
+        parsed = json.loads(raw, parse_constant=reject_constant)
+        # Reuse the write-side validator: persisted evidence must remain a
+        # bounded, non-empty object with finite numbers and valid Unicode.
+        _json_object(parsed)
+    except (TypeError, ValueError, RecursionError, OverflowError) as exc:
+        raise ValueError("Persisted cognitive-cycle evidence is invalid.") from exc
+    return parsed
+
 def init_cognitive_cycle_tables(db) -> None:
     db.executescript("""
         CREATE TABLE IF NOT EXISTS cognitive_cycle_runs (
@@ -258,7 +275,7 @@ def get_cognitive_cycle(db, user_id: str, run_id: int) -> dict[str, Any] | None:
     result["events"] = []
     for event in events:
         item = dict(event)
-        item["evidence"] = json.loads(item.pop("evidence_json"))
+        item["evidence"] = _parse_persisted_evidence(item.pop("evidence_json"))
         result["events"].append(item)
     return result
 

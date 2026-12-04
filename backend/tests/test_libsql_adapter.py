@@ -499,3 +499,95 @@ def test_context_manager_closes_request_scoped_connection_after_rollback():
 
     assert raw.rollbacks == 1
     assert raw.closed is True
+
+
+
+def test_autobiographical_sync_uses_driver_transaction_without_savepoints():
+    """Autobiographical indexing must work with libSQL transaction semantics."""
+    import pytest
+
+    libsql = pytest.importorskip("libsql")
+    from memory.autobiographical import (
+        init_autobiographical_tables,
+        sync_autobiographical_events,
+    )
+
+    db = adapt_libsql_connection(libsql.connect(database=":memory:"))
+    try:
+        db.execute(
+            "CREATE TABLE conversations ("
+            "id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, "
+            "role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL)"
+        )
+        init_autobiographical_tables(db)
+        timestamp = "2026-12-04T12:00:00+00:00"
+        db.executemany(
+            "INSERT INTO conversations(user_id, role, content, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            [
+                ("creator", "user", "Je viens d'apprendre zorbital.", timestamp),
+                ("creator", "assistant", "Je retiens zorbital.", timestamp),
+            ],
+        )
+        db.commit()
+
+        result = sync_autobiographical_events(
+            db, "creator", include_counts=False
+        )
+
+        assert result["inserted"] == 2
+        assert db.execute(
+            "SELECT COUNT(*) FROM autobiographical_events"
+        ).fetchone()[0] == 2
+        assert db.execute(
+            "SELECT COUNT(*) FROM autobiographical_links"
+        ).fetchone()[0] == 1
+        assert db.in_transaction is False
+    finally:
+        db.close()
+
+
+def test_autobiographical_sync_rolls_back_owned_libsql_transaction_on_failure():
+    """A failed index batch must not leave partial autobiographical events."""
+    import pytest
+
+    libsql = pytest.importorskip("libsql")
+    from memory.autobiographical import (
+        init_autobiographical_tables,
+        sync_autobiographical_events,
+    )
+
+    db = adapt_libsql_connection(libsql.connect(database=":memory:"))
+    try:
+        db.execute(
+            "CREATE TABLE conversations ("
+            "id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, "
+            "role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL)"
+        )
+        init_autobiographical_tables(db)
+        timestamp = "2026-12-04T12:00:00+00:00"
+        db.executemany(
+            "INSERT INTO conversations(user_id, role, content, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            [
+                ("creator", "user", "Premier message.", timestamp),
+                ("creator", "assistant", "Réponse.", timestamp),
+            ],
+        )
+        db.execute(
+            "CREATE TRIGGER reject_autobiographical_event "
+            "BEFORE INSERT ON autobiographical_events "
+            "WHEN NEW.actor='assistant' "
+            "BEGIN SELECT RAISE(ABORT, 'simulated index failure'); END"
+        )
+        db.commit()
+
+        with pytest.raises(Exception, match="simulated index failure"):
+            sync_autobiographical_events(db, "creator", include_counts=False)
+
+        assert db.execute(
+            "SELECT COUNT(*) FROM autobiographical_events"
+        ).fetchone()[0] == 0
+        assert db.in_transaction is False
+    finally:
+        db.close()

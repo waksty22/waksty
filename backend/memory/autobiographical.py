@@ -256,12 +256,22 @@ def sync_autobiographical_events(
         params,
     ).fetchall()
 
-    # Turso's remote libSQL driver does not reliably preserve nested SAVEPOINTs
-    # across statements. Own a real transaction when possible; if the caller
-    # already owns one, leave rollback responsibility with that caller.
+    # SQLite supports nested SAVEPOINTs, which let this helper roll back only
+    # its own indexing batch while preserving a caller-owned transaction.
+    # The remote libSQL driver does not reliably retain SAVEPOINTs between
+    # requests, so it uses a top-level transaction when this helper owns it;
+    # when a caller already owns a libSQL transaction, that caller's context
+    # manager is responsible for rolling it back if this helper raises.
     owns_transaction = not bool(getattr(db, "in_transaction", False))
+    supports_savepoints = not bool(
+        getattr(db, "supports_remote_transactions_only", False)
+    )
+    savepoint = None
     if owns_transaction:
         db.execute("BEGIN")
+    elif supports_savepoints:
+        savepoint = f"autobiographical_sync_{uuid.uuid4().hex}"
+        db.execute(f"SAVEPOINT {savepoint}")
     try:
         inserted = 0
         for row in rows:
@@ -375,7 +385,19 @@ def sync_autobiographical_events(
             except Exception:
                 # Preserve the original indexing/linking failure.
                 pass
+        elif savepoint is not None:
+            try:
+                db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+            except Exception:
+                pass
+            try:
+                db.execute(f"RELEASE SAVEPOINT {savepoint}")
+            except Exception:
+                pass
         raise
+    else:
+        if savepoint is not None:
+            db.execute(f"RELEASE SAVEPOINT {savepoint}")
     if commit:
         db.commit()
     if not include_counts:

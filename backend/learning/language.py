@@ -374,10 +374,20 @@ def record_confirmed_turn_learning(
     if not isinstance(evidence, str):
         raise ValueError("La preuve d'exposition doit être du texte.")
     # A completed turn is one learning event: either its exposure and any
-    # explicit definition are both persisted, or neither is. Keep the
-    # caller's outer transaction under its control.
+    # explicit definition are both persisted, or neither is. Remote Hrana
+    # sessions cannot reliably preserve SAVEPOINT state across statements.
+    remote_only = bool(
+        getattr(db, "supports_remote_transactions_only", False)
+    )
+    owns_transaction = remote_only and not bool(
+        getattr(db, "in_transaction", False)
+    )
     savepoint = f"confirmed_turn_learning_{uuid.uuid4().hex}"
-    db.execute(f"SAVEPOINT {savepoint}")
+    if remote_only:
+        if owns_transaction:
+            db.execute("BEGIN")
+    else:
+        db.execute(f"SAVEPOINT {savepoint}")
     try:
         heard = record_heard_text(
             db, user_id, text, evidence=evidence, max_tokens=30
@@ -386,10 +396,22 @@ def record_confirmed_turn_learning(
             db, user_id, text,
             evidence="Enseignement explicite via le tour confirmé",
         )
-        db.execute(f"RELEASE SAVEPOINT {savepoint}")
-    except Exception:
-        db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
-        db.execute(f"RELEASE SAVEPOINT {savepoint}")
+        if remote_only and owns_transaction:
+            db.commit()
+        elif not remote_only:
+            db.execute(f"RELEASE SAVEPOINT {savepoint}")
+    except BaseException:
+        if remote_only:
+            if owns_transaction:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
+            # If the caller owns the remote transaction, its context manager
+            # remains responsible for rolling it back.
+        else:
+            db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+            db.execute(f"RELEASE SAVEPOINT {savepoint}")
         raise
     return {"heard": heard, "taught": taught}
 

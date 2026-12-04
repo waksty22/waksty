@@ -408,7 +408,7 @@ def test_completed_cycle_restart_rejects_changed_already_persisted_evidence():
         '{"confidence":Infinity}',
         '[]',
         'not-json',
-        r'{"label":"\\ud800"}',
+        r'{"label":"\ud800"}',
     ],
 )
 def test_cycle_rejects_corrupt_persisted_evidence_without_returning_it(raw_evidence):

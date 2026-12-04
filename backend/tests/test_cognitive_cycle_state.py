@@ -399,3 +399,63 @@ def test_completed_cycle_restart_rejects_changed_already_persisted_evidence():
     assert state["status"] == "running"
     assert state["current_stage"] == "memory"
     assert [event["stage"] for event in state["events"]] == list(CYCLE_STAGES[:2])
+
+
+@pytest.mark.parametrize(
+    "raw_evidence",
+    [
+        '{"confidence":NaN}',
+        '{"confidence":Infinity}',
+        '[]',
+        'not-json',
+        r'{"label":"\ud800"}',
+    ],
+)
+def test_cycle_rejects_corrupt_persisted_evidence_without_returning_it(raw_evidence):
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "corrupt-persisted-evidence")
+    advance_cognitive_cycle(
+        db, "creator", run["id"], "perception", {"operation": "saved"}
+    )
+    db.execute(
+        "UPDATE cognitive_cycle_events SET evidence_json=? WHERE run_id=? AND stage='perception'",
+        (raw_evidence, run["id"]),
+    )
+
+    with pytest.raises(ValueError, match="Persisted cognitive-cycle evidence is invalid"):
+        get_cognitive_cycle(db, "creator", run["id"])
+    db.close()
+
+
+def test_cycle_rejects_oversized_persisted_evidence_before_decoding():
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "oversized-persisted-evidence")
+    advance_cognitive_cycle(
+        db, "creator", run["id"], "perception", {"operation": "saved"}
+    )
+    oversized = '{"value":"' + ('x' * 8100) + '"}'
+    db.execute(
+        "UPDATE cognitive_cycle_events SET evidence_json=? WHERE run_id=? AND stage='perception'",
+        (oversized, run["id"]),
+    )
+
+    with pytest.raises(ValueError, match="Persisted cognitive-cycle evidence is invalid"):
+        get_cognitive_cycle(db, "creator", run["id"])
+    db.close()
+
+
+def test_cycle_rejects_deeply_nested_persisted_evidence():
+    db = _db()
+    run = begin_cognitive_cycle(db, "creator", "deep-persisted-evidence")
+    advance_cognitive_cycle(
+        db, "creator", run["id"], "perception", {"operation": "saved"}
+    )
+    nested = '{"value":' + ('[' * 1500) + '0' + (']' * 1500) + '}'
+    db.execute(
+        "UPDATE cognitive_cycle_events SET evidence_json=? WHERE run_id=? AND stage='perception'",
+        (nested, run["id"]),
+    )
+
+    with pytest.raises(ValueError, match="Persisted cognitive-cycle evidence is invalid"):
+        get_cognitive_cycle(db, "creator", run["id"])
+    db.close()

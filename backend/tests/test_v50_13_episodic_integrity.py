@@ -604,9 +604,8 @@ def test_tag_normalization_rejects_excessive_input_collection():
         _normalize_tags(["tag"] * (MAX_TAG_INPUT_COUNT + 1))
 
 
-def test_tag_normalization_bounds_work_on_oversized_individual_strings():
-    from memory.episodic_memory import _normalize_tags
+def test_tag_normalization_rejects_oversized_individual_strings():
+    from memory.episodic_memory import _normalize_tags, MAX_TAG_INPUT_LENGTH
 
-    tags = _normalize_tags(["utile" + ("x" * 1_000_000)])
-
-    assert tags == ["utile" + ("x" * 35)]
+    with pytest.raises(ValueError, match="caractères"):
+        _normalize_tags(["utile" + ("x" * MAX_TAG_INPUT_LENGTH)])

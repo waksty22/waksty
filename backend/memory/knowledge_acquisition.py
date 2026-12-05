@@ -123,14 +123,15 @@ def _query_rows(
     timestamp_column: str,
     user_id: str,
     query_terms: set[str],
-    limit: int = 1000,
+    limit: int = 5000,
     extra_where: str = "",
 ) -> list[dict[str, Any]]:
     """Find matching records with bounded SQL and Unicode matching in Python.
 
     Avoid building deeply nested REPLACE/GLOB expressions: Hrana's SQLite
     parser can exhaust its stack on those generated statements. Candidate
-    retrieval remains user-scoped and bounded; the existing Python tokenizer
+    retrieval remains user-scoped and bounded to 5,000 candidates so an exact
+    older match is not hidden by a recent burst; the existing Python tokenizer
     performs the exact accent-insensitive token match afterwards.
     """
     if not query_terms:

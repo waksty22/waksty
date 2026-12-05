@@ -7663,16 +7663,32 @@ async def websocket_endpoint(
     }
 
     try:
+        live_init_started_at = time.monotonic()
         log.info("[GEMINI LIVE] Ouverture session modèle=%s", GEMINI_LIVE_MODEL)
         async with supervised_gemini_connection(websocket) as gemini_ws:
+            live_connection_ready_at = time.monotonic()
+            log.info(
+                "[GEMINI LIVE TIMING] connexion_gemini_seconds=%.2f",
+                live_connection_ready_at - live_init_started_at,
+            )
             identity_prompt = get_identity_prompt(user_id)
             identity_context_message = build_untrusted_identity_context_message(user_id)
+            live_identity_ready_at = time.monotonic()
+            log.info(
+                "[GEMINI LIVE TIMING] preparation_identite_seconds=%.2f",
+                live_identity_ready_at - live_connection_ready_at,
+            )
             with db_connection() as language_db:
                 repeatable_words = sorted(get_repeatable_words(language_db, user_id))
             with db_connection() as brain_db:
                 initial_brain_snapshot = get_shared_brain_snapshot(
                     brain_db, user_id, limit=8
                 )
+            live_context_ready_at = time.monotonic()
+            log.info(
+                "[GEMINI LIVE TIMING] vocabulaire_et_cerveau_seconds=%.2f",
+                live_context_ready_at - live_identity_ready_at,
+            )
             live_turn_state["repeatable_words"] = set(repeatable_words)
             live_turn_state["brain_snapshot_fingerprint"] = json.dumps(
                 initial_brain_snapshot, ensure_ascii=False, sort_keys=True, default=str
@@ -7726,6 +7742,11 @@ async def websocket_endpoint(
                 gemini_ws.send(json.dumps(setup_message, ensure_ascii=False))
             )
             await supervise_live_initialization(setup_send_task, websocket)
+            live_setup_sent_at = time.monotonic()
+            log.info(
+                "[GEMINI LIVE TIMING] preparation_setup_seconds=%.2f",
+                live_setup_sent_at - live_context_ready_at,
+            )
 
             try:
                 while True:
@@ -7739,6 +7760,12 @@ async def websocket_endpoint(
                     if not isinstance(setup_response, dict):
                         continue
                     if "setupComplete" in setup_response:
+                        live_setup_complete_at = time.monotonic()
+                        log.info(
+                            "[GEMINI LIVE TIMING] attente_setup_complete_seconds=%.2f total_initialisation_seconds=%.2f",
+                            live_setup_complete_at - live_setup_sent_at,
+                            live_setup_complete_at - live_init_started_at,
+                        )
                         break
                     if "error" in setup_response:
                         log.error("[GEMINI LIVE SETUP] %s", setup_response["error"])

@@ -126,53 +126,29 @@ def _query_rows(
     limit: int = 1000,
     extra_where: str = "",
 ) -> list[dict[str, Any]]:
-    """Find matching older records without scanning them into Python first."""
+    """Find matching records with bounded SQL and Unicode matching in Python.
+
+    Avoid building deeply nested REPLACE/GLOB expressions: Hrana's SQLite
+    parser can exhaust its stack on those generated statements. Candidate
+    retrieval remains user-scoped and bounded; the existing Python tokenizer
+    performs the exact accent-insensitive token match afterwards.
+    """
     if not query_terms:
         return []
-    term_clauses: list[str] = []
-    where_parameters: list[str] = []
-    score_terms: list[str] = []
-    score_parameters: list[str] = []
-    folded_columns = [_folded_sql(column) for column in searchable_columns]
-    for term in sorted(query_terms):
-        # Match complete ASCII tokens after the same accent folding used by
-        # _terms(). GLOB boundaries avoid filling the candidate limit with
-        # substring noise such as "art" inside "partage".
-        patterns = [
-            pattern
-            for _column in folded_columns
-            for pattern in (
-                f"*[^a-z0-9]{term}[^a-z0-9]*",
-                f"{term}[^a-z0-9]*",
-                f"*[^a-z0-9]{term}",
-                term,
-            )
-        ]
-        expression = "(" + " OR ".join(
-            f"{column} GLOB ?" for column in folded_columns
-            for _ in range(4)
-        ) + ")"
-        term_clauses.append(expression)
-        where_parameters.extend(patterns)
-        score_terms.append(f"CASE WHEN {expression} THEN 1 ELSE 0 END")
-        score_parameters.extend(patterns)
     sql = (
         f"SELECT {selected_columns} FROM {table} "
-        f"WHERE user_id=? "
+        "WHERE user_id=? "
         f"{'AND (' + extra_where + ') ' if extra_where else ''}"
-        f"AND ({' OR '.join(term_clauses)}) "
-        f"ORDER BY ({' + '.join(score_terms)}) DESC, "
-        f"COALESCE(julianday({timestamp_column}), -1.0) DESC, id DESC LIMIT ?"
+        f"ORDER BY COALESCE(julianday({timestamp_column}), -1.0) DESC, "
+        f"id DESC LIMIT ?"
     )
-    # Keep the candidate scan bounded as before; exact-token SQL matching
-    # ensures substring false positives cannot consume this result window.
-    rows = _safe_rows(
-        db, sql, (user_id, *where_parameters, *score_parameters, limit)
-    )
+    rows = _safe_rows(db, sql, (user_id, limit))
     return [
         row for row in rows
         if query_terms.intersection(
-            _terms(" ".join(str(row.get(column) or "") for column in searchable_columns))
+            _terms(" ".join(
+                str(row.get(column) or "") for column in searchable_columns
+            ))
         )
     ]
 

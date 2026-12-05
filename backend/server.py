@@ -3045,15 +3045,30 @@ def build_autobiographical_context(
 
 
 def get_identity_context(user_id: str, query: str = "") -> str:
+    _identity_timing_started = time.monotonic()
+    _identity_timing_last = _identity_timing_started
+
+    def _identity_timing_mark(phase: str) -> None:
+        nonlocal _identity_timing_last
+        now = time.monotonic()
+        logging.getLogger("chappie").info(
+            "[GEMINI LIVE IDENTITY PHASE] phase=%s seconds=%.2f total_seconds=%.2f",
+            phase, now - _identity_timing_last, now - _identity_timing_started,
+        )
+        _identity_timing_last = now
+
     ensure_user_state_initialized(user_id)
+    _identity_timing_mark("initialisation_etat_utilisateur")
     em = get_emotions(user_id)
     rel = get_relationship(user_id)
     intent = get_user_intention(user_id)
+    _identity_timing_mark("emotions_relation_intention")
 
     skills_summary = get_skills_summary(user_id)  
     skills = skills_summary["skills"]  
     avg_level = float(skills_summary["average_level"])  
     cognitive_profile = skills_summary["cognitive_profile"]  
+    _identity_timing_mark("profil_competences")
 
     behavior = cognitive_profile.get("behavior", {})  
 
@@ -3070,6 +3085,7 @@ def get_identity_context(user_id: str, query: str = "") -> str:
             """,  
             (user_id,),  
         ).fetchall()  
+    _identity_timing_mark("compteur_memoires_et_objectifs")
 
     validated_skill_lines = []
     for system_key, system_data in cognitive_profile.get("systems", {}).items():
@@ -3136,26 +3152,31 @@ def get_identity_context(user_id: str, query: str = "") -> str:
         get_latest_summary(user_id)
         or "Aucun résumé autobiographique consolidé."
     )
+    _identity_timing_mark("resume_autobiographique")
 
     autobiographical_context = build_autobiographical_context(
         user_id, query=query, recent_limit=8, relevant_limit=5
     )
+    _identity_timing_mark("episodes_autobiographiques")
 
     with db_connection() as development_db:
         recent_decisions = list_decisions(development_db, user_id, limit=5)
         documented_preferences = list_preferences(development_db, user_id, limit=12)
+    _identity_timing_mark("decisions_et_preferences")
 
     with db_connection() as shared_db:
         shared_snapshot = get_shared_brain_snapshot(
             shared_db, user_id, limit=8, query=query
         )
     shared_brain_context = format_shared_brain_context(shared_snapshot)
+    _identity_timing_mark("cerveau_partage")
 
     with db_connection() as knowledge_db:
         acquired_knowledge = retrieve_acquired_knowledge(knowledge_db, user_id, query=query, limit=10)
     acquired_knowledge_context = format_acquired_knowledge_context(
         acquired_knowledge, max_chars=4200
     )
+    _identity_timing_mark("connaissances_acquises")
 
     with db_connection() as learning_db:
         imitation_state = list_imitation_learning(learning_db, user_id, limit=6)
@@ -3166,10 +3187,12 @@ def get_identity_context(user_id: str, query: str = "") -> str:
         supervised_agenda = format_supervised_learning_agenda(
             learning_db, user_id, limit=5, max_chars=2200
         )
+    _identity_timing_mark("apprentissages_et_guidance_causale")
 
     with db_connection() as goals_db:
         personal_goals_state = list_personal_learning_goals(goals_db, user_id, limit=8)
         personal_goal_suggestions = suggest_personal_learning_goals(goals_db, user_id, limit=5)
+    _identity_timing_mark("objectifs_personnels_et_suggestions")
 
     personal_goals_context = "\n".join(
         f"- {goal['title']} | état={goal['status']} | progression={goal['progress']:.0f}% "

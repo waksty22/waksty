@@ -7660,6 +7660,8 @@ async def websocket_endpoint(
         "brain_snapshot_fingerprint": "",
         "brain_refresh_version": 0,
         "executed_tool_calls": 0,
+        "response_started_at": None,
+        "first_output_at": None,
     }
 
     try:
@@ -8001,6 +8003,8 @@ async def websocket_endpoint(
                                 "[GEMINI LIVE] Échec du rappel contextuel avant le message utilisateur"
                             )
                             raise
+                    if live_turn_state["response_started_at"] is None:
+                        live_turn_state["response_started_at"] = time.monotonic()
                     await send_to_gemini(message)
                     if pending_merged_user_text is not None:
                         live_turn_state["user"] = pending_merged_user_text
@@ -8102,6 +8106,27 @@ async def websocket_endpoint(
                                 })
 
                     output_transcription = server_content.get("outputTranscription")
+                    model_output_candidate = server_content.get("modelTurn")
+                    if (
+                        live_turn_state["first_output_at"] is None
+                        and (
+                            isinstance(output_transcription, dict)
+                            and isinstance(output_transcription.get("text"), str)
+                            and output_transcription["text"].strip()
+                            or isinstance(model_output_candidate, dict)
+                            and isinstance(model_output_candidate.get("parts"), list)
+                            and any(
+                                isinstance(part, dict)
+                                and (
+                                    isinstance(part.get("text"), str) and part["text"].strip()
+                                    or isinstance(part.get("inlineData") or part.get("inline_data"), dict)
+                                    and bool((part.get("inlineData") or part.get("inline_data") or {}).get("data"))
+                                )
+                                for part in model_output_candidate["parts"]
+                            )
+                        )
+                    ):
+                        live_turn_state["first_output_at"] = time.monotonic()
                     if not isinstance(output_transcription, dict):
                         output_transcription = {}
                     if isinstance(output_transcription.get("text"), str):
@@ -8159,6 +8184,18 @@ async def websocket_endpoint(
                                     live_turn_state["assistant"] = merged_assistant_text
 
                     if server_content.get("turnComplete") is True:
+                        live_turn_completed_at = time.monotonic()
+                        live_response_started_at = live_turn_state["response_started_at"]
+                        live_first_output_at = live_turn_state["first_output_at"]
+                        if live_response_started_at is not None:
+                            log.info(
+                                "[GEMINI LIVE RESPONSE TIMING] input_to_turn_complete_seconds=%.2f first_output_seconds=%s",
+                                live_turn_completed_at - live_response_started_at,
+                                (
+                                    "%.2f" % (live_first_output_at - live_response_started_at)
+                                    if live_first_output_at is not None else "unavailable"
+                                ),
+                            )
                         # Do not accept another user frame until the committed brain state is refreshed.
                         brain_context_ready.clear()
                         assistant_text = live_turn_state["assistant"].strip()
@@ -8327,6 +8364,7 @@ async def websocket_endpoint(
                                     )
 
                         # Release generated speech only after every persistence step succeeded.
+                        live_release_started_at = time.monotonic()
                         if lexical_gate_passed:
                             for audio_chunk in live_turn_state["audio"]:
                                 await websocket.send_json({
@@ -8342,6 +8380,15 @@ async def websocket_endpoint(
                                 "type": "speech_blocked",
                                 "message": "Chappie n'a pas encore acquis les mots nécessaires pour prononcer cette réponse.",
                             })
+                        if live_response_started_at is not None:
+                            log.info(
+                                "[GEMINI LIVE RESPONSE TIMING] input_to_release_seconds=%.2f release_seconds=%.2f lexical_gate_passed=%s",
+                                time.monotonic() - live_response_started_at,
+                                time.monotonic() - live_release_started_at,
+                                lexical_gate_passed,
+                            )
+                        live_turn_state["response_started_at"] = None
+                        live_turn_state["first_output_at"] = None
                         live_turn_state["user"] = ""
                         live_turn_state["assistant"] = ""
                         live_turn_state["audio"] = []

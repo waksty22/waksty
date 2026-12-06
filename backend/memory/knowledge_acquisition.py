@@ -402,8 +402,11 @@ def retrieve_acquired_knowledge(
         )
 
     for row in experiences:
-        if not _experience_source_is_valid(db, user_id, row):
-            continue
+        # When the conversations table exists, the SELECT above has already
+        # enforced the complete source-conversation predicate in SQL. Repeating
+        # that same lookup here caused one remote Turso round trip per episode.
+        # When the table is absent, the existing compatibility path accepts
+        # historical rows exactly as _experience_source_is_valid() does.
         actor = row.get("actor")
         event_type = row.get("event_type")
         conversation_id = row.get("source_conversation_id")

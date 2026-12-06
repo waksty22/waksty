@@ -1555,3 +1555,50 @@ def test_shared_brain_json_decoder_rejects_nonstandard_and_deep_json():
     assert "properties_json" not in decoded
     assert "evidence_json" not in decoded
 
+
+
+def test_snapshot_batches_module_totals_into_one_aggregate_query():
+    db = make_db()
+    db.execute(
+        "INSERT INTO personal_vocabulary VALUES "
+        "(1,'creator','bonjour','','heard',1,'','t0','t1')"
+    )
+    db.execute(
+        "INSERT INTO personal_vocabulary VALUES "
+        "(2,'alice','salut','','heard',1,'','t0','t1')"
+    )
+    db.execute(
+        "INSERT INTO memories VALUES "
+        "(1,'creator','general','souvenir',3,'[]',0,'t0','t1')"
+    )
+
+    class QueryCountingConnection:
+        def __init__(self, connection):
+            self.connection = connection
+            self.aggregate_queries = []
+
+        @property
+        def in_transaction(self):
+            return self.connection.in_transaction
+
+        def execute(self, sql, parameters=()):
+            if "COUNT(*)" in sql.upper():
+                self.aggregate_queries.append(sql)
+            return self.connection.execute(sql, parameters)
+
+        def commit(self):
+            return self.connection.commit()
+
+        def rollback(self):
+            return self.connection.rollback()
+
+    checked = QueryCountingConnection(db)
+    snapshot = get_shared_brain_snapshot(checked, "creator")
+
+    assert len(checked.aggregate_queries) == 1
+    assert "UNION ALL" in checked.aggregate_queries[0]
+    assert snapshot["statistics"]["totals"]["vocabulary"] == 1
+    # V19 is optional; the legacy memories table remains the count source.
+    assert snapshot["statistics"]["totals"]["memories"] == 1
+    assert snapshot["statistics"]["totals"]["skills"] == 0
+    db.close()

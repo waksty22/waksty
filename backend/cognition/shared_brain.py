@@ -614,6 +614,7 @@ def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
         ).fetchall()
     }
 
+    aggregate_queries: list[str] = []
     for key, (table, _order_by) in TABLES.items():
         effective_table = table
         if table == "memories_v19" and table not in existing:
@@ -645,10 +646,7 @@ def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
         else:
             predicate = "user_id=?"
 
-        totals[key] = -1
         # The SQL is assembled only from the fixed TABLES constants above.
-        if "aggregate_queries" not in locals():
-            aggregate_queries = []
         aggregate_queries.append(
             f"SELECT '{key}' AS module, COUNT(*) AS total "
             f"FROM {effective_table} WHERE {predicate}"

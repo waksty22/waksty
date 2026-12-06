@@ -606,6 +606,8 @@ def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
     """
     totals = {key: 0 for key in TABLES}
     table_names = {table for table, _order_by in TABLES.values()}
+    # Include the legacy fallback table even though it is not a primary TABLES entry.
+    table_names.add("memories")
     existing = {
         row[0] for row in db.execute(
             "SELECT name FROM sqlite_master WHERE type='table' "

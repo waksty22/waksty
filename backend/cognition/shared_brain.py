@@ -597,6 +597,69 @@ def _count(db: sqlite3.Connection, table: str, user_id: str) -> int:
         raise
 
 
+def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
+    """Read all per-module totals with one schema lookup and one aggregate query.
+
+    Table names and predicates are fixed in this module. Optional legacy tables
+    are omitted exactly as _count() treated missing tables; spatial aggregates
+    remain fail-closed when their consent ledger is unavailable.
+    """
+    totals = {key: 0 for key in TABLES}
+    table_names = {table for table, _order_by in TABLES.values()}
+    existing = {
+        row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name IN (" + ",".join("?" for _ in table_names) + ")",
+            tuple(sorted(table_names)),
+        ).fetchall()
+    }
+
+    for key, (table, _order_by) in TABLES.items():
+        effective_table = table
+        if table == "memories_v19" and table not in existing:
+            effective_table = "memories"
+            if effective_table not in existing:
+                continue
+        elif table not in existing:
+            continue
+        if table in {"spatial_visits", "place_memories"} and "spatial_sessions" not in existing:
+            continue
+
+        if table == "spatial_sessions":
+            predicate = "user_id=? AND consented=1"
+        elif table == "spatial_visits":
+            predicate = (
+                "visit.user_id=? AND EXISTS (SELECT 1 FROM spatial_sessions AS consent_session "
+                "WHERE consent_session.session_id=visit.session_id "
+                "AND consent_session.user_id=visit.user_id AND consent_session.consented=1)"
+            )
+            effective_table = "spatial_visits AS visit"
+        elif table == "place_memories":
+            predicate = (
+                "place.user_id=? AND (place.session_id IS NULL OR EXISTS ("
+                "SELECT 1 FROM spatial_sessions AS consent_session "
+                "WHERE consent_session.session_id=place.session_id "
+                "AND consent_session.user_id=place.user_id AND consent_session.consented=1))"
+            )
+            effective_table = "place_memories AS place"
+        else:
+            predicate = "user_id=?"
+
+        totals[key] = -1
+        # The SQL is assembled only from the fixed TABLES constants above.
+        if "aggregate_queries" not in locals():
+            aggregate_queries = []
+        aggregate_queries.append(
+            f"SELECT '{key}' AS module, COUNT(*) AS total "
+            f"FROM {effective_table} WHERE {predicate}"
+        )
+
+    if aggregate_queries:
+        for row in db.execute(" UNION ALL ".join(aggregate_queries), (user_id,) * len(aggregate_queries)).fetchall():
+            totals[row["module"]] = int(row["total"])
+    return totals
+
+
 @contextmanager
 def _consistent_read_snapshot(db: sqlite3.Connection) -> Iterator[None]:
     """Keep all snapshot SELECTs on one transaction without stealing ownership.
@@ -672,7 +735,7 @@ def get_shared_brain_snapshot(
                     "skills", "competency_tests", "affective_history",
                 } else "",
             )
-            totals[key] = _count(db, table, user_id)
+        totals.update(_counts(db, user_id))
 
     vocabulary_states = {
         state: sum(1 for word in data["vocabulary"] if word.get("state") == state)

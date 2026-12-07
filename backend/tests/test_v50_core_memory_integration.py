@@ -400,3 +400,42 @@ def test_live_policy_refreshes_shared_brain_when_session_context_may_be_stale():
     assert "contexte initial d'une session Live" in policy
     assert "get_shared_brain_state" in policy
     assert "avant de répondre" in policy
+
+
+def test_autobiographical_backfill_links_turn_across_bounded_batches():
+    """A user message indexed in batch one links to its assistant reply in batch two."""
+    native = libsql.connect(database=":memory:")
+    db = adapt_libsql_connection(native)
+    try:
+        db.execute("""
+            CREATE TABLE conversations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        db.execute(
+            "INSERT INTO conversations(user_id, role, content, created_at) VALUES (?, ?, ?, ?)",
+            ("owner", "user", "J'ai appris le mot pomme.", "2026-12-07T10:00:00Z"),
+        )
+        db.execute(
+            "INSERT INTO conversations(user_id, role, content, created_at) VALUES (?, ?, ?, ?)",
+            ("owner", "assistant", "Tu as appris le mot pomme.", "2026-12-07T10:00:00Z"),
+        )
+        init_autobiographical_tables(db)
+
+        first = sync_autobiographical_events(db, "owner", limit=1)
+        assert first["inserted"] == 1
+        assert db.execute("SELECT COUNT(*) FROM autobiographical_links").fetchone()[0] == 0
+
+        second = sync_autobiographical_events(db, "owner", limit=1)
+        assert second["inserted"] == 1
+        links = db.execute(
+            "SELECT COUNT(*) FROM autobiographical_links WHERE user_id=?",
+            ("owner",),
+        ).fetchone()[0]
+        assert links == 1
+    finally:
+        db.close()

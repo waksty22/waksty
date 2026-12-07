@@ -3023,11 +3023,30 @@ def build_autobiographical_context(
         raise ValueError("Les limites de rappel autobiographique sont invalides.")
 
     with db_connection() as autobio_db:
+        autobio_sync_started_at = time.monotonic()
         sync_autobiographical_events(autobio_db, user_id)
-        recent = list_autobiographical_events(autobio_db, user_id, limit=recent_limit)
+        log.info(
+            "[GEMINI LIVE AUTOBIO TIMING] phase=synchronisation_seconds=%.2f",
+            time.monotonic() - autobio_sync_started_at,
+        )
+        autobio_recent_started_at = time.monotonic()
+        recent = list_autobiographical_events(
+            autobio_db, user_id, limit=recent_limit
+        )
+        log.info(
+            "[GEMINI LIVE AUTOBIO TIMING] phase=episodes_recents_seconds=%.2f",
+            time.monotonic() - autobio_recent_started_at,
+        )
+        autobio_search_started_at = time.monotonic()
         relevant = (
-            search_autobiographical_events(autobio_db, user_id, query, limit=relevant_limit)
+            search_autobiographical_events(
+                autobio_db, user_id, query, limit=relevant_limit
+            )
             if query.strip() and relevant_limit else []
+        )
+        log.info(
+            "[GEMINI LIVE AUTOBIO TIMING] phase=recherche_pertinente_seconds=%.2f",
+            time.monotonic() - autobio_search_started_at,
         )
 
     selected: list[tuple[dict[str, Any], str]] = []

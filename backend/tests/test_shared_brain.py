@@ -1602,3 +1602,72 @@ def test_snapshot_batches_module_totals_into_one_aggregate_query():
     assert snapshot["statistics"]["totals"]["memories"] == 1
     assert snapshot["statistics"]["totals"]["skills"] == 0
     db.close()
+
+
+def test_shared_snapshot_retries_transient_transport_loss_on_fresh_connection(monkeypatch):
+    import cognition.shared_brain as shared_brain
+
+    calls = []
+    expected = {"snapshot_version": "35.0"}
+
+    class ConnectionContext:
+        def __init__(self, number):
+            self.number = number
+
+        def __enter__(self):
+            calls.append(("open", self.number))
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            calls.append(("close", self.number))
+
+    def factory():
+        return ConnectionContext(len([item for item in calls if item[0] == "open"]) + 1)
+
+    attempts = []
+
+    def flaky_snapshot(db, user_id, limit=8, query=""):
+        attempts.append(db.number)
+        if len(attempts) == 1:
+            raise ValueError(
+                "Hrana: http error: connection closed before message completed"
+            )
+        return expected
+
+    monkeypatch.setattr(shared_brain, "get_shared_brain_snapshot", flaky_snapshot)
+    result = shared_brain.get_shared_brain_snapshot_with_retry(
+        factory, "creator", limit=8, query="bonjour"
+    )
+
+    assert result is expected
+    assert attempts == [1, 2]
+    assert calls == [("open", 1), ("close", 1), ("open", 2), ("close", 2)]
+
+
+def test_shared_snapshot_does_not_retry_schema_or_authentication_errors(monkeypatch):
+    import cognition.shared_brain as shared_brain
+
+    opened = []
+
+    class ConnectionContext:
+        def __enter__(self):
+            opened.append(True)
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            pass
+
+    def factory():
+        return ConnectionContext()
+
+    def broken_snapshot(*args, **kwargs):
+        raise ValueError("no such table: memories_v19")
+
+    monkeypatch.setattr(shared_brain, "get_shared_brain_snapshot", broken_snapshot)
+    try:
+        shared_brain.get_shared_brain_snapshot_with_retry(factory, "creator")
+    except ValueError as exc:
+        assert "no such table" in str(exc)
+    else:
+        raise AssertionError("A schema error must remain visible")
+    assert len(opened) == 1

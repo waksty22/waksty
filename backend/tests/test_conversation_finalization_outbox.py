@@ -29,6 +29,35 @@ def _isolate_database(monkeypatch, path: Path) -> None:
     server.init_db()
 
 
+def test_live_turn_can_defer_consolidation_after_durable_commit(tmp_path, monkeypatch):
+    database = tmp_path / "live-deferred-finalization.sqlite3"
+    _isolate_database(monkeypatch, database)
+    real_finalize = server.finalize_conversation_turn
+
+    def unexpected_inline_finalize(_user_id: str):
+        raise AssertionError("Live finalization must not run in the response path")
+
+    monkeypatch.setattr(server, "finalize_conversation_turn", unexpected_inline_finalize)
+    turn_id = server.save_conversation_turn(
+        "creator", "Question vocale", "Réponse vocale",
+        source="gemini_live", defer_finalization=True,
+    )
+    assert turn_id is not None
+    with server.db_connection() as db:
+        pending = list_pending_conversation_finalizations(db, user_id="creator")
+        rows = db.execute(
+            "SELECT role, content FROM conversations WHERE user_id=? ORDER BY id",
+            ("creator",),
+        ).fetchall()
+    assert [row["content"] for row in rows] == ["Question vocale", "Réponse vocale"]
+    assert len(pending) == 1
+
+    monkeypatch.setattr(server, "finalize_conversation_turn", real_finalize)
+    report = server.recover_pending_conversation_finalizations()
+    assert report["jobs_completed"] == 1
+    assert report["jobs_still_pending"] == 0
+
+
 def test_failed_consolidation_survives_connection_reopen_and_is_recovered(
     tmp_path, monkeypatch
 ):

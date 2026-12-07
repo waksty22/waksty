@@ -2701,6 +2701,7 @@ def save_conversation_turn(
     user_text: str,
     assistant_text: str,
     source: str = "conversation",
+    defer_finalization: bool = False,
 ) -> int | None:
     """Commit a turn and return its final conversation-row ID for idempotent follow-up."""
     user_id = valid_user(user_id)
@@ -2776,7 +2777,8 @@ def save_conversation_turn(
         "user_chars=%s assistant_chars=%s",
         diagnostic_source, len(user_text), len(assistant_text),
     )
-    finalize_conversation_turn(user_id)
+    if not defer_finalization:
+        finalize_conversation_turn(user_id)
     return source_conversation_ids[-1] if source_conversation_ids else None
 
 
@@ -2886,6 +2888,29 @@ def recover_pending_conversation_finalizations() -> dict[str, int]:
         "jobs_completed": completed,
         "jobs_still_pending": pending,
     }
+
+
+_conversation_finalization_tasks: set[asyncio.Task] = set()
+
+
+def schedule_conversation_finalization(user_id: str) -> bool:
+    """Run durable post-turn consolidation off the latency-critical event loop."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    task = loop.create_task(asyncio.to_thread(finalize_conversation_turn, user_id))
+    _conversation_finalization_tasks.add(task)
+
+    def _release_task(completed: asyncio.Task) -> None:
+        _conversation_finalization_tasks.discard(completed)
+        try:
+            completed.result()
+        except Exception:
+            log.exception("[MEMORY OUTBOX] Tâche de finalisation différée en échec")
+
+    task.add_done_callback(_release_task)
+    return True
 
 
 def build_live_brain_refresh_message(
@@ -8358,6 +8383,7 @@ async def websocket_endpoint(
                                     live_turn_state["user"],
                                     assistant_text if lexical_gate_passed else "",
                                     source="gemini_live",
+                                    defer_finalization=True,
                                 )
                                 live_turn_persisted = live_turn_id is not None
                                 log.info(
@@ -8403,6 +8429,10 @@ async def websocket_endpoint(
                                 "type": "speech_blocked",
                                 "message": "Chappie n'a pas encore acquis les mots nécessaires pour prononcer cette réponse.",
                             })
+                        # Source conversation and outbox are already committed;
+                        # consolidate history only after releasing the generated speech.
+                        if live_turn_persisted:
+                            schedule_conversation_finalization(user_id)
                         if live_response_started_at is not None:
                             log.info(
                                 "[GEMINI LIVE RESPONSE TIMING] input_to_release_seconds=%.2f release_seconds=%.2f lexical_gate_passed=%s",

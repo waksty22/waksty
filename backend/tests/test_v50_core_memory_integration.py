@@ -194,7 +194,7 @@ def test_written_chat_and_gemini_live_use_the_same_persisted_identity_context():
     assert "get_identity_prompt(user_id)" in live_source
     chat_brain_source = inspect.getsource(server.run_brain)
     assert "history.insert(0, build_untrusted_identity_context_message(user_id, query=message))" in chat_brain_source
-    assert "build_untrusted_identity_context_message(user_id)" in live_source
+    assert "build_untrusted_identity_context_message(\n                    user_id, include_shared_snapshot=True" in live_source
     assert '"initialHistoryInClientContent": True' in live_source
     assert '"clientContent"' in live_source
 

@@ -282,6 +282,7 @@ _boot_import_mark("done:memory.knowledge_acquisition")
 _boot_import_mark("begin:cognition.shared_brain")
 from cognition.shared_brain import (
     get_shared_brain_snapshot,
+    get_shared_brain_snapshot_with_retry,
     format_shared_brain_context,
     build_spatial_memory_context,
     merge_live_transcript,
@@ -3189,10 +3190,9 @@ def get_identity_context(user_id: str, query: str = "") -> str:
         documented_preferences = list_preferences(development_db, user_id, limit=12)
     _identity_timing_mark("decisions_et_preferences")
 
-    with db_connection() as shared_db:
-        shared_snapshot = get_shared_brain_snapshot(
-            shared_db, user_id, limit=8, query=query
-        )
+    shared_snapshot = get_shared_brain_snapshot_with_retry(
+        db_connection, user_id, limit=8, query=query
+    )
     shared_brain_context = format_shared_brain_context(shared_snapshot)
     _identity_timing_mark("cerveau_partage")
 

@@ -307,14 +307,23 @@ def sync_autobiographical_events(
         # cumulé quadratique. Le rattrapage sans filtre conserve le balayage complet.
         link_filter = ""
         link_params: list[Any] = [user_id]
-        if conversation_ids is not None:
-            target_ids = list(dict.fromkeys(validated_ids))
-            if not target_ids:
-                link_filter = " AND 0"
-            else:
-                placeholders = ",".join("?" for _ in target_ids)
-                link_filter = f" AND assistant_message.id IN ({placeholders})"
-                link_params.extend(target_ids)
+        # Bound link reconstruction to assistant messages in this batch.
+        # A previous batch may already have indexed the matching user message;
+        # that is safe because the join below still validates the exact same turn.
+        target_ids = (
+            list(dict.fromkeys(validated_ids))
+            if conversation_ids is not None
+            else list(dict.fromkeys(
+                int(row["id"]) for row in rows
+                if isinstance(row["id"], int) and not isinstance(row["id"], bool)
+            ))
+        )
+        if not target_ids:
+            link_filter = " AND 0"
+        else:
+            placeholders = ",".join("?" for _ in target_ids)
+            link_filter = f" AND assistant_message.id IN ({placeholders})"
+            link_params.extend(target_ids)
 
         # Relie uniquement deux messages adjacents dans l'historique de CE
         # user. Les IDs de conversations sont globaux : un message d'un autre

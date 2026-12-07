@@ -3897,14 +3897,15 @@ def build_untrusted_identity_context_message(
     user_id: str, query: str = "", *, include_shared_snapshot: bool = False
 ) -> dict[str, Any] | tuple[dict[str, Any], dict[str, Any]]:
     """Build a bounded user-role context envelope, never a system instruction."""
-    context_result = get_identity_context(
-        user_id, query=query, include_shared_snapshot=include_shared_snapshot
-    )
     shared_snapshot: dict[str, Any] | None = None
     if include_shared_snapshot:
-        context, shared_snapshot = context_result
+        context, shared_snapshot = get_identity_context(
+            user_id, query=query, include_shared_snapshot=True
+        )
     else:
-        context = context_result
+        # Keep the original call signature for existing integrations and callers
+        # that replace get_identity_context with a two-argument adapter.
+        context = get_identity_context(user_id, query=query)
     world_context = build_world_model_context(user_id, query=query)
     max_chars = 24000
     if world_context:

@@ -128,7 +128,20 @@ def live_bridge(monkeypatch):
     monkeypatch.setattr(server.live_ws_tickets, "consume", lambda _ticket: "creator")
     monkeypatch.setattr(server, "valid_user", lambda value: value)
     monkeypatch.setattr(server, "get_identity_prompt", lambda _user: "identity")
-    monkeypatch.setattr(server, "build_untrusted_identity_context_message", lambda _user: {"role": "user", "parts": [{"text": "identity"}]})
+
+    def fake_identity_context(_user, query="", *, include_shared_snapshot=False):
+        message = {"role": "user", "parts": [{"text": "identity"}]}
+        if not include_shared_snapshot:
+            return message
+        with fake_db_connection() as snapshot_db:
+            snapshot = server.get_shared_brain_snapshot(
+                snapshot_db, _user, limit=8
+            )
+        return message, snapshot
+
+    monkeypatch.setattr(
+        server, "build_untrusted_identity_context_message", fake_identity_context
+    )
     monkeypatch.setattr(server, "build_live_initial_history", lambda *_args: {"role": "user", "parts": [{"text": "seed"}]})
     monkeypatch.setattr(server, "db_connection", fake_db_connection)
     monkeypatch.setattr(server, "get_repeatable_words", lambda _db, _user: ["bonjour"])

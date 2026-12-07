@@ -176,7 +176,14 @@ export async function initLiveAudioStream(socket) {
 
         const SpeechRecognitionClass =
             window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (SpeechRecognitionClass) {
+        // On mobile browsers, Web Speech recognition may acquire the device
+        // microphone independently from getUserMedia. Keep a single capture
+        // pipeline on phones/tablets and let Gemini's realtime VAD transcribe
+        // the PCM stream. Desktop browsers may still use on-device preflight.
+        const isMobileBrowser = /Android|iPhone|iPad|iPod/i.test(
+            window.navigator?.userAgent || ""
+        );
+        if (SpeechRecognitionClass && !isMobileBrowser) {
             try {
                 recognition = new SpeechRecognitionClass();
                 // Never send microphone audio to a remote Web Speech service.

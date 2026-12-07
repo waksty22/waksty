@@ -191,7 +191,7 @@ def test_websocket_bridge_commits_cognitive_learning_once_after_merged_turn(live
     assert calls["links"] == [("creator", "obs-1")]
     assert calls["learning"] == [("creator", "Bonjour tout le monde")]
     assert calls["conversations"] == [
-        ("creator", "Bonjour tout le monde", "Bonjour", {"source": "gemini_live"})
+        ("creator", "Bonjour tout le monde", "Bonjour", {"source": "gemini_live", "defer_finalization": True})
     ]
     relayed_text = [item["text"] for item in client.sent if item.get("type") == "user_text"]
     assert relayed_text == ["Bonjour tout", "le monde"]
@@ -225,7 +225,7 @@ def test_websocket_bridge_records_memory_doubt_only_after_turn_persistence(
 
     assert [event[0] for event in events] == ["persist", "doubt"]
     assert events[0][1:] == (
-        "creator", "Bonjour", "Bonjour", {"source": "gemini_live"}
+        "creator", "Bonjour", "Bonjour", {"source": "gemini_live", "defer_finalization": True}
     )
     assert events[1] == ("doubt", "creator", "Bonjour", "gemini_live")
 
@@ -279,7 +279,7 @@ def test_websocket_bridge_discards_interrupted_model_output_before_final_turn(
     ])
 
     assert calls["conversations"] == [
-        ("creator", "Explique-moi", "Réponse finale", {"source": "gemini_live"})
+        ("creator", "Explique-moi", "Réponse finale", {"source": "gemini_live", "defer_finalization": True})
     ]
     audio_streams = [
         item for item in client.sent if item.get("type") == "audio_stream"
@@ -713,7 +713,7 @@ def test_websocket_bridge_closes_instead_of_continuing_with_stale_brain_context(
 
     assert calls["learning"] == [("creator", "Bonjour")]
     assert calls["conversations"] == [
-        ("creator", "Bonjour", "", {"source": "gemini_live"})
+        ("creator", "Bonjour", "", {"source": "gemini_live", "defer_finalization": True})
     ]
     assert any(code == server.status.WS_1011_INTERNAL_ERROR for code, _ in client.closed)
     assert not any(item.get("type") == "turn_complete" for item in client.sent)

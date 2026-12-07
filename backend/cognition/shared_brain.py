@@ -12,7 +12,7 @@ import re
 import sqlite3
 import unicodedata
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 SNAPSHOT_VERSION = "35.0"
 DEFAULT_LIMIT = 8
@@ -756,6 +756,46 @@ def get_shared_brain_snapshot(
     data["snapshot_version"] = SNAPSHOT_VERSION
     return data
 
+
+
+def get_shared_brain_snapshot_with_retry(
+    connection_factory: Callable[[], Any],
+    user_id: str,
+    limit: int = DEFAULT_LIMIT,
+    query: str = "",
+) -> dict[str, Any]:
+    """Retry one read-only snapshot after a recognized remote transport loss.
+
+    The retry always opens a fresh connection and reruns the complete snapshot,
+    so no partial cognitive context is returned and no learning data is changed.
+    Schema, authentication, and SQL errors are deliberately not retried.
+    """
+    for attempt in range(2):
+        try:
+            with connection_factory() as db:
+                return get_shared_brain_snapshot(
+                    db, user_id, limit=limit, query=query
+                )
+        except Exception as exc:
+            message = str(exc).casefold()
+            transient_transport_failure = any(
+                marker in message
+                for marker in (
+                    "connection closed before message completed",
+                    "connection reset by peer",
+                    "connection aborted",
+                    "broken pipe",
+                    "temporarily unavailable",
+                )
+            )
+            if attempt or not transient_transport_failure:
+                raise
+            import logging
+            logging.getLogger("chappie").warning(
+                "[SHARED BRAIN] Coupure de transport pendant la lecture ; "
+                "nouvelle lecture complète sur une connexion fraîche."
+            )
+    raise RuntimeError("La lecture du cerveau partagé a échoué sans exception explicite.")
 
 def format_shared_brain_context(snapshot: dict[str, Any]) -> str:
     """Format a bounded context without cutting JSON records mid-way.

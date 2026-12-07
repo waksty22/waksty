@@ -8322,6 +8322,7 @@ async def websocket_endpoint(
                                     )
                                     raise
 
+                        live_turn_processing_started_at = time.monotonic()
                         live_learning = {"heard": [], "taught": []}
                         live_turn_persisted = False
                         live_turn_id: int | None = None
@@ -8357,8 +8358,15 @@ async def websocket_endpoint(
                                 )
                                 raise
 
+                        if live_response_started_at is not None:
+                            log.info(
+                                "[GEMINI LIVE TURN PHASE] phase=transcript_et_sensory_persistence_seconds=%.2f",
+                                time.monotonic() - live_turn_processing_started_at,
+                            )
+
                         lexical_gate_passed = False
                         if live_turn_state["user"] or assistant_text:
+                            live_learning_started_at = time.monotonic()
                             try:
                                 with db_connection() as teaching_db:
                                     live_learning = record_confirmed_turn_learning(
@@ -8381,8 +8389,14 @@ async def websocket_endpoint(
                             except Exception:
                                 log.exception("[APPRENTISSAGE PARTAGÉ] Échec d'enregistrement d'un enseignement Live")
                                 raise
+                            if live_response_started_at is not None:
+                                log.info(
+                                    "[GEMINI LIVE TURN PHASE] phase=apprentissage_confirme_seconds=%.2f",
+                                    time.monotonic() - live_learning_started_at,
+                                )
                             # Learn from the confirmed user transcript before evaluating speech.
                             # This allows same-turn imitation without promoting comprehension.
+                            live_gate_started_at = time.monotonic()
                             with db_connection() as language_db:
                                 repeatable_words = get_repeatable_words(language_db, user_id)
                             maturity = float(get_skills_summary(user_id).get("average_level", 0.0))
@@ -8393,7 +8407,13 @@ async def websocket_endpoint(
                                     if any(character.isalnum() for character in part)
                                 ) <= 1)
                             )
+                            if live_response_started_at is not None:
+                                log.info(
+                                    "[GEMINI LIVE TURN PHASE] phase=controle_vocabulaire_seconds=%.2f",
+                                    time.monotonic() - live_gate_started_at,
+                                )
 
+                            live_save_started_at = time.monotonic()
                             try:
                                 live_turn_id = save_conversation_turn(
                                     user_id,
@@ -8403,6 +8423,11 @@ async def websocket_endpoint(
                                     defer_finalization=True,
                                 )
                                 live_turn_persisted = live_turn_id is not None
+                                if live_response_started_at is not None:
+                                    log.info(
+                                        "[GEMINI LIVE TURN PHASE] phase=sauvegarde_conversation_seconds=%.2f",
+                                        time.monotonic() - live_save_started_at,
+                                    )
                                 log.info(
                                     "[V34] Tour Live enregistré dans le cerveau commun "
                                     "(utilisateur=%s, user_chars=%s, assistant_chars=%s, audio_chunks=%s)",

@@ -178,6 +178,50 @@ def live_bridge(monkeypatch):
     return run, calls, client
 
 
+def test_live_turn_gate_reuses_cached_vocabulary_and_merges_same_turn_learning(
+    live_bridge, monkeypatch
+):
+    run, _calls, _client = live_bridge
+    vocabulary_reads = []
+    maturity_reads = []
+    gate_inputs = []
+
+    def read_words(_db, _user):
+        vocabulary_reads.append("read")
+        return ["bonjour"]
+
+    def read_maturity(_user):
+        maturity_reads.append("read")
+        return {"average_level": 0}
+
+    def capture_gate(_text, allowed_words):
+        gate_inputs.append(set(allowed_words))
+        return True
+
+    monkeypatch.setattr(server, "get_repeatable_words", read_words)
+    monkeypatch.setattr(server, "get_skills_summary", read_maturity)
+    monkeypatch.setattr(server, "text_uses_only_allowed_words", capture_gate)
+    monkeypatch.setattr(
+        server,
+        "record_confirmed_turn_learning",
+        lambda _db, _user, _text: {
+            "heard": [{"word": "salut", "state": "heard"}],
+            "taught": [],
+        },
+    )
+
+    run([
+        {"serverContent": {"inputTranscription": {"text": "Salut"}}},
+        {"serverContent": {"outputTranscription": {"text": "Salut"}, "turnComplete": True}},
+    ])
+
+    # One vocabulary read at session setup and one post-release refresh;
+    # neither vocabulary nor maturity is fetched again in the response gate.
+    assert len(vocabulary_reads) == 2
+    assert len(maturity_reads) == 1
+    assert gate_inputs == [{"bonjour", "salut"}]
+
+
 def test_websocket_bridge_commits_cognitive_learning_once_after_merged_turn(live_bridge):
     run, calls, client = live_bridge
     provider = run([

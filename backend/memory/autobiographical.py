@@ -104,19 +104,26 @@ def _source_matches_event(
     )
 
 
+def _conversations_table_exists(db: sqlite3.Connection) -> bool:
+    """Check source-table availability once per complete recall operation."""
+    return db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations'"
+    ).fetchone() is not None
+
+
 def _matching_autobiographical_source_event_ids(
     db: sqlite3.Connection,
     user_id: str,
     items: list[dict[str, Any]],
+    source_table_exists: bool | None = None,
 ) -> set[int]:
     """Validate a page of matching episodes with one source-table query."""
     if not items:
         return set()
-    table = db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations'"
-    ).fetchone()
+    if source_table_exists is None:
+        source_table_exists = _conversations_table_exists(db)
     # Preserve compatibility with isolated callers that have no source table.
-    if table is None:
+    if not source_table_exists:
         return {int(item["id"]) for item in items}
     source_ids = list(dict.fromkeys(int(item["source_conversation_id"]) for item in items))
     placeholders = ",".join("?" for _ in source_ids)
@@ -564,6 +571,9 @@ def search_autobiographical_events(
     # Scan the complete autobiographical history in bounded keyset pages.
     # Keep only the best requested results in memory so recall remains usable
     # for very long-lived users without loading the entire journal at once.
+    # sqlite_master is remote metadata on Turso: resolve it once, not once
+    # for every 500-event page. Source-row validation remains unchanged.
+    source_table_exists = _conversations_table_exists(db)
     ranked: list[tuple[float, int, float, int, dict[str, Any]]] = []
     page_size = 500
     last_seen_id: int | None = None
@@ -630,7 +640,7 @@ def search_autobiographical_events(
         # Validate all lexical matches in this page together instead of issuing
         # one provenance SELECT per matching event.
         valid_source_event_ids = _matching_autobiographical_source_event_ids(
-            db, user_id, page_candidates
+            db, user_id, page_candidates, source_table_exists
         )
         for item in page_candidates:
             if int(item["id"]) not in valid_source_event_ids:
@@ -748,6 +758,8 @@ def find_related_autobiographical_events(
     if not source_terms:
         return []
 
+    # Reuse the metadata result across all keyset pages.
+    source_table_exists = _conversations_table_exists(db)
     candidates: list[tuple[float, float, int, dict[str, Any]]] = []
     page_size = 500
     last_seen_id: int | None = None
@@ -801,7 +813,7 @@ def find_related_autobiographical_events(
 
         # Batch provenance checks for lexical candidates in this history page.
         valid_source_event_ids = _matching_autobiographical_source_event_ids(
-            db, user_id, page_candidates
+            db, user_id, page_candidates, source_table_exists
         )
         for item in page_candidates:
             if int(item["id"]) not in valid_source_event_ids:

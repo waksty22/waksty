@@ -448,3 +448,29 @@ def test_user_identity_helper_rejects_oversized_identifier():
     from learning.perception_fusion import _require_user_id
     with pytest.raises(ValueError):
         _require_user_id("u" * 81)
+
+
+
+def test_temporal_fusion_uses_user_modality_and_time_expression_index(db):
+    plan = db.execute(
+        """EXPLAIN QUERY PLAN
+           SELECT observation_id, modality, content, source, created_at,
+                  metadata_json
+           FROM sensory_observations
+           WHERE user_id=? AND modality=?
+             AND julianday(created_at) BETWEEN julianday(?) - (1.0 / 86400.0)
+                                           AND julianday(?) + (1.0 / 86400.0)
+             AND observation_id<>?
+           ORDER BY julianday(created_at) DESC LIMIT 20""",
+        (
+            "creator", "audio",
+            "2026-12-08T14:30:00+00:00",
+            "2026-12-08T14:30:00+00:00",
+            "current-observation",
+        ),
+    ).fetchall()
+
+    details = " ".join(str(row[3]) for row in plan)
+    assert "idx_sensory_user_modality_time" in details
+    assert "julianday(created_at)" not in details
+    assert "USE TEMP B-TREE FOR ORDER BY" not in details

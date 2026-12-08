@@ -640,8 +640,6 @@ def search_autobiographical_events(
         # one provenance SELECT per matching event.
         if page_candidates and source_table_exists is None:
             source_table_exists = _conversations_table_exists(db)
-        if page_candidates and source_table_exists is None:
-            source_table_exists = _conversations_table_exists(db)
         valid_source_event_ids = _matching_autobiographical_source_event_ids(
             db, user_id, page_candidates, source_table_exists
         )
@@ -815,6 +813,8 @@ def find_related_autobiographical_events(
             page_candidates.append(item)
 
         # Batch provenance checks for lexical candidates in this history page.
+        if page_candidates and source_table_exists is None:
+            source_table_exists = _conversations_table_exists(db)
         valid_source_event_ids = _matching_autobiographical_source_event_ids(
             db, user_id, page_candidates, source_table_exists
         )

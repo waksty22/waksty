@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from backend.memory.autobiographical import search_autobiographical_events
+from memory.autobiographical import search_autobiographical_events
 
 
 class CountingConnection:
@@ -62,7 +62,7 @@ def test_autobiographical_search_checks_source_table_once_across_pages():
 
 
 def test_autobiographical_source_validation_keeps_missing_table_compatibility():
-    from backend.memory.autobiographical import (
+    from memory.autobiographical import (
         _matching_autobiographical_source_event_ids,
     )
 

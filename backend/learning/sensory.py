@@ -71,6 +71,11 @@ def init_sensory_tables(db: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_sensory_user_time
         ON sensory_observations(user_id, created_at DESC);
 
+        -- Bound cross-modal lookups to one user's matching modality and time
+        -- window instead of scanning every historical observation for that user.
+        CREATE INDEX IF NOT EXISTS idx_sensory_user_modality_time
+        ON sensory_observations(user_id, modality, julianday(created_at));
+
         CREATE TABLE IF NOT EXISTS word_visual_associations (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id TEXT NOT NULL,

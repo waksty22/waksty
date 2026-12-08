@@ -7747,6 +7747,7 @@ async def websocket_endpoint(
         "last_camera_mime_type": "image/jpeg",
         "last_camera_frame_at": 0.0,
         "repeatable_words": set(),
+        "maturity": 0.0,
         "brain_snapshot_fingerprint": "",
         "brain_refresh_version": 0,
         "executed_tool_calls": 0,
@@ -7776,12 +7777,18 @@ async def websocket_endpoint(
             )
             with db_connection() as language_db:
                 repeatable_words = sorted(get_repeatable_words(language_db, user_id))
+            # Maturity is stable during a Live session; cache it at setup so
+            # every turn does not need another remote skills-summary read.
+            live_maturity = float(
+                get_skills_summary(user_id).get("average_level", 0.0)
+            )
             live_context_ready_at = time.monotonic()
             log.info(
                 "[GEMINI LIVE TIMING] vocabulaire_et_cerveau_seconds=%.2f",
                 live_context_ready_at - live_identity_ready_at,
             )
             live_turn_state["repeatable_words"] = set(repeatable_words)
+            live_turn_state["maturity"] = live_maturity
             live_turn_state["brain_snapshot_fingerprint"] = json.dumps(
                 initial_brain_snapshot, ensure_ascii=False, sort_keys=True, default=str
             )
@@ -8422,9 +8429,26 @@ async def websocket_endpoint(
                             # Learn from the confirmed user transcript before evaluating speech.
                             # This allows same-turn imitation without promoting comprehension.
                             live_gate_started_at = time.monotonic()
-                            with db_connection() as language_db:
-                                repeatable_words = get_repeatable_words(language_db, user_id)
-                            maturity = float(get_skills_summary(user_id).get("average_level", 0.0))
+                            # The session snapshot is refreshed after each
+                            # released turn. Merge only words whose persisted
+                            # state is already repeatable, preserving same-turn
+                            # imitation without an extra Turso vocabulary read.
+                            repeatable_words = live_turn_state["repeatable_words"]
+                            for learned_word in (
+                                *live_learning.get("heard", []),
+                                *live_learning.get("taught", []),
+                            ):
+                                if (
+                                    isinstance(learned_word, dict)
+                                    and learned_word.get("state") in {
+                                        "heard", "imitated", "recognized",
+                                        "understood", "usable",
+                                    }
+                                    and isinstance(learned_word.get("word"), str)
+                                    and learned_word["word"].strip()
+                                ):
+                                    repeatable_words.add(learned_word["word"])
+                            maturity = live_turn_state["maturity"]
                             lexical_gate_passed = (
                                 text_uses_only_allowed_words(assistant_text, repeatable_words)
                                 and (maturity >= 3.0 or sum(

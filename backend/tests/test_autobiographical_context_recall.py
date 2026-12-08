@@ -13,7 +13,7 @@ def test_autobiographical_context_prioritizes_relevant_older_episodes(monkeypatc
     def fake_db_connection():
         yield object()
 
-    def fake_sync(_db, user_id):
+    def fake_sync(_db, user_id, **_kwargs):
         calls["sync_user"] = user_id
         return {"inserted": 0}
 
@@ -65,7 +65,7 @@ def test_autobiographical_context_without_query_uses_recent_only(monkeypatch):
         yield object()
 
     monkeypatch.setattr(server, "db_connection", fake_db_connection)
-    monkeypatch.setattr(server, "sync_autobiographical_events", lambda *_args: None)
+    monkeypatch.setattr(server, "sync_autobiographical_events", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         server, "list_autobiographical_events",
         lambda *_args, **_kwargs: [

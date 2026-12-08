@@ -3024,7 +3024,12 @@ def build_autobiographical_context(
 
     with db_connection() as autobio_db:
         autobio_sync_started_at = time.monotonic()
-        sync_autobiographical_events(autobio_db, user_id)
+        # Keep Live startup bounded: new turns are indexed synchronously when saved;
+        # older legacy history is backfilled in small batches across later sessions.
+        # This does not limit autobiographical search over already-indexed history.
+        sync_autobiographical_events(
+            autobio_db, user_id, limit=50, include_counts=False
+        )
         log.info(
             "[GEMINI LIVE AUTOBIO TIMING] phase=synchronisation_seconds=%.2f",
             time.monotonic() - autobio_sync_started_at,

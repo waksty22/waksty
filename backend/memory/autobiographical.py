@@ -307,14 +307,60 @@ def sync_autobiographical_events(
         # cumulé quadratique. Le rattrapage sans filtre conserve le balayage complet.
         link_filter = ""
         link_params: list[Any] = [user_id]
+        # Bound link reconstruction to assistant messages in this batch.
+        # A previous batch may already have indexed the matching user message;
+        # that is safe because the join below still validates the exact same turn.
         if conversation_ids is not None:
             target_ids = list(dict.fromkeys(validated_ids))
-            if not target_ids:
-                link_filter = " AND 0"
-            else:
-                placeholders = ",".join("?" for _ in target_ids)
-                link_filter = f" AND assistant_message.id IN ({placeholders})"
-                link_params.extend(target_ids)
+        else:
+            # Also repair missing links for episodes indexed by an earlier batch.
+            # Only select bounded, source-grounded assistant turns that have an
+            # adjacent indexed user turn; this avoids a full-history link sweep.
+            link_candidates = db.execute(
+                """
+                SELECT assistant_message.id
+                FROM conversations assistant_message
+                JOIN autobiographical_events assistant_event
+                  ON assistant_event.user_id=assistant_message.user_id
+                 AND assistant_event.source_conversation_id=assistant_message.id
+                 AND assistant_event.actor='assistant'
+                LEFT JOIN autobiographical_links existing_link
+                  ON existing_link.user_id=assistant_event.user_id
+                 AND existing_link.target_event_id=assistant_event.id
+                 AND existing_link.relation_type='same_dialogue_turn'
+                WHERE assistant_message.user_id=?
+                  AND assistant_message.role='assistant'
+                  AND existing_link.id IS NULL
+                  AND EXISTS (
+                      SELECT 1
+                      FROM conversations user_message
+                      JOIN autobiographical_events user_event
+                        ON user_event.user_id=user_message.user_id
+                       AND user_event.source_conversation_id=user_message.id
+                       AND user_event.actor='user'
+                      WHERE user_message.user_id=assistant_message.user_id
+                        AND user_message.role='user'
+                        AND user_message.id < assistant_message.id
+                        AND user_message.created_at=assistant_message.created_at
+                        AND NOT EXISTS (
+                            SELECT 1 FROM conversations between_turn
+                            WHERE between_turn.user_id=user_message.user_id
+                              AND between_turn.id > user_message.id
+                              AND between_turn.id < assistant_message.id
+                        )
+                  )
+                ORDER BY assistant_message.id ASC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
+            target_ids = list(dict.fromkeys(int(row["id"]) for row in link_candidates))
+        if not target_ids:
+            link_filter = " AND 0"
+        else:
+            placeholders = ",".join("?" for _ in target_ids)
+            link_filter = f" AND assistant_message.id IN ({placeholders})"
+            link_params.extend(target_ids)
 
         # Relie uniquement deux messages adjacents dans l'historique de CE
         # user. Les IDs de conversations sont globaux : un message d'un autre

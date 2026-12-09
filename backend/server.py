@@ -8488,22 +8488,10 @@ async def websocket_endpoint(
                                 log.exception("[V34] Échec d'enregistrement du tour Live")
                                 raise
 
-                            # A cognitive doubt trace belongs to a durable completed
-                            # turn. Persist it only after transcript, sensory evidence,
-                            # learning, and conversation storage have all succeeded.
-                            if confirmed_user_text:
-                                try:
-                                    record_memory_relevance_doubt_trace(
-                                        user_id,
-                                        confirmed_user_text,
-                                        channel="gemini_live",
-                                    )
-                                except Exception:
-                                    log.exception(
-                                        "[GEMINI LIVE] Échec d'évaluation du doute fondé sur la mémoire"
-                                    )
-
-                        # Release generated speech only after every persistence step succeeded.
+                        # Release generated speech after the durable source turn,
+                        # sensory evidence, and confirmed vocabulary learning are safe.
+                        # The optional memory-doubt retrieval is deliberately performed
+                        # after audio is sent so it cannot delay the user's first sound.
                         live_release_started_at = time.monotonic()
                         if lexical_gate_passed:
                             for audio_chunk in live_turn_state["audio"]:
@@ -8531,6 +8519,28 @@ async def websocket_endpoint(
                                 time.monotonic() - live_release_started_at,
                                 lexical_gate_passed,
                             )
+
+                        # Memory uncertainty review remains part of Chappie's
+                        # cognition, but must not hold back already-released speech.
+                        if confirmed_user_text:
+                            memory_doubt_started_at = time.monotonic()
+                            try:
+                                record_memory_relevance_doubt_trace(
+                                    user_id,
+                                    confirmed_user_text,
+                                    channel="gemini_live",
+                                )
+                            except Exception:
+                                log.exception(
+                                    "[GEMINI LIVE] Échec d'évaluation du doute fondé sur la mémoire"
+                                )
+                            finally:
+                                if live_response_started_at is not None:
+                                    log.info(
+                                        "[GEMINI LIVE TURN PHASE] phase=doute_memoire_apres_audio_seconds=%.2f",
+                                        time.monotonic() - memory_doubt_started_at,
+                                    )
+
                         live_turn_state["response_started_at"] = None
                         live_turn_state["first_output_at"] = None
                         live_turn_state["user"] = ""

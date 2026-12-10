@@ -260,31 +260,48 @@ def test_websocket_bridge_commits_cognitive_learning_once_after_merged_turn(live
     ), "Unchanged brain snapshots should not be resent."
 
 
-def test_websocket_bridge_records_memory_doubt_only_after_turn_persistence(
+def test_websocket_bridge_releases_audio_before_memory_doubt_retrieval(
     live_bridge, monkeypatch
 ):
-    run, _calls, _client = live_bridge
-    events = []
+    run, _calls, client = live_bridge
 
-    def record_turn(user, user_text, assistant_text, **kwargs):
-        events.append(("persist", user, user_text, assistant_text, kwargs))
+    def record_turn(_user, _user_text, _assistant_text, **_kwargs):
+        return 2
 
     def record_doubt(user, query, *, channel, relevant_memories=None):
-        events.append(("doubt", user, query, channel))
+        client.sent.append({
+            "type": "memory_doubt_recorded",
+            "user": user,
+            "query": query,
+            "channel": channel,
+        })
 
     monkeypatch.setattr(server, "save_conversation_turn", record_turn)
     monkeypatch.setattr(server, "record_memory_relevance_doubt_trace", record_doubt)
 
     run([
         {"serverContent": {"inputTranscription": {"text": "Bonjour"}}},
-        {"serverContent": {"outputTranscription": {"text": "Bonjour"}, "turnComplete": True}},
+        {"serverContent": {
+            "outputTranscription": {"text": "Bonjour"},
+            "modelTurn": {"parts": [{
+                "inlineData": {
+                    "data": "YXVkaW8=",
+                    "mimeType": "audio/pcm;rate=24000",
+                }
+            }]},
+            "turnComplete": True,
+        }},
     ])
 
-    assert [event[0] for event in events] == ["persist", "doubt"]
-    assert events[0][1:] == (
-        "creator", "Bonjour", "Bonjour", {"source": "gemini_live", "defer_finalization": True}
-    )
-    assert events[1] == ("doubt", "creator", "Bonjour", "gemini_live")
+    message_types = [item.get("type") for item in client.sent]
+    assert message_types.index("audio_stream") < message_types.index("memory_doubt_recorded")
+    doubt = next(item for item in client.sent if item.get("type") == "memory_doubt_recorded")
+    assert doubt == {
+        "type": "memory_doubt_recorded",
+        "user": "creator",
+        "query": "Bonjour",
+        "channel": "gemini_live",
+    }
 
 
 def test_websocket_bridge_never_promotes_disconnected_partial_transcript(live_bridge):

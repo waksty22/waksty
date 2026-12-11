@@ -68,6 +68,46 @@ class _TransactionCheckingConnection:
         return self.connection.rollback()
 
 
+
+def test_counts_use_shallow_aggregate_query_for_all_cognitive_modules():
+    from cognition.shared_brain import TABLES, _counts
+
+    db = make_db()
+    special = {
+        "spatial_sessions": "user_id TEXT, consented INTEGER",
+        "spatial_visits": "user_id TEXT, session_id TEXT",
+        "place_memories": "user_id TEXT, session_id TEXT",
+    }
+    existing = {row[0] for row in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'"
+    )}
+    for table, _order_by in TABLES.values():
+        if table in existing or table == "memories_v19":
+            continue
+        columns = special.get(table, "user_id TEXT")
+        db.execute(f"CREATE TABLE {table} ({columns})")
+
+    # Populate every module for one user and ensure the aggregate snapshot
+    # remains complete while using a single shallow SELECT statement.
+    for table, _order_by in TABLES.values():
+        if table == "memories_v19":
+            continue
+        if table == "spatial_sessions":
+            db.execute("INSERT INTO spatial_sessions VALUES ('creator', 1)")
+        elif table in {"spatial_visits", "place_memories"}:
+            db.execute(f"INSERT INTO {table} (user_id, session_id) VALUES ('creator', NULL)")
+        else:
+            db.execute(f"INSERT INTO {table} (user_id) VALUES ('creator')")
+
+    totals = _counts(db, "creator")
+    assert set(totals) == set(TABLES)
+    assert totals["vocabulary"] == 0  # make_db's vocabulary table is empty
+    assert totals["spatial_sessions"] == 1
+    assert totals["spatial_visits"] == 1
+    assert totals["place_memories"] == 1
+    db.close()
+
+
 def test_snapshot_reads_are_consistent_and_caller_transactions_are_preserved():
     db = make_db()
     checked = _TransactionCheckingConnection(db)

@@ -74,7 +74,7 @@ def test_counts_use_shallow_aggregate_query_for_all_cognitive_modules():
 
     db = make_db()
     special = {
-        "spatial_sessions": "user_id TEXT, consented INTEGER",
+        "spatial_sessions": "session_id TEXT, user_id TEXT, consented INTEGER",
         "spatial_visits": "user_id TEXT, session_id TEXT",
         "place_memories": "user_id TEXT, session_id TEXT",
     }
@@ -93,9 +93,9 @@ def test_counts_use_shallow_aggregate_query_for_all_cognitive_modules():
         if table == "memories_v19":
             continue
         if table == "spatial_sessions":
-            db.execute("INSERT INTO spatial_sessions VALUES ('creator', 1)")
+            db.execute("INSERT INTO spatial_sessions VALUES ('session-1', 'creator', 1)")
         elif table in {"spatial_visits", "place_memories"}:
-            db.execute(f"INSERT INTO {table} (user_id, session_id) VALUES ('creator', NULL)")
+            db.execute("INSERT INTO spatial_visits (user_id, session_id) VALUES ('creator', 'session-1')") if table == "spatial_visits" else db.execute("INSERT INTO place_memories (user_id, session_id) VALUES ('creator', NULL)")
         else:
             db.execute(f"INSERT INTO {table} (user_id) VALUES ('creator')")
 

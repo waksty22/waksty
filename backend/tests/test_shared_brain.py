@@ -103,7 +103,7 @@ def test_counts_use_shallow_aggregate_query_for_all_cognitive_modules():
 
     totals = _counts(db, "creator")
     assert set(totals) == set(TABLES)
-    assert totals["vocabulary"] == 0  # make_db's vocabulary table is empty
+    assert totals["vocabulary"] == 1  # the populated personal_vocabulary table is counted
     assert totals["spatial_sessions"] == 1
     assert totals["spatial_visits"] == 1
     assert totals["place_memories"] == 1
@@ -1638,7 +1638,7 @@ def test_snapshot_batches_module_totals_into_one_aggregate_query():
     snapshot = get_shared_brain_snapshot(checked, "creator")
 
     assert len(checked.aggregate_queries) == 1
-    assert "UNION ALL" in checked.aggregate_queries[0]
+    assert "UNION ALL" not in checked.aggregate_queries[0]
     assert snapshot["statistics"]["totals"]["vocabulary"] == 1
     # V19 is optional; the legacy memories table remains the count source.
     assert snapshot["statistics"]["totals"]["memories"] == 1

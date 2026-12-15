@@ -6,6 +6,7 @@ import json
 import sqlite3
 from typing import Any
 
+from storage.learning_transaction import learning_transaction
 from .perception_fusion import observation_digest, observation_session
 from .sensory import _load_strict_metadata
 from world.world_model import (
@@ -82,11 +83,13 @@ def promote_confirmed_perception_fusion(
     if isinstance(existing_promotion, dict) and existing_promotion.get("promoted") is True:
         raise ValueError("Ce rapprochement a déjà été transformé en apprentissage.")
 
+    if "semantic_promotion" in stored_evidence:
+        raise ValueError("La preuve de transformation existante est invalide.")
+
     original_evidence_json = candidate["evidence_json"]
     object_id = _stable_entity_id(user_id, "object", object_label.casefold())
-    db.execute("SAVEPOINT perception_fusion_promotion")
-    try:
-        # Read both originals inside the write savepoint. Recheck legacy
+    with learning_transaction(db):
+        # Read both originals inside the transaction. Recheck legacy
         # excerpts and the complete source digest when recorded by newer builds.
         observations = db.execute(
             """SELECT observation_id, modality, content, source, confidence, metadata_json, created_at
@@ -162,7 +165,7 @@ def promote_confirmed_perception_fusion(
         )
         # Compare-and-swap the candidate record. If another request promoted
         # or relabelled it after our initial read, roll back every entity and
-        # relation written in this savepoint instead of leaving orphaned facts.
+        # relation written in this transaction instead of leaving orphaned facts.
         finalized = db.execute(
             """UPDATE perception_fusion_candidates SET evidence_json=?
                WHERE id=? AND user_id=? AND status='confirmed'
@@ -174,11 +177,6 @@ def promote_confirmed_perception_fusion(
             raise ValueError(
                 "Ce rapprochement a été transformé ou modifié entre-temps ; recharge son état."
             )
-        db.execute("RELEASE SAVEPOINT perception_fusion_promotion")
-    except Exception:
-        db.execute("ROLLBACK TO SAVEPOINT perception_fusion_promotion")
-        db.execute("RELEASE SAVEPOINT perception_fusion_promotion")
-        raise
 
     return {
         "candidate_id": candidate_id,

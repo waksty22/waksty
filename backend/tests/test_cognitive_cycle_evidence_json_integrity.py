@@ -214,3 +214,49 @@ def test_corrupt_cycle_cannot_advance_or_fail(corruption):
         assert db.execute("SELECT COUNT(*) FROM cognitive_cycle_events WHERE run_id=?", (run["id"],)).fetchone()[0] == 0
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("corruption", ["missing_event", "invalid_evidence", "wrong_event_stage"])
+def test_advance_refuses_corrupt_prior_journal_without_mutation(corruption):
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        init_cognitive_cycle_tables(db)
+        run = begin_cognitive_cycle(db, "owner", f"prior-journal-{corruption}")
+        advance_cognitive_cycle(db, "owner", run["id"], "perception", {"source": "observed"})
+        if corruption == "missing_event":
+            db.execute("DELETE FROM cognitive_cycle_events WHERE run_id=?", (run["id"],))
+        elif corruption == "invalid_evidence":
+            db.execute(
+                "UPDATE cognitive_cycle_events SET evidence_json=? WHERE run_id=?",
+                ('{"source":"one","source":"two"}', run["id"]),
+            )
+        else:
+            db.execute(
+                "UPDATE cognitive_cycle_events SET stage='decision' WHERE run_id=?",
+                (run["id"],),
+            )
+        before_run = dict(db.execute(
+            "SELECT * FROM cognitive_cycle_runs WHERE id=?", (run["id"],)
+        ).fetchone())
+        before_events = [
+            tuple(row) for row in db.execute(
+                "SELECT id,stage,evidence_json FROM cognitive_cycle_events WHERE run_id=?",
+                (run["id"],),
+            ).fetchall()
+        ]
+        with pytest.raises(ValueError):
+            advance_cognitive_cycle(
+                db, "owner", run["id"], "memory", {"source": "observed"}
+            )
+        assert dict(db.execute(
+            "SELECT * FROM cognitive_cycle_runs WHERE id=?", (run["id"],)
+        ).fetchone()) == before_run
+        assert [
+            tuple(row) for row in db.execute(
+                "SELECT id,stage,evidence_json FROM cognitive_cycle_events WHERE run_id=?",
+                (run["id"],),
+            ).fetchall()
+        ] == before_events
+    finally:
+        db.close()

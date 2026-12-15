@@ -189,3 +189,31 @@ def test_decision_history_reports_invalid_json_without_fabricating_empty_lists(
         (decision["id"],),
     ).fetchone()[field]
     assert stored == raw_value
+
+
+@pytest.mark.parametrize("invalid", [True, 1.0, "1", 2**63])
+def test_decision_id_alias_never_evaluates_another_record(development_db, invalid):
+    record_decision(development_db, "creator", "Question", ["A"])
+    before = development_db.total_changes
+    with pytest.raises(ValueError):
+        evaluate_decision(development_db, "creator", invalid, "Résultat")
+    assert development_db.total_changes == before
+
+
+@pytest.mark.parametrize("options", ['"AB"', '{"A": true}', '[null, "A"]', '[]'])
+def test_invalid_options_cannot_authorize_a_revision(development_db, options):
+    decision = record_decision(development_db, "creator", "Question", ["B"])
+    development_db.execute("UPDATE decision_journal SET options_json=?", (options,))
+    before = development_db.total_changes
+    with pytest.raises(ValueError):
+        evaluate_decision(development_db, "creator", decision["id"], "Résultat", "A")
+    assert development_db.total_changes == before
+
+
+def test_decision_requires_text_and_a_real_change_for_revision(development_db):
+    decision = record_decision(development_db, "creator", "Question", ["A"], "A")
+    with pytest.raises(ValueError):
+        evaluate_decision(development_db, "creator", decision["id"], {"outcome": "fake"})
+    result = evaluate_decision(development_db, "creator", decision["id"], "Résultat", "  ")
+    assert result["status"] == "evaluated"
+    assert result["chosen_option"] == "A"

@@ -171,6 +171,10 @@ def evaluate_decision(
     db, user_id: str, decision_id: int, outcome: str,
     revised_choice: str = "",
 ) -> dict[str, Any]:
+    if type(decision_id) is not int or not 1 <= decision_id < 2**63:
+        raise ValueError("Identifiant de décision invalide.")
+    if not isinstance(outcome, str) or not isinstance(revised_choice, str):
+        raise ValueError("Le résultat et le choix révisé doivent être du texte.")
     row = db.execute(
         "SELECT * FROM decision_journal WHERE id=? AND user_id=?",
         (int(decision_id), user_id),
@@ -185,15 +189,19 @@ def evaluate_decision(
     outcome = _text(outcome, 3000)
     if not outcome:
         raise ValueError("Le résultat observé est obligatoire.")
-    choice = _text(revised_choice, 500) or row["chosen_option"]
-    if choice:
-        try:
-            options = json.loads(row["options_json"])
-        except (ValueError, TypeError):
-            options = []
-        if choice not in options:
-            raise ValueError("Le choix révisé doit figurer parmi les options.")
-    status = "revised" if revised_choice else "evaluated"
+    revised_choice = revised_choice.strip()
+    choice = revised_choice or row["chosen_option"]
+    try:
+        options = json.loads(row["options_json"])
+    except (ValueError, TypeError, RecursionError):
+        options = None
+    if not isinstance(options, list) or not options or not all(
+        isinstance(option, str) and option.strip() for option in options
+    ):
+        raise ValueError("Options de décision invalides.")
+    if choice and choice not in options:
+        raise ValueError("Le choix révisé doit figurer parmi les options.")
+    status = "revised" if revised_choice and revised_choice != row["chosen_option"] else "evaluated"
     now = _now()
     cursor = db.execute(
         """UPDATE decision_journal SET outcome=?, chosen_option=?,

@@ -85,3 +85,20 @@ def test_corrupt_cycle_journal_cannot_be_reused(corruption):
             )
     finally:
         db.close()
+
+
+def test_complete_seven_stage_cycle_remains_readable_and_idempotent():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        init_cognitive_cycle_tables(db)
+        evidence = {stage: {"source": stage} for stage in CYCLE_STAGES}
+        first = record_completed_cognitive_cycle(db, "owner", "complete-journal", evidence)
+        assert first["status"] == "completed"
+        journal = get_cognitive_cycle(db, "owner", first["id"])
+        assert [event["stage"] for event in journal["events"]] == list(CYCLE_STAGES)
+        replay = record_completed_cognitive_cycle(db, "owner", "complete-journal", evidence)
+        assert replay["id"] == first["id"]
+        assert len(get_cognitive_cycle(db, "owner", first["id"])["events"]) == 7
+    finally:
+        db.close()

@@ -2,6 +2,7 @@
 
 import { initWebSocket } from './websocket.js';
 import { playTextToSpeech, initSpeechRecognition, initLiveAudioStream, playAudioChunk, interruptAudioPlayback } from './audio.js';
+import { correctDefinition } from './vocabulary.js';
 import { apiCall } from './api.js';
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -75,6 +76,21 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
+    window.correctVocabulary = async function() {
+        const fields = {
+            word: document.getElementById('teachWord').value.trim(),
+            meaning: document.getElementById('teachMeaning').value.trim(),
+            evidence: document.getElementById('teachEvidence').value.trim()
+        };
+        try {
+            const changed = await correctDefinition(fields, message => window.confirm(message),
+                (url, options) => apiCall(url, {
+                    ...options, headers: { 'Authorization': 'Bearer ' + getToken() }
+                }));
+            if (changed) await window.loadVocabulary();
+        } catch (error) { alert(error.message); }
+    };
+
     window.teachVocabulary = async function() {
         const word = document.getElementById('teachWord')?.value?.trim();
         const state = document.getElementById('teachState')?.value || 'heard';
@@ -82,6 +98,9 @@ document.addEventListener("DOMContentLoaded", () => {
         const evidence = document.getElementById('teachEvidence')?.value?.trim() || '';
         const token = getToken();
         if (!word) return alert('Saisis un mot à enseigner.');
+        if (state === 'heard' && meaning) {
+            return alert('Laisse la signification vide pour une simple exposition.');
+        }
         if (state !== 'heard' && evidence.length < 20) {
             return alert('Décris une preuve concrète (20 caractères minimum) avant de valider cette étape.');
         }

@@ -279,3 +279,37 @@ def test_chat_rejects_ambiguous_or_non_creator_vocabulary_corrections(
     assert language_api_db.execute(
         "SELECT COUNT(*) FROM personal_vocabulary_history"
     ).fetchone()[0] == 0
+
+
+def test_heard_api_records_exposure_without_changing_definition_or_proof(language_api_db):
+    from learning.language import record_explicit_word_teaching
+
+    original, = record_explicit_word_teaching(
+        language_api_db, "creator", "Le mot coq signifie un oiseau domestique."
+    )
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(server.api_teach_vocabulary(
+            payload("coq", "heard", meaning="un fruit"), auth="creator"
+        ))
+    assert exc.value.status_code == 422
+    response = asyncio.run(server.api_teach_vocabulary(
+        payload("coq", "heard", evidence="Autre exposition"), auth="creator"
+    ))
+    assert response["word"]["exposure_count"] == 2
+    for field in ("state", "meaning", "evidence"):
+        assert response["word"][field] == original[field]
+
+
+def test_approved_progression_cannot_bypass_explicit_correction(language_api_db):
+    from learning.language import record_explicit_word_teaching
+
+    original, = record_explicit_word_teaching(
+        language_api_db, "creator", "Le mot coq signifie un oiseau domestique."
+    )
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(server.api_teach_vocabulary(
+            payload("coq", "imitated", meaning="un autre sens", supervisor_approved=True,
+                    evidence="Le mot a été répété devant le créateur."), auth="creator"
+        ))
+    assert exc.value.status_code == 422
+    assert dict(language_api_db.execute("SELECT * FROM personal_vocabulary").fetchone()) == original

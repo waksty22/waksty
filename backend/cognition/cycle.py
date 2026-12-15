@@ -102,8 +102,19 @@ def _parse_persisted_evidence(raw: Any) -> dict[str, Any]:
     def reject_constant(value: str) -> None:
         raise ValueError(f"Non-standard JSON constant: {value}")
 
+    def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate evidence JSON key.")
+            result[key] = value
+        return result
+
     try:
-        parsed = json.loads(raw, parse_constant=reject_constant)
+        parsed = json.loads(
+            raw, parse_constant=reject_constant,
+            object_pairs_hook=reject_duplicate_keys,
+        )
         # Reuse the write-side validator: persisted evidence must remain a
         # bounded, non-empty object with finite numbers and valid Unicode.
         _json_object(parsed)

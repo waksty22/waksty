@@ -46,3 +46,17 @@ def test_memory_relevance_returns_unknown_when_all_confidences_are_invalid():
         {"confidence": float("nan")},
         {},
     ]) is None
+
+
+def test_custom_low_threshold_does_not_report_contradictory_doubt():
+    result = evaluate_decision_doubt(0.3, threshold=0.2)
+    assert result["requires_doubt"] is False
+    assert result["doubt_level"] == "low"
+
+
+def test_unknown_memory_confidence_is_not_hidden_by_high_confidence():
+    result = evaluate_memory_relevance_doubt([{"confidence": 0.95}, {}])
+    assert result["confidence"] == 0.95
+    assert result["unknown_confidence_count"] == 1
+    assert result["requires_doubt"] is True
+    assert result["doubt_level"] == "moderate"

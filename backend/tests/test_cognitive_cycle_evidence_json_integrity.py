@@ -167,3 +167,26 @@ def test_failed_cycle_before_first_stage_is_valid():
         assert result["events"] == []
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("status", ["running", "completed"])
+def test_nonfailed_cycle_rejects_stale_failure_metadata(status):
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        init_cognitive_cycle_tables(db)
+        run = begin_cognitive_cycle(db, "owner", f"stale-failure-{status}")
+        if status == "completed":
+            record_completed_cognitive_cycle(
+                db, "owner", f"stale-failure-{status}",
+                {stage: {"source": stage} for stage in CYCLE_STAGES},
+            )
+        db.execute(
+            "UPDATE cognitive_cycle_runs SET failure_stage='perception', "
+            "failure_reason='old failure' WHERE id=?",
+            (run["id"],),
+        )
+        with pytest.raises(ValueError, match="unexpected failure metadata"):
+            get_cognitive_cycle(db, "owner", run["id"])
+    finally:
+        db.close()

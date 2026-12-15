@@ -6,6 +6,8 @@ from cognition.cycle import (
     get_cognitive_cycle,
     init_cognitive_cycle_tables,
     advance_cognitive_cycle,
+    record_completed_cognitive_cycle,
+    CYCLE_STAGES,
 )
 
 
@@ -47,5 +49,39 @@ def test_valid_nested_cycle_evidence_roundtrips():
         assert result["events"][0]["evidence"] == {
             "source": "confirmed", "nested": {"status": "observed"}
         }
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("corruption", ["wrong_stage", "wrong_cursor", "premature_completion"])
+def test_corrupt_cycle_journal_cannot_be_reused(corruption):
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        init_cognitive_cycle_tables(db)
+        run = begin_cognitive_cycle(db, "owner", "corrupt-journal")
+        advance_cognitive_cycle(db, "owner", run["id"], "perception", {"source": "confirmed"})
+        if corruption == "wrong_stage":
+            db.execute(
+                "UPDATE cognitive_cycle_events SET stage='decision' WHERE run_id=?",
+                (run["id"],),
+            )
+        elif corruption == "wrong_cursor":
+            db.execute(
+                "UPDATE cognitive_cycle_runs SET current_stage='reasoning' WHERE id=?",
+                (run["id"],),
+            )
+        else:
+            db.execute(
+                "UPDATE cognitive_cycle_runs SET status='completed' WHERE id=?",
+                (run["id"],),
+            )
+        with pytest.raises(ValueError, match="(sequence|cursor|missing stage evidence)"):
+            get_cognitive_cycle(db, "owner", run["id"])
+        with pytest.raises(ValueError, match="(sequence|cursor|missing stage evidence)"):
+            record_completed_cognitive_cycle(
+                db, "owner", "corrupt-journal",
+                {stage: {"source": "confirmed"} for stage in CYCLE_STAGES},
+            )
     finally:
         db.close()

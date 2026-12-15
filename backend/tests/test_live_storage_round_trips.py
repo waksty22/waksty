@@ -181,7 +181,7 @@ def test_large_targeted_sync_obeys_remote_parameter_limit_and_global_order():
 def test_native_libsql_multi_page_recall_after_restart_and_source_edit(tmp_path):
     import libsql
     from contextlib import closing
-    from memory.autobiographical import search_autobiographical_events
+    from memory.autobiographical import search_autobiographical_events, find_related_autobiographical_events
     from memory.knowledge_acquisition import retrieve_acquired_knowledge
 
     class CountingAdapter(LibSQLConnectionAdapter):
@@ -206,7 +206,7 @@ def test_native_libsql_multi_page_recall_after_restart_and_source_edit(tmp_path)
         )
         INSERT INTO conversations
         SELECT id, 'creator', 'user',
-               CASE WHEN id=1 THEN 'horloge ancienne' ELSE 'journal '||id END,
+               CASE WHEN id=1 THEN 'horloge ancienne' ELSE 'journal voyage '||printf('%04d',id) END,
                '2026-01-01' FROM seq""")
         db.commit()
         for start in range(1, 6101, 2000):
@@ -235,11 +235,22 @@ def test_native_libsql_multi_page_recall_after_restart_and_source_edit(tmp_path)
         assert db.calls <= 7
         assert 10 <= db.source_ids_requested <= 20
 
+        anchor = hits[0]["id"]
+        db.calls = db.source_ids_requested = 0
+        related = find_related_autobiographical_events(db, "creator", anchor)
+        assert [hit["source_conversation_id"] for hit in related] == list(range(6099, 6094, -1))
+        assert all(hit["relation_status"] == "candidate_only" for hit in related)
+        assert db.calls <= 8
+        assert 5 <= db.source_ids_requested <= 10
+
         # Whole invalid batches must not hide a lower-ranked genuine match.
         db.execute("UPDATE conversations SET content='changed' WHERE id > 5200")
         db.commit()
         hits = search_autobiographical_events(db, "creator", "journal")
         assert [hit["source_conversation_id"] for hit in hits] == list(range(5200, 5190, -1))
+        assert find_related_autobiographical_events(db, "creator", anchor) == []
+        related = find_related_autobiographical_events(db, "creator", hits[0]["id"])
+        assert [hit["source_conversation_id"] for hit in related] == list(range(5199, 5194, -1))
         # A stronger match on the oldest page still displaces a recent result.
         db.execute("UPDATE autobiographical_events SET importance=5 WHERE source_conversation_id=2")
         db.commit()

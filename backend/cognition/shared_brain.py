@@ -14,6 +14,7 @@ import unicodedata
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
+from cognition.skill_evidence import assessment_status, decode_assessment_details
 from memory.autobiographical import _source_provenance_filter
 
 SNAPSHOT_VERSION = "35.0"
@@ -530,7 +531,15 @@ def _rows(
             raise
     decoded_rows: list[dict[str, Any]] = []
     for raw_row in rows:
-        item = _decode_json_fields(dict(raw_row))
+        item = dict(raw_row)
+        if table == "competency_tests":
+            # Never pass through permissive JSON decoding before checking the proof.
+            item["details"] = decode_assessment_details(item.get("details"))
+            item["assessment_status"] = assessment_status(
+                item["details"], item.get("passed"), item.get("score")
+            )
+        else:
+            item = _decode_json_fields(item)
         if table == "memories_v19":
             # Legacy fallback schemas may omit newer provenance columns, but
             # present fields must still have trustworthy primitive types.
@@ -876,7 +885,7 @@ def format_shared_brain_context(snapshot: dict[str, Any]) -> str:
         ("autobiographical_events", "ÉPISODES AUTOBIOGRAPHIQUES SOURCÉS"),
         ("memories", "SOUVENIRS ÉPISODIQUES — conserver source/confiance"),
         ("skills", "COMPÉTENCES ENREGISTRÉES — les XP hérités ne valident pas une maîtrise"),
-        ("competency_tests", "ÉVALUATIONS DE COMPÉTENCES — progression avec preuve supervisée"),
+        ("competency_tests", "ÉVALUATIONS DE COMPÉTENCES — seul supervised_skill_validated atteste une réussite supervisée"),
         ("decision_journal", "DÉCISIONS ET RÉSULTATS"),
         ("metacognitive_reviews", "AUTO-ÉVALUATIONS — recommandations hypothétiques, jamais des preuves de justesse"),
         ("preference_evidence", "PRÉFÉRENCES EXPLICITEMENT DOCUMENTÉES"),

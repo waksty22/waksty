@@ -154,3 +154,48 @@ def test_assessment_retrieval_rejects_non_strict_or_deep_json_details(details):
     assert result["items"][0]["status"] == "assessment_provenance_unconfirmed"
     assert result["items"][0].get("validated") is not True
     db.close()
+
+
+@pytest.mark.parametrize(("extra", "proof", "expected"), [
+    ('"supervisor_approved":false,', '"Résultat vérifié par le superviseur."', "assessment_provenance_unconfirmed"),
+    ('"source":"model_generated",', '"Résultat vérifié par le superviseur."', "assessment_provenance_unconfirmed"),
+    ('"nested":{"key":1,"key":2},', '"Résultat vérifié par le superviseur."', "assessment_provenance_unconfirmed"),
+    ('"goal_id":1e999,', '"Résultat vérifié par le superviseur."', "assessment_provenance_unconfirmed"),
+    ('"extra":"\\ud800",', '"Résultat vérifié par le superviseur."', "assessment_provenance_unconfirmed"),
+    ('', '""', "supervised_assessment_not_validated"),
+    ('', '"oui"', "supervised_assessment_not_validated"),
+    ('', '["approbation"]', "supervised_assessment_not_validated"),
+    ('', '"Résultat vérifié par le superviseur."', "supervised_skill_validated"),
+])
+def test_same_proof_status_after_restart_in_recall_profile_and_shared_context(
+    tmp_path, extra, proof, expected,
+):
+    import json
+    from contextlib import closing
+    from cognition.shared_brain import get_shared_brain_snapshot, format_shared_brain_context
+    from cognition.skill_evidence import build_validated_skill_data
+
+    path = tmp_path / "assessment.db"
+    raw = ('{' + extra + '"source":"supervised_assessment","supervisor_approved":true,'
+           '"evidence":' + proof + '}')
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("""CREATE TABLE competency_tests (
+            id INTEGER PRIMARY KEY, user_id TEXT, test_name TEXT, passed INTEGER,
+            score REAL, details TEXT, tested_at TEXT)""")
+        db.execute("""INSERT INTO competency_tests VALUES
+            (1, 'creator', 'mots:vocabulaire', 1, 95, ?, '2026-01-08')""", (raw,))
+        db.commit()
+    with closing(sqlite3.connect(path)) as db:
+        db.row_factory = sqlite3.Row
+        before = db.total_changes
+        result = retrieve_acquired_knowledge(db, "creator")
+        assert result["items"][0]["status"] == expected
+        snapshot = get_shared_brain_snapshot(db, "creator")
+        assert snapshot["competency_tests"][0]["assessment_status"] == expected
+        assert expected in format_shared_brain_context(snapshot)
+        json.dumps([snapshot, result], allow_nan=False, ensure_ascii=False).encode("utf-8")
+        raw_row = dict(db.execute("SELECT * FROM competency_tests").fetchone())
+        for row in (raw_row, snapshot["competency_tests"][0]):
+            assert build_validated_skill_data([row])[1] == int(expected == "supervised_skill_validated")
+        assert db.total_changes == before
+        assert raw_row["details"] == raw

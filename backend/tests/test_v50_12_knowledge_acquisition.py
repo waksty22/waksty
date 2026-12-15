@@ -435,7 +435,8 @@ def test_malformed_assessment_labels_and_evidence_are_not_stringified():
     ]
     assert all(item.get("skill") != "b'binary-skill-name'" for item in items)
     vision = next(item for item in items if item.get("skill") == "tete:vision")
-    assert vision["status"] == "supervised_skill_validated"
+    # A passing score alone cannot turn an object into a textual proof.
+    assert vision["status"] == "supervised_assessment_not_validated"
     assert "123456" not in vision["content"]
     assert "not human proof" not in vision["content"]
     assert vision["content"] == "Compétence évaluée : tete:vision"

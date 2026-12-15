@@ -29,7 +29,7 @@ def _validated_user_id(value: Any) -> str:
 
 
 def _validated_integer(value: Any, field: str, minimum: int = 1) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+    if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value < 2**63:
         raise ValueError(f"{field} doit être un entier supérieur ou égal à {minimum}.")
     return value
 
@@ -76,14 +76,13 @@ def _is_valid_autobiographical_event(item: dict[str, Any]) -> bool:
 
 
 def _source_matches_event(
-    db: sqlite3.Connection, user_id: str, item: dict[str, Any]
+    db: sqlite3.Connection, user_id: str, item: dict[str, Any],
+    source_table_exists: bool | None = None,
 ) -> bool:
     """Verify that a copied episode still matches its same-user source message."""
-    table = db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations'"
-    ).fetchone()
-    # Lightweight unit callers may exercise this module without the source table.
-    if table is None:
+    if source_table_exists is None:
+        source_table_exists = _conversations_table_exists(db)
+    if not source_table_exists:
         return True
     source = db.execute(
         """
@@ -610,6 +609,41 @@ _SEARCH_STOPWORDS = {
 }
 
 
+# Both ranking keys end in the unique event ID. The heap never compares dictionaries.
+_RankedEpisode = tuple[tuple[float, ...], dict[str, Any]]
+
+
+def _merge_verified_page(
+    db: sqlite3.Connection, user_id: str, page_candidates: list[_RankedEpisode],
+    ranked: list[_RankedEpisode], limit: int, source_table_exists: bool | None,
+) -> bool | None:
+    # Only verified episodes can set the cutoff. Check the strongest
+    # candidates first, widening batches if sources are missing or edited.
+    # A lower-ranked candidate on this page cannot beat a full heap,
+    # but a stronger episode on an older page still can.
+    page_candidates.sort(key=lambda pair: pair[0], reverse=True)
+    if page_candidates and source_table_exists is None:
+        source_table_exists = _conversations_table_exists(db)
+    offset = 0
+    while offset < len(page_candidates):
+        if len(ranked) == limit and page_candidates[offset][0] <= ranked[0][0]:
+            break
+        batch_size = 2 * limit if offset == 0 else 400
+        batch = page_candidates[offset:offset + batch_size]
+        offset += len(batch)
+        valid_ids = _matching_autobiographical_source_event_ids(
+            db, user_id, [item for _, item in batch], source_table_exists
+        )
+        for key, item in batch:
+            if item["id"] not in valid_ids:
+                continue
+            if len(ranked) < limit:
+                heapq.heappush(ranked, (key, item))
+            elif key > ranked[0][0]:
+                heapq.heapreplace(ranked, (key, item))
+    return source_table_exists
+
+
 def search_autobiographical_events(
     db: sqlite3.Connection,
     user_id: str,
@@ -643,7 +677,7 @@ def search_autobiographical_events(
     # for very long-lived users without loading the entire journal at once.
     # Resolve remote table metadata lazily, once only if a page has matches.
     source_table_exists: bool | None = None
-    ranked: list[tuple[float, int, float, int, dict[str, Any]]] = []
+    ranked: list[_RankedEpisode] = []
     # Larger bounded pages reduce remote Turso round-trips for long histories.
     # Ranking still considers every episode, including the oldest ones.
     page_size = 2000
@@ -675,7 +709,7 @@ def search_autobiographical_events(
             ).fetchall()
         if not rows:
             break
-        page_candidates: list[tuple[tuple[float, int, float, int], dict[str, Any]]] = []
+        page_candidates: list[_RankedEpisode] = []
         for row in rows:
             item = dict(row)
             if not _is_valid_autobiographical_event(item):
@@ -696,7 +730,7 @@ def search_autobiographical_events(
             # Relevance dominates importance: an unrelated important episode cannot win.
             score = coverage * 4.0 + phrase_bonus + importance * 0.04
             key = (score, importance, _timestamp_sort_key(item["happened_at"]), item["id"])
-            if len(ranked) == limit and key <= ranked[0][:4]:
+            if len(ranked) == limit and key <= ranked[0][0]:
                 continue
             item["relevance_score"] = round(score, 4)
             item["matched_terms"] = [
@@ -705,36 +739,15 @@ def search_autobiographical_events(
             item["dialogue_context"] = False
             page_candidates.append((key, item))
 
-        # Only verified episodes can set the cutoff. Check the strongest
-        # candidates first, widening batches if sources are missing or edited.
-        # A lower-ranked candidate on this page cannot beat a full heap,
-        # but a stronger episode on an older page still can.
-        page_candidates.sort(key=lambda pair: pair[0], reverse=True)
-        if page_candidates and source_table_exists is None:
-            source_table_exists = _conversations_table_exists(db)
-        offset = 0
-        while offset < len(page_candidates):
-            if len(ranked) == limit and page_candidates[offset][0] <= ranked[0][:4]:
-                break
-            batch_size = 2 * limit if offset == 0 else 400
-            batch = page_candidates[offset:offset + batch_size]
-            offset += len(batch)
-            valid_ids = _matching_autobiographical_source_event_ids(
-                db, user_id, [item for _, item in batch], source_table_exists
-            )
-            for key, item in batch:
-                if item["id"] not in valid_ids:
-                    continue
-                if len(ranked) < limit:
-                    heapq.heappush(ranked, (*key, item))
-                elif key > ranked[0][:4]:
-                    heapq.heapreplace(ranked, (*key, item))
+        source_table_exists = _merge_verified_page(
+            db, user_id, page_candidates, ranked, limit, source_table_exists
+        )
         if len(rows) < page_size:
             break
         last_seen_id = int(rows[-1]["id"])
 
-    ranked.sort(key=lambda rank: rank[:4], reverse=True)
-    selected = [rank[4] for rank in ranked]
+    ranked.sort(reverse=True)
+    selected = [item for _, item in ranked]
     # Add the paired Chappie reply for a matching user statement, but only via
     # the explicit same-dialogue-turn relation stored at ingestion time.
     selected_ids = {int(item["id"]) for item in selected}
@@ -773,7 +786,7 @@ def search_autobiographical_events(
             item = dict(row)
             if (
                 not _is_valid_autobiographical_event(item)
-                or not _source_matches_event(db, user_id, item)
+                or not _source_matches_event(db, user_id, item, source_table_exists)
             ):
                 continue
             if int(item["id"]) in selected_ids:
@@ -824,11 +837,10 @@ def find_related_autobiographical_events(
         """,
         (user_id, event_id),
     ).fetchone()
-    if (
-        source is None
-        or not _is_valid_autobiographical_event(dict(source))
-        or not _source_matches_event(db, user_id, dict(source))
-    ):
+    if source is None or not _is_valid_autobiographical_event(dict(source)):
+        return []
+    source_table_exists = _conversations_table_exists(db)
+    if not _source_matches_event(db, user_id, dict(source), source_table_exists):
         return []
 
     def terms(value: str) -> set[str]:
@@ -838,12 +850,10 @@ def find_related_autobiographical_events(
         }
 
     source_terms = terms(source["content"])
-    if not source_terms:
+    if len(source_terms) < 2:
         return []
 
-    # Resolve remote table metadata lazily and reuse it across keyset pages.
-    source_table_exists: bool | None = None
-    candidates: list[tuple[float, float, int, dict[str, Any]]] = []
+    candidates: list[_RankedEpisode] = []
     # Match the bounded recall page size to avoid excessive Turso round trips
     # while preserving a complete scan of older episodes.
     page_size = 2000
@@ -875,7 +885,7 @@ def find_related_autobiographical_events(
             ).fetchall()
         if not rows:
             break
-        page_candidates: list[dict[str, Any]] = []
+        page_candidates: list[_RankedEpisode] = []
         for row in rows:
             item = dict(row)
             if not _is_valid_autobiographical_event(item):
@@ -894,33 +904,18 @@ def find_related_autobiographical_events(
                 "Chevauchement lexical uniquement : identité, causalité et "
                 "équivalence entre expériences non confirmées."
             )
-            page_candidates.append(item)
+            key = (item["lexical_similarity"], _timestamp_sort_key(item["happened_at"]), item["id"])
+            if len(candidates) < limit or key > candidates[0][0]:
+                page_candidates.append((key, item))
 
-        # Batch provenance checks for lexical candidates in this history page.
-        if page_candidates and source_table_exists is None:
-            source_table_exists = _conversations_table_exists(db)
-        valid_source_event_ids = _matching_autobiographical_source_event_ids(
-            db, user_id, page_candidates, source_table_exists
-        )
-        for item in page_candidates:
-            if int(item["id"]) not in valid_source_event_ids:
-                continue
-            rank = (
-                item["lexical_similarity"],
-                _timestamp_sort_key(item.get("happened_at")),
-                int(item.get("id") or 0),
-                item,
-            )
-            if len(candidates) < limit:
-                heapq.heappush(candidates, rank)
-            elif rank[:3] > candidates[0][:3]:
-                heapq.heapreplace(candidates, rank)
+        _merge_verified_page(db, user_id, page_candidates, candidates, limit, source_table_exists)
         if len(rows) < page_size:
             break
         last_seen_id = int(rows[-1]["id"])
 
-    candidates.sort(key=lambda rank: rank[:3], reverse=True)
-    return [rank[3] for rank in candidates]
+    candidates.sort(reverse=True)
+    return [item for _, item in candidates]
+
 
 def autobiographical_statistics(
     db: sqlite3.Connection,

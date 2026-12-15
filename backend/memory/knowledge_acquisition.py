@@ -15,27 +15,12 @@ import unicodedata
 from datetime import datetime, timezone
 from typing import Any, Iterator
 
+from cognition.skill_evidence import assessment_status, decode_assessment_details
 from .autobiographical import _source_provenance_filter
 
 MAX_QUERY_CHARS = 200
 MAX_ITEMS = 12
 MAX_CONTEXT_CHARS = 5000
-MAX_ASSESSMENT_DETAILS_CHARS = 32_000
-
-
-def _strict_json_object(raw: Any) -> dict[str, Any]:
-    """Decode bounded assessment details without accepting unsafe JSON."""
-    if not isinstance(raw, str) or len(raw) > MAX_ASSESSMENT_DETAILS_CHARS:
-        raise ValueError("Détails d'évaluation absents ou trop volumineux.")
-    value = json.loads(
-        raw,
-        parse_constant=lambda constant: (_ for _ in ()).throw(
-            ValueError(f"Constante JSON non standard : {constant}")
-        ),
-    )
-    if not isinstance(value, dict):
-        return {}
-    return value
 VALID_MEMORY_STATES = {"observed", "taught", "inferred", "confirmed"}
 
 
@@ -108,22 +93,7 @@ def _knowledge_rows(
 
 
 def _validated_assessment(details: Any, passed: Any, score: Any) -> bool:
-    """Only explicit, well-typed passing flags and supervisor provenance validate a skill."""
-    if not isinstance(details, dict):
-        return False
-    if details.get("source") != "supervised_assessment":
-        return False
-    if details.get("supervisor_approved") is not True:
-        return False
-    if isinstance(passed, bool) or not isinstance(passed, int) or passed != 1:
-        return False
-    if isinstance(score, bool) or not isinstance(score, (int, float)):
-        return False
-    try:
-        numeric_score = float(score)
-    except (OverflowError, TypeError, ValueError):
-        return False
-    return math.isfinite(numeric_score) and 70 <= numeric_score <= 100
+    return assessment_status(details, passed, score) == "supervised_skill_validated"
 
 
 def _safe_score(value: Any) -> float | None:
@@ -314,19 +284,9 @@ def retrieve_acquired_knowledge(
         )
 
     for row in assessments:
-        try:
-            details = _strict_json_object(row.get("details") or "{}")
-        except (TypeError, ValueError, RecursionError):
-            # Invalid legacy evidence remains unverified; it must not abort
-            # retrieval or accidentally validate a supervised assessment.
-            details = {}
-        approved = (
-            details.get("source") == "supervised_assessment"
-            and details.get("supervisor_approved") is True
-        )
-        validated = _validated_assessment(
-            details, row.get("passed"), row.get("score")
-        )
+        details = decode_assessment_details(row.get("details")) or {}
+        status = assessment_status(details, row.get("passed"), row.get("score"))
+        approved = status != "assessment_provenance_unconfirmed"
         passed_value = row.get("passed")
         passed = (
             isinstance(passed_value, int)
@@ -334,9 +294,6 @@ def retrieve_acquired_knowledge(
             and passed_value == 1
         )
         score = _safe_score(row.get("score"))
-        status = "supervised_skill_validated" if validated else (
-            "supervised_assessment_not_validated" if approved else "assessment_provenance_unconfirmed"
-        )
         raw_skill = row.get("test_name")
         if not isinstance(raw_skill, str) or not raw_skill.strip():
             continue

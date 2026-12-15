@@ -129,6 +129,13 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
   backend/tests/test_cognitive_cycle_libsql.py (6 tests dont deux nouveaux).
   Voir #597 pour la suite complète, le SHA et les contrôles de la branche.
 
+### Synchronisation CI du 15 décembre 2026 — tête de l'étape 2
+- Tête vérifiée avant cette mise à jour : `ed0de4b7e50aa1b432367eb4159443c49c038f3b`; base `main` : `35da83724d8950dd94782829bf04b5547efe04de`.
+- GitHub Actions sur ce SHA : quality `49629535180` **success**, storage-tests `49629535069` **success**, validation ciblée du cycle `49629521910` **success**.
+- PR [#597](https://github.com/waksty22/waksty/pull/597) : aucune revue enregistrée lors du contrôle. Ces succès sont des preuves de non-régression, pas une preuve de session Gemini Live réelle, de latence Turso distante ou de clôture à 100 %.
+- La PR [#595](https://github.com/waksty22/waksty/pull/595) (mémoire) a également des contrôles quality/storage réussis sur `5f31c8e7f62167c648c8958ed712e529e5be08f6`, mais aucune revue enregistrée. Les modifications partagées à `backend/server.py` imposent une validation après intégration.
+- **Prochaine action technique** : faire revoir les PR, puis intégrer par SHA figé et relancer les contrôles sur la combinaison finale. Aucun contournement de revue, aucun déploiement Render ni test Turso de production.
+
 ## Références de preuve
 - [Matrice historique](V50_POINT1_MATRICE_ACCEPTATION_2026-11-28.md) : preuves de reprise, isolation, concurrence, provenance et limites.
 - [Architecture cible](V50_ARCHITECTURE_CIBLE.md).

@@ -106,6 +106,34 @@ class ProvenanceBatchTests(unittest.TestCase):
             {30},
         )
 
+    def test_end_to_end_backfill_and_oldest_recall_after_restart(self):
+        autobio.init_autobiographical_tables(self.db)
+        for index in range(1, 1202):
+            user_id = "other" if index % 17 == 0 else "creator"
+            content = "ancient violet lighthouse" if index == 1 else f"ordinary diary {index}"
+            self.db.execute(
+                "INSERT INTO conversations VALUES (?, ?, 'user', ?, ?)",
+                (index, user_id, content, "2026-12-15T10:00:00+00:00"),
+            )
+        self.db.commit()
+        first = autobio.sync_autobiographical_events(self.db, "creator", limit=2000)
+        self.assertEqual(first["inserted"], 1131)
+        second = autobio.sync_autobiographical_events(self.db, "creator", limit=2000)
+        self.assertEqual(second["inserted"], 0)
+        self.assertEqual(first["total_events"], second["total_events"])
+        self.assertEqual(
+            [item["content"] for item in autobio.search_autobiographical_events(
+                self.db, "creator", "ancient violet lighthouse", limit=3
+            )],
+            ["ancient violet lighthouse"],
+        )
+        self.assertEqual(
+            autobio.search_autobiographical_events(
+                self.db, "other", "ancient violet lighthouse", limit=3
+            ),
+            [],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

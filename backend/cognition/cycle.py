@@ -191,22 +191,14 @@ def advance_cognitive_cycle(
     if stage not in CYCLE_STAGES:
         raise ValueError("Unknown cognitive-cycle stage.")
     evidence_json = _json_object(evidence)
-    row = db.execute(
-        "SELECT * FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
-        (run_id, user_id),
-    ).fetchone()
+    # Use the same validated cursor for the transition and its write guard.
+    row = get_cognitive_cycle(db, user_id, run_id)
     if row is None:
         raise ValueError("Cognitive cycle not found.")
-    if row["cycle_version"] != CYCLE_VERSION:
-        raise ValueError("Cognitive cycle version mismatch.")
-    # The cursor alone is not evidence that preceding stages were recorded.
-    # Refuse to extend a partially corrupted journal before any write.
-    get_cognitive_cycle(db, user_id, run_id)
+    row.pop("events")
     if row["status"] != "running":
         raise ValueError("Only a running cognitive cycle can advance.")
     current = row["current_stage"]
-    if current and current not in CYCLE_STAGES:
-        raise ValueError("Persisted cognitive-cycle stage cursor is invalid.")
     expected_index = 0 if not current else CYCLE_STAGES.index(current) + 1
     if expected_index >= len(CYCLE_STAGES) or CYCLE_STAGES[expected_index] != stage:
         # A retry of the exact same persisted stage is idempotent only when
@@ -224,8 +216,8 @@ def advance_cognitive_cycle(
     try:
         cursor = db.execute(
             """UPDATE cognitive_cycle_runs SET current_stage=?, updated_at=CURRENT_TIMESTAMP
-            WHERE id=? AND user_id=? AND status='running' AND current_stage=?""",
-            (stage, run_id, user_id, current),
+            WHERE id=? AND user_id=? AND status='running' AND current_stage=? AND cycle_version=?""",
+            (stage, run_id, user_id, current, CYCLE_VERSION),
         )
         if cursor.rowcount != 1:
             raise ValueError("Cognitive cycle changed concurrently; reload before advancing.")
@@ -261,17 +253,14 @@ def fail_cognitive_cycle(
     user_id = _required_text(user_id, "user_id", MAX_USER_ID_LENGTH)
     run_id = _required_run_id(run_id)
     reason = _required_text(reason, "reason", 1000)
-    row = db.execute(
-        "SELECT cycle_version FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
-        (run_id, user_id),
-    ).fetchone()
-    if row is not None and row["cycle_version"] != CYCLE_VERSION:
-        raise ValueError("Cognitive cycle version mismatch.")
+    row = get_cognitive_cycle(db, user_id, run_id)
+    if row is None or row["status"] != "running":
+        raise ValueError("Only an active cycle owned by this user can fail.")
     cursor = db.execute(
         """UPDATE cognitive_cycle_runs SET status='failed',
         failure_stage=current_stage, failure_reason=?, updated_at=CURRENT_TIMESTAMP
-        WHERE id=? AND user_id=? AND status='running' AND cycle_version=?""",
-        (reason, run_id, user_id, CYCLE_VERSION),
+        WHERE id=? AND user_id=? AND status='running' AND cycle_version=? AND current_stage=?""",
+        (reason, run_id, user_id, CYCLE_VERSION, row["current_stage"]),
     )
     if cursor.rowcount != 1:
         raise ValueError("Only an active cycle owned by this user can fail.")
@@ -310,6 +299,10 @@ def get_cognitive_cycle(db, user_id: str, run_id: int) -> dict[str, Any] | None:
     expected_stage = result["events"][-1]["stage"] if result["events"] else ""
     if result["current_stage"] != expected_stage:
         raise ValueError("Persisted cognitive-cycle stage cursor is inconsistent.")
+    if result["status"] not in ("running", "failed", "completed"):
+        raise ValueError("Persisted cognitive-cycle status is invalid.")
+    if result["status"] != "completed" and expected_stage == CYCLE_STAGES[-1]:
+        raise ValueError("Only a completed cognitive cycle may contain the terminal stage.")
     if result["status"] == "running" and (result["failure_stage"] or result["failure_reason"]):
         raise ValueError("Running cognitive cycle has unexpected failure metadata.")
     if result["status"] == "completed" and (result["failure_stage"] or result["failure_reason"]):
@@ -319,7 +312,11 @@ def get_cognitive_cycle(db, user_id: str, run_id: int) -> dict[str, Any] | None:
     if result["status"] == "completed" and result["current_stage"] != CYCLE_STAGES[-1]:
         raise ValueError("Completed cognitive cycle has an invalid terminal stage.")
     if result["status"] == "failed":
-        if result["failure_stage"] != result["current_stage"] or not result["failure_reason"]:
+        if (
+            result["failure_stage"] != result["current_stage"]
+            or not isinstance(result["failure_reason"], str)
+            or not result["failure_reason"].strip()
+        ):
             raise ValueError("Failed cognitive cycle has inconsistent failure metadata.")
     return result
 

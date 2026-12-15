@@ -206,9 +206,8 @@ def test_corrupt_cycle_cannot_advance_or_fail(corruption):
         before = dict(db.execute("SELECT * FROM cognitive_cycle_runs WHERE id=?", (run["id"],)).fetchone())
         with pytest.raises(ValueError):
             advance_cognitive_cycle(db, "owner", run["id"], "perception", {"source": "observed"})
-        if corruption == "obsolete_version":
-            with pytest.raises(ValueError, match="version mismatch"):
-                fail_cognitive_cycle(db, "owner", run["id"], "failed")
+        with pytest.raises(ValueError, match="version mismatch" if corruption == "obsolete_version" else "cursor"):
+            fail_cognitive_cycle(db, "owner", run["id"], "failed")
         after = dict(db.execute("SELECT * FROM cognitive_cycle_runs WHERE id=?", (run["id"],)).fetchone())
         assert before == after
         assert db.execute("SELECT COUNT(*) FROM cognitive_cycle_events WHERE run_id=?", (run["id"],)).fetchone()[0] == 0
@@ -249,6 +248,8 @@ def test_advance_refuses_corrupt_prior_journal_without_mutation(corruption):
             advance_cognitive_cycle(
                 db, "owner", run["id"], "memory", {"source": "observed"}
             )
+        with pytest.raises(ValueError):
+            fail_cognitive_cycle(db, "owner", run["id"], "cannot mask invalid history")
         assert dict(db.execute(
             "SELECT * FROM cognitive_cycle_runs WHERE id=?", (run["id"],)
         ).fetchone()) == before_run
@@ -258,5 +259,28 @@ def test_advance_refuses_corrupt_prior_journal_without_mutation(corruption):
                 (run["id"],),
             ).fetchall()
         ] == before_events
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("status", ["running", "failed", "invalid"])
+def test_terminal_stage_cannot_be_reopened_or_relabelled(status):
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        init_cognitive_cycle_tables(db)
+        run = record_completed_cognitive_cycle(
+            db, "owner", "terminal", {stage: {"source": stage} for stage in CYCLE_STAGES}
+        )
+        db.execute("PRAGMA ignore_check_constraints=ON")
+        db.execute("UPDATE cognitive_cycle_runs SET status=?", (status,))
+        if status == "failed":
+            db.execute("UPDATE cognitive_cycle_runs SET failure_stage=current_stage, failure_reason='late'")
+        before = db.total_changes
+        with pytest.raises(ValueError):
+            get_cognitive_cycle(db, "owner", run["id"])
+        with pytest.raises(ValueError):
+            fail_cognitive_cycle(db, "owner", run["id"], "retry")
+        assert db.total_changes == before
     finally:
         db.close()

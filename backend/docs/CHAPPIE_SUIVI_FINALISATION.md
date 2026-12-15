@@ -22,11 +22,6 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
 - [Architecture cible](V50_ARCHITECTURE_CIBLE.md).
 - [PR #590](https://github.com/waksty22/waksty/pull/590) : quality et storage-tests réussis, production live.
 - [PR #591](https://github.com/waksty22/waksty/pull/591) : prévalidation cycle, batch mémoire, incertitude causale, tests; non fusionnée.
-## Reprise
-1. Vérifier les checks du SHA courant #591, corriger échecs, fusionner seulement si tous verts et SHA identique.
-2. En parallèle, clôturer critères indépendants avec preuve de test exacte; priorité latence et étapes 2/3/7/8. Ne pas répéter les audits acquis.
-3. Décomposer chaque ligne en critères atomiques identifiés, enregistrer test/commit/résultat et calculer les scores mesurables. Conserver les preuves historiques sans les présenter comme nouvelles.
-4. Aucun changement direct des données de production, aucun appel Gemini payant ni abonnement supplémentaire. Déploiements groupés. Les essais humains restent distincts.
 
 ## Étape 2 — développement en cours, 15 décembre 2026
 - Branche indépendante: `finish/step-2-evidence-json-integrity`,
@@ -101,3 +96,24 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
 - Log job `152760639745`: `1914 passed, 3 warnings, 46 subtests passed in 25.60s` pour la suite complète `backend/tests`.
 - Cette preuve valide la non-régression du backend sur le SHA indiqué, **pas** la fin de l'intégration fonctionnelle ni un essai réel Gemini Live/vision.
 - Restent avant clôture logicielle: prouver par scénarios exécutés le lien décision → résultat → réutilisation et les chemins Chat/Live/vision, reprise après interruption, isolation et absence de dépendance de latence aux écritures distantes. Aucun test sur production ni coût Gemini autorisé.
+
+### Journal cognitif — reprise Codex après 9011465
+- Run [49615670573](https://github.com/waksty22/waksty/actions/runs/49615670573)
+  réussi sur 9011465, y compris la suite backend. Sept nouveaux scénarios
+  échouaient ensuite sur la fermeture d’un journal endommagé ou la relecture
+  d’une étape terminale avec un statut incompatible. Après correction,
+  `python -m pytest -q backend/tests/test_cognitive_cycle*.py` donne 91 réussites
+  (sortie 0, Python 3.11). Revoir les contrôles du dernier SHA avant fusion.
+- Suivi parallèle sur main 35da837 : #595 (41a4c9c) quality et storage-tests
+  réussis, revue humaine en attente. #593 (8c0c226) corrige le test dépendant
+  de l’indentation et vérifie le thread de préparation Live. Suite locale
+  complète réussie (1 896 tests Python, 46 sous-tests et 16 tests JS).
+- Prochaine preuve fonctionnelle à compléter séparément : réutilisation
+  d’une décision évaluée dans un nouveau tour après redémarrage. Conserver
+  les mesures de latence distante et l’essai humain hors de ces résultats.
+
+## Reprise
+1. Vérifier les checks du SHA courant #591, corriger échecs, fusionner seulement si tous verts et SHA identique.
+2. En parallèle, clôturer critères indépendants avec preuve de test exacte; priorité latence et étapes 2/3/7/8. Ne pas répéter les audits acquis.
+3. Décomposer chaque ligne en critères atomiques identifiés, enregistrer test/commit/résultat et calculer les scores mesurables. Conserver les preuves historiques sans les présenter comme nouvelles.
+4. Aucun changement direct des données de production, aucun appel Gemini payant ni abonnement supplémentaire. Déploiements groupés. Les essais humains restent distincts.

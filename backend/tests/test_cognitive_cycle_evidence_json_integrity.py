@@ -190,3 +190,27 @@ def test_nonfailed_cycle_rejects_stale_failure_metadata(status):
             get_cognitive_cycle(db, "owner", run["id"])
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("corruption", ["obsolete_version", "invalid_cursor"])
+def test_corrupt_cycle_cannot_advance_or_fail(corruption):
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        init_cognitive_cycle_tables(db)
+        run = begin_cognitive_cycle(db, "owner", f"corrupt-transition-{corruption}")
+        if corruption == "obsolete_version":
+            db.execute("UPDATE cognitive_cycle_runs SET cycle_version='obsolete' WHERE id=?", (run["id"],))
+        else:
+            db.execute("UPDATE cognitive_cycle_runs SET current_stage='unknown' WHERE id=?", (run["id"],))
+        before = dict(db.execute("SELECT * FROM cognitive_cycle_runs WHERE id=?", (run["id"],)).fetchone())
+        with pytest.raises(ValueError):
+            advance_cognitive_cycle(db, "owner", run["id"], "perception", {"source": "observed"})
+        if corruption == "obsolete_version":
+            with pytest.raises(ValueError, match="version mismatch"):
+                fail_cognitive_cycle(db, "owner", run["id"], "failed")
+        after = dict(db.execute("SELECT * FROM cognitive_cycle_runs WHERE id=?", (run["id"],)).fetchone())
+        assert before == after
+        assert db.execute("SELECT COUNT(*) FROM cognitive_cycle_events WHERE run_id=?", (run["id"],)).fetchone()[0] == 0
+    finally:
+        db.close()

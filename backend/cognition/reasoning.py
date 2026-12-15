@@ -401,7 +401,7 @@ def evaluate_decision_doubt(
 
     requires_doubt = confidence < threshold
 
-    if confidence < 0.35:
+    if requires_doubt and confidence < 0.35:
         doubt_level = "high"
 
         recommendation = (
@@ -479,6 +479,12 @@ def evaluate_memory_relevance_doubt(
     )
     result["minimum_confidence"] = round(minimum_confidence, 4)
     result["confidence_sample_count"] = len(confidences)
+    result["unknown_confidence_count"] = len(relevant_memories) - len(confidences)
+    if result["unknown_confidence_count"]:
+        result["requires_doubt"] = True
+        if result["doubt_level"] == "low":
+            result["doubt_level"] = "moderate"
+        result["recommendation"] += " Certaines preuves mémoire ont une confiance inconnue ; les vérifier avant de conclure."
     return result
 
 

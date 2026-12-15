@@ -17,11 +17,6 @@ Chaque critère reçoit D (développé), A (preuve automatisée), R (preuve rée
 | 11 Interface | 88% | parcours, erreurs, synchronisation, accessibilité | Android/PC |
 | 12 Portabilité | 81% | SQLite local, dépendances réseau séparées, export/restauration, interfaces futures | essai local sur machine cible |
 Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (inventaire de preuves incomplet).
-## Références de preuve
-- [Matrice historique](V50_POINT1_MATRICE_ACCEPTATION_2026-11-28.md) : preuves de reprise, isolation, concurrence, provenance et limites.
-- [Architecture cible](V50_ARCHITECTURE_CIBLE.md).
-- [PR #590](https://github.com/waksty22/waksty/pull/590) : quality et storage-tests réussis, production live.
-- [PR #591](https://github.com/waksty22/waksty/pull/591) : prévalidation cycle, batch mémoire, incertitude causale, tests; non fusionnée.
 
 ## Étape 2 — développement en cours, 15 décembre 2026
 - Branche indépendante: `finish/step-2-evidence-json-integrity`,
@@ -112,6 +107,16 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
   d’une décision évaluée dans un nouveau tour après redémarrage. Conserver
   les mesures de latence distante et l’essai humain hors de ces résultats.
 
+- Sur b9974f7, Python 3.11, sorties 0 pour `python -m compileall -q backend`,
+  `python -m pytest -q backend/tests` (1 920 tests et 46 sous-tests) et
+  `node --test backend/tests-js/*.test.mjs` (16 tests). La section de suivi
+  est placée avant les références pour rester compatible avec #593 et #595.
+
+## Références de preuve
+- [Matrice historique](V50_POINT1_MATRICE_ACCEPTATION_2026-11-28.md) : preuves de reprise, isolation, concurrence, provenance et limites.
+- [Architecture cible](V50_ARCHITECTURE_CIBLE.md).
+- [PR #590](https://github.com/waksty22/waksty/pull/590) : quality et storage-tests réussis, production live.
+- [PR #591](https://github.com/waksty22/waksty/pull/591) : prévalidation cycle, batch mémoire, incertitude causale, tests; non fusionnée.
 ## Reprise
 1. Vérifier les checks du SHA courant #591, corriger échecs, fusionner seulement si tous verts et SHA identique.
 2. En parallèle, clôturer critères indépendants avec preuve de test exacte; priorité latence et étapes 2/3/7/8. Ne pas répéter les audits acquis.

@@ -64,3 +64,15 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
   supplémentaires pour les sources dupliquées et les identifiants invalides
   sans table source. Aucun run GitHub Actions `push` associé à ce SHA lors
   de la consultation; tests toujours à exécuter dans un terminal/CI.
+
+### Couverture ajoutée — intégration mémoire (non exécutée)
+- `6245fb118b0072a4f46d86c2c509af5c2cbf86ae` : scénario
+  SQLite de 1 201 conversations (1 131 appartenant à l'utilisateur cible),
+  backfill, idempotence, rappel du plus ancien souvenir et isolation.
+- `c446b6cf50ea16d8e2664643376ef0d6b2760c0b` : scénario
+  SQLite sur fichier fermé puis rouvert, rappel persistant et isolation.
+- Ces scénarios sont **ajoutés mais pas encore exécutés**; aucun succès de
+  tests, CI ou reprise Gemini Live ne peut être déduit de leur présence.
+- Reprise concrète: exécuter `python -m unittest backend.tests.test_autobiographical_provenance_batch -v`
+  depuis la racine du dépôt sur le SHA courant, corriger tout échec, puis
+  lancer la suite d'intégration Chat/Live et les contrôles CI requis.

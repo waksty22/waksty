@@ -333,3 +333,59 @@ def test_user_identity_helper_rejects_oversized_identifier():
     from learning.perception_promotion import _require_user_id
     with pytest.raises(ValueError):
         _require_user_id("u" * 81)
+
+
+@pytest.mark.parametrize("damage", ["session", "content", "swap", "confidence", "ambiguous", "flag", "review"])
+def test_confirmation_does_not_authorize_changed_or_ambiguous_sources(db, damage):
+    candidate_id, audio, vision = make_confirmed_candidate(db)
+    if damage == "swap":
+        db.execute("""UPDATE perception_fusion_candidates SET
+            audio_observation_id=vision_observation_id, vision_observation_id=audio_observation_id""")
+    elif damage == "confidence":
+        db.execute("UPDATE sensory_observations SET confidence=0.1 WHERE modality='audio'")
+    elif damage == "content":
+        db.execute("UPDATE sensory_observations SET content='autre son' WHERE modality='audio'")
+    elif damage == "review":
+        db.execute("""UPDATE perception_fusion_candidates
+            SET evidence_json=json_remove(evidence_json, '$.human_review.evidence')""")
+    else:
+        raw = {
+            "session": '{"session_id":"unrelated"}',
+            "ambiguous": '{"semantic_analysis_performed":false,"semantic_analysis_performed":true}',
+            "flag": '{"semantic_analysis_performed":0}',
+        }[damage]
+        db.execute("UPDATE sensory_observations SET metadata_json=? WHERE observation_id=?",
+                   (raw, vision["observation_id"]))
+    before = db.total_changes
+    with pytest.raises(ValueError):
+        promote_confirmed_perception_fusion(db, "creator", candidate_id, "tasse", "preuve")
+    assert db.total_changes == before
+    assert db.execute("SELECT COUNT(*) FROM world_entities").fetchone()[0] == 0
+
+
+def test_promotion_rejects_changes_beyond_the_displayed_excerpt(db):
+    audio = record_observation(db, "creator", "audio", "a" * 500 + "original", "micro")
+    record_observation(db, "creator", "vision", "Une tasse", "camera")
+    pair, = link_temporally_cooccurring_observation(db, "creator", audio["observation_id"])
+    review_perception_fusion(db, "creator", pair["id"], "confirm", "vérifié")
+    db.execute("UPDATE sensory_observations SET content=? WHERE modality='audio'",
+               ("a" * 500 + "modifié",))
+    with pytest.raises(ValueError):
+        promote_confirmed_perception_fusion(db, "creator", pair["id"], "tasse", "preuve")
+    assert db.execute("SELECT COUNT(*) FROM world_entities").fetchone()[0] == 0
+
+
+def test_legacy_confirmation_without_digests_keeps_its_original_evidence(db):
+    candidate_id, _, _ = make_confirmed_candidate(db)
+    db.execute("""UPDATE perception_fusion_candidates
+        SET evidence_json=json_remove(evidence_json, '$.source_sha256') WHERE id=?""",
+        (candidate_id,))
+    result = promote_confirmed_perception_fusion(db, "creator", candidate_id, "tasse", "preuve")
+    assert result["world_knowledge_promoted"] is True
+
+
+def test_reject_out_of_range_ids_before_sql_binding(db):
+    with pytest.raises(ValueError):
+        review_perception_fusion(db, "creator", 2**63, "confirm", "preuve")
+    with pytest.raises(ValueError):
+        promote_confirmed_perception_fusion(db, "creator", 2**63, "tasse", "preuve")

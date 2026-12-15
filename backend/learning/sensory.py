@@ -28,6 +28,15 @@ def _require_user_id(user_id: str) -> str:
     return user_id
 
 
+def _unique_json_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Clé JSON dupliquée.")
+        result[key] = value
+    return result
+
+
 def _load_strict_metadata(raw: Any) -> dict[str, Any]:
     """Decode bounded persisted metadata as strict, UTF-8-safe JSON."""
     if not isinstance(raw, str) or len(raw) > MAX_SENSORY_METADATA_BYTES:
@@ -37,7 +46,7 @@ def _load_strict_metadata(raw: Any) -> dict[str, Any]:
         if len(raw_bytes) > MAX_SENSORY_METADATA_BYTES:
             raise ValueError("Métadonnées trop volumineuses.")
         value = json.loads(
-            raw,
+            raw, object_pairs_hook=_unique_json_fields,
             parse_constant=lambda constant: (_ for _ in ()).throw(
                 ValueError(f"Constante JSON non standard : {constant}")
             ),
@@ -229,7 +238,7 @@ def associate_word_with_observation(
             "Une simple réception de trame caméra ne constitue pas une observation visuelle analysée."
         )
     observation_metadata = _load_strict_metadata(observation["metadata_json"])
-    if observation_metadata.get("semantic_analysis_performed") is False:
+    if observation_metadata.get("semantic_analysis_performed", True) is not True:
         raise ValueError(
             "Une trame caméra non analysée ne peut pas servir à reconnaître un mot."
         )

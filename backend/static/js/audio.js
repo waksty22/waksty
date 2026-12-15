@@ -4,15 +4,13 @@ import { createLiveAudioActivityGate } from './live-audio-vad.js';
 
 let sharedAudioCtx = null;
 let nextPlayTime = 0;
+let playbackGeneration = 0;
 const activeAudioSources = new Set();
 
 function getAudioContext() {
     if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
         const AudioContextClass = window.AudioContext || window.webkitAudioContext;
         sharedAudioCtx = new AudioContextClass();
-    }
-    if (sharedAudioCtx.state === 'suspended') {
-        sharedAudioCtx.resume();
     }
     return sharedAudioCtx;
 }
@@ -79,7 +77,7 @@ function floatToPcm16Base64(samples) {
     return btoa(binary);
 }
 
-export async function initLiveAudioStream(socket, isSessionReady = () => true) {
+export async function initLiveAudioStream(socket, isSessionReady = () => true, signal) {
     let stream = null;
     let source = null;
     let processor = null;
@@ -170,8 +168,22 @@ export async function initLiveAudioStream(socket, isSessionReady = () => true) {
             video: false
         });
 
+        // Browser permission and audio resume can both complete after the user stops.
+        const releaseTracks = () => stream.getTracks().forEach(track => track.stop());
+        if (signal?.aborted) {
+            releaseTracks();
+            return null;
+        }
         const audioCtx = getAudioContext();
-        if (audioCtx.state !== 'running') await audioCtx.resume();
+        if (audioCtx.state !== 'running') {
+            signal?.addEventListener('abort', releaseTracks, { once: true });
+            try {
+                await audioCtx.resume();
+            } finally {
+                signal?.removeEventListener('abort', releaseTracks);
+            }
+            if (signal?.aborted) return null;
+        }
 
         source = audioCtx.createMediaStreamSource(stream);
         processor = audioCtx.createScriptProcessor(2048, 1, 1);
@@ -376,9 +388,11 @@ export async function initLiveAudioStream(socket, isSessionReady = () => true) {
 export async function playAudioChunk(base64Data, rate = 24000) {
     try {
         if (!base64Data || typeof base64Data !== 'string') return;
+        const generation = playbackGeneration;
         const audioCtx = getAudioContext();
         if (audioCtx.state !== 'running') await audioCtx.resume();
 
+        if (generation !== playbackGeneration) return;
         const binary = atob(base64Data);
         // Gemini can emit tiny empty frames; they contain no playable audio.
         if (binary.length < 8 || binary.length % 2 !== 0) return;
@@ -411,6 +425,7 @@ export async function playAudioChunk(base64Data, rate = 24000) {
 }
 
 export function interruptAudioPlayback() {
+    playbackGeneration++;
     for (const source of activeAudioSources) {
         try { source.stop(); } catch (_) { /* already stopped */ }
     }

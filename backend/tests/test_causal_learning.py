@@ -493,7 +493,7 @@ def test_inconclusive_evidence_remains_uncertain_after_supported_followup(db):
     review = review_causal_learning(db, "creator")
     assert result["status"] == "uncertain"
     assert stored["status"] == "uncertain"
-    assert review["hypotheses"][0]["evidence_assessment"] == "supported_by_recorded_tests"
+    assert review["hypotheses"][0]["evidence_assessment"] == "inconclusive"
     assert review["hypotheses"][0]["evidence_counts"] == {
         "supported": 1, "contradicted": 0, "inconclusive": 1,
     }

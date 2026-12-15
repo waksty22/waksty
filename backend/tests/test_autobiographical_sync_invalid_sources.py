@@ -485,3 +485,50 @@ def test_autobiographical_sync_commit_false_preserves_callers_transaction():
         "SELECT COUNT(*) FROM autobiographical_events"
     ).fetchone()[0] == 0
     db.close()
+
+
+def test_legacy_backfill_batches_writes_without_losing_cross_batch_dialogue():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute(
+            "CREATE TABLE conversations (id INTEGER PRIMARY KEY, user_id TEXT, "
+            "role TEXT, content TEXT, created_at TEXT)"
+        )
+        init_autobiographical_tables(db)
+        rows = [
+            (i, "creator", "assistant" if i in (15, 17) else "user",
+             f" message témoin {i} ", f"2026-12-01T10:{16 if i == 17 else i:02}:00Z")
+            for i in range(1, 51)
+        ]
+        rows.append((51, "other", "user", "Autre utilisateur", "2026-12-01T11:00:00Z"))
+        db.executemany("INSERT INTO conversations VALUES (?, ?, ?, ?, ?)", rows)
+        db.commit()
+
+        statements = []
+        db.set_trace_callback(statements.append)
+        assert sync_autobiographical_events(db, "creator", limit=50, include_counts=False) == {
+            "inserted": 50,
+        }
+        writes = [sql for sql in statements if sql.lstrip().startswith(
+            "INSERT OR IGNORE INTO autobiographical_events"
+        )]
+        assert len(writes) == 4
+        events = db.execute(
+            "SELECT source_conversation_id, content FROM autobiographical_events ORDER BY id"
+        ).fetchall()
+        assert [tuple(event) for event in events] == [
+            (i, f"message témoin {i}") for i in range(1, 51)
+        ]
+        link = db.execute(
+            "SELECT u.source_conversation_id, a.source_conversation_id "
+            "FROM autobiographical_links AS l "
+            "JOIN autobiographical_events AS u ON u.id=l.source_event_id "
+            "JOIN autobiographical_events AS a ON a.id=l.target_event_id"
+        ).fetchall()
+        assert [tuple(row) for row in link] == [(16, 17)]
+        assert sync_autobiographical_events(db, "creator", limit=50, include_counts=False) == {
+            "inserted": 0,
+        }
+    finally:
+        db.close()

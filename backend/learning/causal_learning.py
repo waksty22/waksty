@@ -397,12 +397,12 @@ def review_causal_learning(
         history = list(reversed([dict(row) for row in experiments]))
         if counts["supported"] and counts["contradicted"]:
             assessment = "mixed_evidence"
+        elif counts["inconclusive"]:
+            assessment = "inconclusive"
         elif counts["contradicted"]:
             assessment = "challenged_by_recorded_tests"
         elif counts["supported"]:
             assessment = "supported_by_recorded_tests"
-        elif counts["inconclusive"]:
-            assessment = "inconclusive"
         elif planned_count:
             assessment = "awaiting_evaluation"
         else:

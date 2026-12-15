@@ -158,4 +158,5 @@ def test_direct_turn_index_matches_legacy_provenance_and_rollback():
 
     before, after = run(False), run(True)
     assert before[:2] == after[:2]
-    assert (before[2], after[2]) == (4, 2)
+    # Legacy backfill now batches both valid events into one INSERT.
+    assert (before[2], after[2]) == (3, 2)

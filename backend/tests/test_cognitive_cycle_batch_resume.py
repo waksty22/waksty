@@ -27,7 +27,7 @@ def _evidence():
     }
 
 
-def test_batch_helper_resumes_after_late_stage_evidence_rejection():
+def test_batch_helper_rejects_late_invalid_evidence_before_writing():
     db = _db()
     evidence = _evidence()
     invalid = dict(evidence)
@@ -42,15 +42,12 @@ def test_batch_helper_resumes_after_late_stage_evidence_rejection():
         "SELECT id FROM cognitive_cycle_runs WHERE user_id=? AND idempotency_key=?",
         ("creator", "batch-resume"),
     ).fetchone()
-    assert run is not None
-    partial = get_cognitive_cycle(db, "creator", run["id"])
-    assert partial["status"] == "running"
-    assert [event["stage"] for event in partial["events"]] == list(CYCLE_STAGES[:4])
+    assert run is None
 
     completed = record_completed_cognitive_cycle(
         db, "creator", "batch-resume", evidence
     )
-    final = get_cognitive_cycle(db, "creator", run["id"])
+    final = get_cognitive_cycle(db, "creator", completed["id"])
     assert completed["status"] == "completed"
     assert final["status"] == "completed"
     assert [event["stage"] for event in final["events"]] == list(CYCLE_STAGES)

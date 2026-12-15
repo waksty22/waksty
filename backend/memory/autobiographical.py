@@ -598,7 +598,9 @@ def search_autobiographical_events(
     # Resolve remote table metadata lazily, once only if a page has matches.
     source_table_exists: bool | None = None
     ranked: list[tuple[float, int, float, int, dict[str, Any]]] = []
-    page_size = 500
+    # Larger bounded pages reduce remote Turso round-trips for long histories.
+    # Ranking still considers every episode, including the oldest ones.
+    page_size = 2000
     last_seen_id: int | None = None
     while True:
         if last_seen_id is None:

@@ -537,6 +537,12 @@ def test_live_camera_frame_reaches_provider_and_receipt_enters_shared_brain(
         assert visual_metadata["human_review_required"] is True
         assert visual_metadata["image_bytes_persisted"] is False
         assert visual_metadata["is_learned_fact"] is False
+        # Camera descriptions remain provisional observations: they must not
+        # silently become confirmed autobiographical or vocabulary knowledge.
+        assert db.execute(
+            "SELECT COUNT(*) FROM personal_vocabulary WHERE user_id=? AND word=?",
+            ("creator", visual["content"]),
+        ).fetchone()[0] == 0
 
     # The post-turn shared-brain refresh contains the persisted receipt, not
     # image bytes or a fabricated visual description.

@@ -3003,7 +3003,7 @@ def persist_interrupted_live_turn(user_id: str, turn_state: dict[str, Any]) -> b
     return True
 
 
-_autobiographical_backfill_tasks: set[asyncio.Task] = set()
+_autobiographical_backfill_tasks: dict[str, asyncio.Task] = {}
 
 
 def _run_autobiographical_backfill(user_id: str) -> None:
@@ -3027,11 +3027,16 @@ def schedule_autobiographical_backfill(user_id: str) -> bool:
         _run_autobiographical_backfill(user_id)
         return False
 
+    existing = _autobiographical_backfill_tasks.get(user_id)
+    if existing is not None and not existing.done():
+        return True
+
     task = loop.create_task(asyncio.to_thread(_run_autobiographical_backfill, user_id))
-    _autobiographical_backfill_tasks.add(task)
+    _autobiographical_backfill_tasks[user_id] = task
 
     def _release_task(completed: asyncio.Task) -> None:
-        _autobiographical_backfill_tasks.discard(completed)
+        if _autobiographical_backfill_tasks.get(user_id) is completed:
+            _autobiographical_backfill_tasks.pop(user_id, None)
         try:
             completed.result()
         except Exception:

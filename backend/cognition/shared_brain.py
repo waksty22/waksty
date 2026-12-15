@@ -598,15 +598,16 @@ def _count(db: sqlite3.Connection, table: str, user_id: str) -> int:
 
 
 def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
-    """Read all per-module totals with one schema lookup and one aggregate query.
+    """Read per-module totals without building a deeply nested UNION tree.
 
     Table names and predicates are fixed in this module. Optional legacy tables
     are omitted exactly as _count() treated missing tables; spatial aggregates
-    remain fail-closed when their consent ledger is unavailable.
+    remain fail-closed when their consent ledger is unavailable. Independent
+    scalar subqueries keep the SQL expression tree shallow for remote libSQL,
+    whose parser rejects a long UNION ALL chain once it exceeds its depth limit.
     """
     totals = {key: 0 for key in TABLES}
     table_names = {table for table, _order_by in TABLES.values()}
-    # Include the legacy fallback table even though it is not a primary TABLES entry.
     table_names.add("memories")
     existing = {
         row[0] for row in db.execute(
@@ -616,7 +617,8 @@ def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
         ).fetchall()
     }
 
-    aggregate_queries: list[str] = []
+    aggregate_expressions: list[str] = []
+    parameters: list[str] = []
     for key, (table, _order_by) in TABLES.items():
         effective_table = table
         if table == "memories_v19" and table not in existing:
@@ -648,15 +650,20 @@ def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
         else:
             predicate = "user_id=?"
 
-        # The SQL is assembled only from the fixed TABLES constants above.
-        aggregate_queries.append(
-            f"SELECT '{key}' AS module, COUNT(*) AS total "
-            f"FROM {effective_table} WHERE {predicate}"
+        # The SELECT list contains independent, shallow scalar aggregates.
+        # All identifiers and aliases originate from the fixed TABLES mapping.
+        aggregate_expressions.append(
+            f'(SELECT COUNT(*) FROM {effective_table} WHERE {predicate}) AS "{key}"'
         )
+        parameters.append(user_id)
 
-    if aggregate_queries:
-        for row in db.execute(" UNION ALL ".join(aggregate_queries), (user_id,) * len(aggregate_queries)).fetchall():
-            totals[row["module"]] = int(row["total"])
+    if aggregate_expressions:
+        row = db.execute(
+            "SELECT " + ", ".join(aggregate_expressions), tuple(parameters)
+        ).fetchone()
+        for key in totals:
+            if key in row.keys():
+                totals[key] = int(row[key])
     return totals
 
 

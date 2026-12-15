@@ -7800,10 +7800,8 @@ async def websocket_endpoint(
                 "introduction ni explication. Si aucun mot ne convient, reste silencieux."
             )
             with live_database_phase():
-                identity_context_message, initial_brain_snapshot = (
-                    build_untrusted_identity_context_message(
-                        user_id, include_shared_snapshot=True
-                    )
+                identity_context_message, initial_brain_snapshot = build_untrusted_identity_context_message(
+                    user_id, include_shared_snapshot=True
                 )
                 live_identity_ready_at = time.monotonic()
                 log.info(

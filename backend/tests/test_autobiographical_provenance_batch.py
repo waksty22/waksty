@@ -54,6 +54,14 @@ class ProvenanceBatchTests(unittest.TestCase):
              "content": "actual", "happened_at": "2026-12-15"},
             {"id": 13, "source_conversation_id": 2, "actor": "user",
              "content": "actual", "happened_at": "2026-12-15"},
+            {"id": 14, "source_conversation_id": True, "actor": "user",
+             "content": "actual", "happened_at": "2026-12-15"},
+            {"id": 15, "source_conversation_id": 2.0, "actor": "user",
+             "content": "actual", "happened_at": "2026-12-15"},
+            {"id": 16, "source_conversation_id": "2", "actor": "user",
+             "content": "actual", "happened_at": "2026-12-15"},
+            {"id": True, "source_conversation_id": 2, "actor": "user",
+             "content": "actual", "happened_at": "2026-12-15"},
         ]
         self.assertEqual(
             autobio._matching_autobiographical_source_event_ids(

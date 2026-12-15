@@ -600,7 +600,9 @@ def _count(db: sqlite3.Connection, table: str, user_id: str) -> int:
         raise
 
 
-def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
+def _counts(
+    db: sqlite3.Connection, user_id: str, *, empty_modules: set[str] | None = None,
+) -> dict[str, int]:
     """Read all per-module totals with one schema lookup and one aggregate query.
 
     Table names and predicates are fixed in this module. Optional legacy tables
@@ -620,7 +622,8 @@ def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
     }
 
     aggregate_queries: list[str] = []
-    for key, (table, _order_by) in TABLES.items():
+    ordinary_modules: set[str] = set()
+    for key, (table, order_by) in TABLES.items():
         effective_table = table
         if table == "memories_v19" and table not in existing:
             effective_table = "memories"
@@ -651,6 +654,20 @@ def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
         else:
             predicate = "user_id=?"
 
+        # On unranked reads the ordinary modules only need user_id and the
+        # ordering columns. Resolve those columns even for an empty table:
+        # an invalid schema must still fail loudly. The aggregate returns a
+        # single row, so this ORDER BY never sorts the underlying records.
+        if empty_modules is not None and table not in {
+            "spatial_sessions", "spatial_visits", "place_memories",
+            "autobiographical_events", "memories_v19",
+        }:
+            ordinary_modules.add(key)
+            aggregate_queries.append(
+                f"SELECT '{key}' AS module, (SELECT COUNT(*) FROM {effective_table} "
+                f"WHERE {predicate} ORDER BY {order_by}) AS total"
+            )
+            continue
         # The SQL is assembled only from the fixed TABLES constants above.
         aggregate_queries.append(
             f"SELECT '{key}' AS module, COUNT(*) AS total "
@@ -660,6 +677,8 @@ def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
     if aggregate_queries:
         for row in db.execute(" UNION ALL ".join(aggregate_queries), (user_id,) * len(aggregate_queries)).fetchall():
             totals[row["module"]] = int(row["total"])
+    if empty_modules is not None:
+        empty_modules.update(key for key in ordinary_modules if totals[key] == 0)
     return totals
 
 
@@ -719,12 +738,18 @@ def get_shared_brain_snapshot(
     limit = min(limit, MAX_LIMIT)
 
     data: dict[str, Any] = {}
-    totals: dict[str, int] = {}
     # Rows and aggregate counts must describe the same committed database
     # state. Without an explicit read transaction, SQLite's legacy transaction
     # mode can give each SELECT a different snapshot while another writer runs.
     with _consistent_read_snapshot(db):
+        # Only skip reads proved empty in this very transaction. Ranked
+        # queries have additional schema dependencies and keep their full SQL.
+        empty_modules: set[str] = set()
+        totals = _counts(db, user_id, empty_modules=None if query else empty_modules)
         for key, (table, order_by) in TABLES.items():
+            if key in empty_modules:
+                data[key] = []
+                continue
             data[key] = _rows(
                 db, table, order_by, user_id, limit,
                 query=query if key in {
@@ -738,7 +763,6 @@ def get_shared_brain_snapshot(
                     "skills", "competency_tests", "affective_history",
                 } else "",
             )
-        totals.update(_counts(db, user_id))
 
     vocabulary_states = {
         state: sum(1 for word in data["vocabulary"] if word.get("state") == state)

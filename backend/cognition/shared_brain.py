@@ -165,6 +165,14 @@ def _accent_glob_patterns(
     )
 
 
+def _place_filter(db: sqlite3.Connection, columns: set[str] | None = None) -> str:
+    from world.spatial_memory import visible_place_sql
+
+    if columns is None:
+        columns = {row[1].lower() for row in db.execute("PRAGMA table_info(place_memories)").fetchall()}
+    return visible_place_sql(columns)
+
+
 def _rows(
     db: sqlite3.Connection,
     table: str,
@@ -172,6 +180,8 @@ def _rows(
     user_id: str,
     limit: int,
     query: str = "",
+    *,
+    place_columns: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     try:
         autobiographical_columns = (
@@ -339,11 +349,7 @@ def _rows(
                 )
                 rows = db.execute(
                     f"SELECT * FROM {table} WHERE user_id=? "
-                    "AND (place_memories.session_id IS NULL OR EXISTS ("
-                    "SELECT 1 FROM spatial_sessions AS consent_session "
-                    "WHERE consent_session.session_id=place_memories.session_id "
-                    "AND consent_session.user_id=place_memories.user_id "
-                    "AND consent_session.consented=1)) "
+                    f"AND {_place_filter(db, place_columns)} "
                     f"ORDER BY CASE WHEN ({match}) THEN 0 ELSE 1 END, "
                     f"{order_by} LIMIT ?",
                     (user_id, *parameters, limit),
@@ -433,11 +439,7 @@ def _rows(
         elif table == "place_memories":
             rows = db.execute(
                 "SELECT place_memories.* FROM place_memories "
-                "WHERE place_memories.user_id=? AND (place_memories.session_id IS NULL OR EXISTS ("
-                "SELECT 1 FROM spatial_sessions AS consent_session "
-                "WHERE consent_session.session_id=place_memories.session_id "
-                "AND consent_session.user_id=place_memories.user_id "
-                "AND consent_session.consented=1)) "
+                f"WHERE place_memories.user_id=? AND {_place_filter(db, place_columns)} "
                 f"ORDER BY {order_by} LIMIT ?",
                 (user_id, limit),
             ).fetchall()
@@ -579,11 +581,8 @@ def _count(db: sqlite3.Connection, table: str, user_id: str) -> int:
             )
         elif table == "place_memories":
             query = (
-                "SELECT COUNT(*) FROM place_memories AS place WHERE place.user_id=? "
-                "AND (place.session_id IS NULL OR EXISTS ("
-                "SELECT 1 FROM spatial_sessions AS consent_session "
-                "WHERE consent_session.session_id=place.session_id "
-                "AND consent_session.user_id=place.user_id AND consent_session.consented=1))"
+                "SELECT COUNT(*) FROM place_memories WHERE user_id=? "
+                f"AND {_place_filter(db)}"
             )
         else:
             query = f"SELECT COUNT(*) FROM {table} WHERE user_id=?"
@@ -610,7 +609,7 @@ def _count(db: sqlite3.Connection, table: str, user_id: str) -> int:
 
 def _counts(
     db: sqlite3.Connection, user_id: str, *, empty_modules: set[str] | None = None,
-    ranked: bool = False,
+    ranked: bool = False, place_columns: set[str] | None = None,
 ) -> dict[str, int]:
     """Read all per-module totals with one schema lookup and one shallow aggregate query.
 
@@ -622,13 +621,21 @@ def _counts(
     table_names = {table for table, _order_by in TABLES.values()}
     # Include the legacy fallback table even though it is not a primary TABLES entry.
     table_names.add("memories")
-    existing = {
-        row[0] for row in db.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' "
-            "AND name IN (" + ",".join("?" for _ in table_names) + ")",
-            tuple(sorted(table_names)),
-        ).fetchall()
-    }
+    # Resolve optional GPS columns in the existing schema round trip.
+    # Visual-only databases can omit both, or carry a partial legacy schema.
+    existing = set()
+    if place_columns is None:
+        place_columns = set()
+    for name, column in db.execute(
+        "SELECT t.name, lower(p.name) FROM sqlite_master AS t "
+        "LEFT JOIN pragma_table_info('place_memories') AS p "
+        "ON t.name='place_memories' AND lower(p.name) IN ('latitude','longitude') "
+        "WHERE t.type='table' AND t.name IN (" + ",".join("?" for _ in table_names) + ")",
+        tuple(sorted(table_names)),
+    ).fetchall():
+        existing.add(name)
+        if column:
+            place_columns.add(column)
 
     aggregate_queries: list[str] = []
     ordinary_modules: set[str] = set()
@@ -653,13 +660,7 @@ def _counts(
             )
             effective_table = "spatial_visits AS visit"
         elif table == "place_memories":
-            predicate = (
-                "place.user_id=? AND (place.session_id IS NULL OR EXISTS ("
-                "SELECT 1 FROM spatial_sessions AS consent_session "
-                "WHERE consent_session.session_id=place.session_id "
-                "AND consent_session.user_id=place.user_id AND consent_session.consented=1))"
-            )
-            effective_table = "place_memories AS place"
+            predicate = f"user_id=? AND {_place_filter(db, place_columns)}"
         else:
             predicate = "user_id=?"
 
@@ -759,15 +760,17 @@ def get_shared_brain_snapshot(
     with _consistent_read_snapshot(db):
         # Only skip reads proved empty and schema-checked in this transaction.
         empty_modules: set[str] = set()
+        place_columns: set[str] = set()
         totals = _counts(
-            db, user_id, empty_modules=empty_modules, ranked=bool(_query_terms(query))
+            db, user_id, empty_modules=empty_modules, ranked=bool(_query_terms(query)),
+            place_columns=place_columns,
         )
         for key, (table, order_by) in TABLES.items():
             if key in empty_modules:
                 data[key] = []
                 continue
             data[key] = _rows(
-                db, table, order_by, user_id, limit,
+                db, table, order_by, user_id, limit, place_columns=place_columns,
                 query=query if key in {
                     "vocabulary", "word_visual_associations", "sensory_observations",
                     "perception_fusions", "world_entities", "world_relations",

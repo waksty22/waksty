@@ -27,3 +27,20 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
 2. En parallèle, clôturer critères indépendants avec preuve de test exacte; priorité latence et étapes 2/3/7/8. Ne pas répéter les audits acquis.
 3. Décomposer chaque ligne en critères atomiques identifiés, enregistrer test/commit/résultat et calculer les scores mesurables. Conserver les preuves historiques sans les présenter comme nouvelles.
 4. Aucun changement direct des données de production, aucun appel Gemini payant ni abonnement supplémentaire. Déploiements groupés. Les essais humains restent distincts.
+
+## Étape 2 — développement en cours, 15 décembre 2026
+- Branche indépendante: `finish/step-2-evidence-json-integrity`,
+  créée depuis main `35da83724d8950dd94782829bf04b5547efe04de`.
+- `5d782e43537b272eb6377f26213fab32d477bb16`: lecture stricte
+  des preuves JSON du cycle cognitif, rejet des clés dupliquées à tous
+  niveaux (aucune ambiguïté sur une preuve durable).
+- `ef28048d16a86197fdc8acaaa0c2f2e3a43206e5`: tests de
+  corruption JSON et de relecture valide ajoutés.
+- **Aucun run GitHub Actions push trouvé pour le SHA de test.** Ces tests
+  restent à exécuter dans le dépôt et la suite de non-régression doit être
+  validée avant toute PR ou annonce de clôture à 100 %.
+- La valeur historique 93 % ne constitue pas une mesure actualisée.
+- Reprise: exécuter les tests du module et les tests d'intégration du cycle
+  sept étapes; corriger les échecs; ensuite traiter les critères d'intégration
+  décision → résultat → réutilisation et reprise Chat/Live/vision encore
+  non démontrés, sans toucher à la production.

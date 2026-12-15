@@ -189,8 +189,12 @@ def test_written_chat_and_gemini_live_use_the_same_persisted_identity_context():
     live_source = inspect.getsource(server.websocket_endpoint)
     identity_source = inspect.getsource(server.get_identity_context)
     autobiographical_source = inspect.getsource(server.build_autobiographical_context)
-    assert "limit=50, include_counts=False" in autobiographical_source
+    backfill_scheduler_source = inspect.getsource(server.schedule_autobiographical_backfill)
+    backfill_worker_source = inspect.getsource(server._run_autobiographical_backfill)
+    assert "schedule_autobiographical_backfill(user_id)" in autobiographical_source
     assert "search_autobiographical_events(" in autobiographical_source
+    assert "create_task(asyncio.to_thread(_run_autobiographical_backfill, user_id))" in backfill_scheduler_source
+    assert "limit=50, include_counts=False" in backfill_worker_source
 
     assert "get_identity_prompt(user_id, query=query)" in chat_source
     assert "get_identity_prompt(user_id)" in live_source
@@ -202,7 +206,7 @@ def test_written_chat_and_gemini_live_use_the_same_persisted_identity_context():
 
     # Durable context is assembled once and reused by both modalities.
     assert "build_autobiographical_context" in identity_source
-    assert "sync_autobiographical_events" in autobiographical_source
+    assert "sync_autobiographical_events" in backfill_worker_source
     assert "list_autobiographical_events" in autobiographical_source
     assert "search_autobiographical_events" in autobiographical_source
     assert "get_shared_brain_snapshot" in identity_source

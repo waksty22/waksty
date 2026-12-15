@@ -1052,3 +1052,31 @@ def test_websocket_bridge_rejects_malformed_pcm_chunks_before_provider_relay(
         if message.get("realtimeInput", {}).get("audio") is not None
     ]
     assert relayed_audio == ["AAAAAAAA"]
+
+
+def test_initial_memory_and_vocabulary_share_worker_before_live_history(live_bridge, monkeypatch):
+    import threading
+
+    run, _, _ = live_bridge
+    loop_thread = threading.get_ident()
+    calls = []
+    original = server.build_untrusted_identity_context_message
+
+    def identity(user_id, *, include_shared_snapshot):
+        calls.append(("identity", user_id, threading.get_ident(), include_shared_snapshot))
+        return original(user_id, include_shared_snapshot=include_shared_snapshot)
+
+    def vocabulary(db, user_id):
+        calls.append(("vocabulary", user_id, threading.get_ident()))
+        return ["bonjour"]
+
+    monkeypatch.setattr(server, "build_untrusted_identity_context_message", identity)
+    monkeypatch.setattr(server, "get_repeatable_words", vocabulary)
+    monkeypatch.setattr(server, "build_live_initial_history", lambda identity, words, brain: identity)
+    provider = run([])
+    worker = calls[0][2]
+    assert worker != loop_thread
+    assert calls == [("identity", "creator", worker, True), ("vocabulary", "creator", worker)]
+    assert provider.sent[1]["clientContent"]["turns"] == [
+        {"role": "user", "parts": [{"text": "identity"}]}
+    ]

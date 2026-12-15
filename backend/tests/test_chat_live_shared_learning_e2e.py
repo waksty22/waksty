@@ -1911,12 +1911,12 @@ def test_live_brain_refresh_failure_closes_session_instead_of_reusing_stale_cont
     monkeypatch.setattr(server, "supervised_gemini_connection", fake_connection)
 
     original_snapshot = server.get_shared_brain_snapshot
-    snapshot_calls = 0
+    failed_refreshes = 0
 
     def fail_post_turn_refresh(db, user_id, **kwargs):
-        nonlocal snapshot_calls
-        snapshot_calls += 1
+        nonlocal failed_refreshes
         if kwargs.get("query") == "Je viens d\'apprendre le mot zorbital.":
+            failed_refreshes += 1
             raise RuntimeError("simulated post-turn shared-brain read failure")
         return original_snapshot(db, user_id, **kwargs)
 
@@ -1928,7 +1928,7 @@ def test_live_brain_refresh_failure_closes_session_instead_of_reusing_stale_cont
     ticket = server.live_ws_tickets.issue("creator")
     asyncio.run(server.websocket_endpoint(client, ticket=ticket))
 
-    assert snapshot_calls >= 2
+    assert failed_refreshes == 1
     assert client.closed is True
     assert client.close_code == 1011
     assert any(

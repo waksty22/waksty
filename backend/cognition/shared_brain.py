@@ -337,10 +337,13 @@ def _rows(
                     "place.label", "place.description", "place.visual_signature",
                     "place.confirmation_evidence",
                 ]
+                # Group the four fields per term. The correlated EXISTS
+                # otherwise exceeds libSQL's expression depth of 100 at
+                # twelve terms, even when no session matches.
                 match = " OR ".join(
-                    " OR ".join(
+                    "(" + " OR ".join(
                         f"LOWER(CAST({column} AS TEXT)) GLOB ?" for column in searchable
-                    )
+                    ) + ")"
                     for _ in query_terms
                 )
                 parameters = tuple(

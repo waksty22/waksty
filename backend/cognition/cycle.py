@@ -202,6 +202,8 @@ def advance_cognitive_cycle(
     if row["status"] != "running":
         raise ValueError("Only a running cognitive cycle can advance.")
     current = row["current_stage"]
+    if current and current not in CYCLE_STAGES:
+        raise ValueError("Persisted cognitive-cycle stage cursor is invalid.")
     expected_index = 0 if not current else CYCLE_STAGES.index(current) + 1
     if expected_index >= len(CYCLE_STAGES) or CYCLE_STAGES[expected_index] != stage:
         # A retry of the exact same persisted stage is idempotent only when
@@ -256,11 +258,17 @@ def fail_cognitive_cycle(
     user_id = _required_text(user_id, "user_id", MAX_USER_ID_LENGTH)
     run_id = _required_run_id(run_id)
     reason = _required_text(reason, "reason", 1000)
+    row = db.execute(
+        "SELECT cycle_version FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
+        (run_id, user_id),
+    ).fetchone()
+    if row is not None and row["cycle_version"] != CYCLE_VERSION:
+        raise ValueError("Cognitive cycle version mismatch.")
     cursor = db.execute(
         """UPDATE cognitive_cycle_runs SET status='failed',
         failure_stage=current_stage, failure_reason=?, updated_at=CURRENT_TIMESTAMP
-        WHERE id=? AND user_id=? AND status='running'""",
-        (reason, run_id, user_id),
+        WHERE id=? AND user_id=? AND status='running' AND cycle_version=?""",
+        (reason, run_id, user_id, CYCLE_VERSION),
     )
     if cursor.rowcount != 1:
         raise ValueError("Only an active cycle owned by this user can fail.")

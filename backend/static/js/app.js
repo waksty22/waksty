@@ -1941,7 +1941,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const assessmentSystemSelect = document.getElementById("assessmentSystem");
     if (assessmentSystemSelect) assessmentSystemSelect.addEventListener("change", window.updateSkillBranches);
 
-    if (getToken()) {
+    const savedToken = getToken();
+    if (savedToken) {
         window.fetchPsychology();
         window.loadWorldMap();
         window.loadCausalLearning();

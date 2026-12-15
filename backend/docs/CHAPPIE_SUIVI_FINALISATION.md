@@ -59,3 +59,8 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
   dans le mode de test sans table conversations.
 - **Statut: changements committés, non testés dans un terminal/CI à ce stade.**
   Ne pas annoncer la clôture de l'étape 3 avant tests et intégration réelle.
+
+- `54904af93fd9b90d8dcd3bd48dd06407cbc992cc`: deux tests
+  supplémentaires pour les sources dupliquées et les identifiants invalides
+  sans table source. Aucun run GitHub Actions `push` associé à ce SHA lors
+  de la consultation; tests toujours à exécuter dans un terminal/CI.

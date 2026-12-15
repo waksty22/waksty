@@ -95,3 +95,9 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
 - `869661a8a279a3343e6fa88f16491454279e66b4`: ajoute la suite
   **complète** `python -m pytest -q backend/tests` au workflow, sans
   accès à la production. Résultat à confirmer avant clôture.
+
+### Validation globale effective (étape 2, branche isolée)
+- Run GitHub Actions `49605630098` sur SHA `39aa99b9830fed960b346fe9d8da1a6fcea0fa4e`: **success**.
+- Log job `152760639745`: `1914 passed, 3 warnings, 46 subtests passed in 25.60s` pour la suite complète `backend/tests`.
+- Cette preuve valide la non-régression du backend sur le SHA indiqué, **pas** la fin de l'intégration fonctionnelle ni un essai réel Gemini Live/vision.
+- Restent avant clôture logicielle: prouver par scénarios exécutés le lien décision → résultat → réutilisation et les chemins Chat/Live/vision, reprise après interruption, isolation et absence de dépendance de latence aux écritures distantes. Aucun test sur production ni coût Gemini autorisé.

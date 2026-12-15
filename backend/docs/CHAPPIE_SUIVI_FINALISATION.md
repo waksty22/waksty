@@ -78,3 +78,11 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
 - L'accès réseau GitHub du conteneur de test a échoué (résolution DNS),
   et les connecteurs GitHub disponibles ne permettent pas de déclencher
   directement un workflow de test. Ne pas annoncer 100 % ni ouvrir de PR.
+
+### CI réellement exécutée
+- GitHub Actions run `49602404477`, SHA `10a8e84d68a4f024a87468fea8b1d13c7f9caca4`, **success**.
+- Log du job `152749017316`: `16 passed in 0.12s` pour
+  `backend/tests/test_cognitive_cycle_evidence_json_integrity.py`.
+- `bfc9a64d73cb6f71709dee4720cd38e9a1e910ae`: étend le workflow
+  aux tests existants `-k 'cognitive_cycle or chat_live_shared_learning'`.
+  Le résultat de cette exécution élargie doit être vérifié avant clôture.

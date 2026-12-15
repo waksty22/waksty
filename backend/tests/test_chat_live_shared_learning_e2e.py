@@ -1718,3 +1718,59 @@ def test_memory_relevance_doubt_ignores_only_unmeasured_confidence():
         {"content": "Mesure invalide", "confidence": "0.1"},
         {"content": "Valeur booléenne", "confidence": True},
     ]) is None
+
+
+
+def test_live_brain_refresh_failure_closes_session_instead_of_reusing_stale_context(
+    monkeypatch, tmp_path
+):
+    """A failed post-turn snapshot refresh must close Live rather than reuse stale state."""
+    import server
+
+    database_path = tmp_path / "live-brain-refresh-failure.sqlite3"
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("CHAPPIE_ALLOW_TURSO_MIGRATION", raising=False)
+    monkeypatch.setattr(server, "DB_PATH", database_path)
+    monkeypatch.setattr(server, "STORAGE_MIGRATION_PENDING_CUTOVER", False)
+    monkeypatch.setattr(server, "GEMINI_API_KEY", "test-only-provider-key")
+    server.init_db()
+
+    provider = FakeGeminiLiveSocket(
+        user_text="Je viens d'apprendre le mot zorbital.",
+        assistant_text="Je retiens zorbital.",
+    )
+
+    @asynccontextmanager
+    async def fake_connection(websocket):
+        yield provider
+
+    monkeypatch.setattr(server, "supervised_gemini_connection", fake_connection)
+
+    original_snapshot = server.get_shared_brain_snapshot
+    snapshot_calls = 0
+
+    def fail_post_turn_refresh(db, user_id, **kwargs):
+        nonlocal snapshot_calls
+        snapshot_calls += 1
+        if snapshot_calls >= 2:
+            raise RuntimeError("simulated post-turn shared-brain read failure")
+        return original_snapshot(db, user_id, **kwargs)
+
+    monkeypatch.setattr(server, "get_shared_brain_snapshot", fail_post_turn_refresh)
+
+    client = FakeClientWebSocket([
+        {"action": "audio_chunk", "pcm_data": "AQI="}
+    ])
+    ticket = server.live_ws_tickets.issue("creator")
+    asyncio.run(server.websocket_endpoint(client, ticket=ticket))
+
+    assert snapshot_calls >= 2
+    assert client.closed is True
+    assert client.close_code == 1011
+    assert any(
+        item.get("type") == "error"
+        and "cerveau partagé n'a pas pu être actualisé" in item.get("message", "").lower()
+        for item in client.sent
+    )

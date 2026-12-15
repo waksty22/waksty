@@ -10,6 +10,8 @@ import json
 import math
 from typing import Any
 
+from storage.learning_transaction import learning_transaction
+
 CYCLE_VERSION = "1"
 CYCLE_STAGES = (
     "perception",
@@ -40,7 +42,7 @@ def cognitive_cycle_storage_enabled(value: str | None) -> bool:
 
 
 def _required_run_id(value: Any) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value < 2**63:
         raise ValueError("run_id must be a positive integer.")
     return value
 
@@ -212,8 +214,7 @@ def advance_cognitive_cycle(
         raise ValueError("Cognitive-cycle stages must advance exactly once and in order.")
     # Keep the stage cursor, evidence event, and terminal status in one
     # transaction even when the caller uses an autocommit connection.
-    db.execute("SAVEPOINT cognitive_cycle_advance")
-    try:
+    with learning_transaction(db):
         cursor = db.execute(
             """UPDATE cognitive_cycle_runs SET current_stage=?, updated_at=CURRENT_TIMESTAMP
             WHERE id=? AND user_id=? AND status='running' AND current_stage=? AND cycle_version=?""",
@@ -221,11 +222,13 @@ def advance_cognitive_cycle(
         )
         if cursor.rowcount != 1:
             raise ValueError("Cognitive cycle changed concurrently; reload before advancing.")
-        db.execute(
+        event = db.execute(
             """INSERT INTO cognitive_cycle_events(run_id,user_id,stage,evidence_json)
             VALUES(?,?,?,?)""",
             (run_id, user_id, stage, evidence_json),
         )
+        if event.rowcount != 1:
+            raise ValueError("Cognitive-cycle event write is incomplete.")
         if stage == CYCLE_STAGES[-1]:
             completed = db.execute(
                 """UPDATE cognitive_cycle_runs SET status='completed',
@@ -239,12 +242,7 @@ def advance_cognitive_cycle(
             "SELECT * FROM cognitive_cycle_runs WHERE id=? AND user_id=?",
             (run_id, user_id),
         ).fetchone()
-        db.execute("RELEASE SAVEPOINT cognitive_cycle_advance")
         return dict(updated)
-    except Exception:
-        db.execute("ROLLBACK TO SAVEPOINT cognitive_cycle_advance")
-        db.execute("RELEASE SAVEPOINT cognitive_cycle_advance")
-        raise
 
 
 def fail_cognitive_cycle(
@@ -283,13 +281,15 @@ def get_cognitive_cycle(db, user_id: str, run_id: int) -> dict[str, Any] | None:
     if result["cycle_version"] != CYCLE_VERSION:
         raise ValueError("Persisted cognitive-cycle version mismatch.")
     events = db.execute(
-        """SELECT stage,evidence_json,created_at FROM cognitive_cycle_events
-        WHERE run_id=? AND user_id=? ORDER BY id ASC""",
-        (run_id, user_id),
+        """SELECT stage,evidence_json,created_at,user_id FROM cognitive_cycle_events
+        WHERE run_id=? ORDER BY id ASC LIMIT ?""",
+        (run_id, len(CYCLE_STAGES) + 1),
     ).fetchall()
     result["events"] = []
     for index, event in enumerate(events):
         item = dict(event)
+        if item.pop("user_id") != user_id:
+            raise ValueError("Persisted cognitive-cycle event owner is inconsistent.")
         # A corrupt or partially rewritten journal must never be treated as
         # a valid cognitive history by a later Chat/Live retry.
         if index >= len(CYCLE_STAGES) or item["stage"] != CYCLE_STAGES[index]:
@@ -321,6 +321,48 @@ def get_cognitive_cycle(db, user_id: str, run_id: int) -> dict[str, Any] | None:
     return result
 
 
+def _record_remote_cycle(db, user_id: str, key: str, encoded: dict[str, str]) -> dict[str, Any]:
+    """Append the missing suffix in one remote transaction after all operations succeeded."""
+    with learning_transaction(db):
+        run_id = begin_cognitive_cycle(db, user_id, key)["id"]
+        run = get_cognitive_cycle(db, user_id, run_id)
+        if run is None or run["status"] == "failed":
+            raise ValueError("A failed or missing cognitive cycle cannot be resumed.")
+        prefix = run.pop("events")
+        for event in prefix:
+            if _json_object(event["evidence"]) != encoded[event["stage"]]:
+                raise ValueError("Evidence differs from the already persisted cognitive-cycle stage.")
+        if run["status"] == "completed":
+            return run
+
+        missing = CYCLE_STAGES[len(prefix):]
+        values = ",".join("(?,?,?,?)" for _ in missing)
+        parameters = [
+            value for stage in missing for value in (run_id, user_id, stage, encoded[stage])
+        ]
+        written = db.execute(
+            "INSERT INTO cognitive_cycle_events(run_id,user_id,stage,evidence_json) VALUES " + values,
+            parameters,
+        )
+        if written.rowcount != len(missing):
+            raise ValueError("Cognitive-cycle event write is incomplete.")
+        changed = db.execute(
+            """UPDATE cognitive_cycle_runs SET current_stage=?, status='completed',
+               updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND cycle_version=?
+               AND status='running' AND current_stage=?""",
+            (CYCLE_STAGES[-1], run_id, user_id, CYCLE_VERSION, run["current_stage"]),
+        )
+        if changed.rowcount != 1:
+            raise ValueError("Cognitive cycle changed before completion.")
+        final = get_cognitive_cycle(db, user_id, run_id)
+        if final is None or final["status"] != "completed" or any(
+            _json_object(item["evidence"]) != encoded[item["stage"]] for item in final["events"]
+        ):
+            raise ValueError("Persisted cognitive-cycle evidence changed during completion.")
+        final.pop("events")
+        return final
+
+
 def record_completed_cognitive_cycle(
     db, user_id: str, idempotency_key: str,
     evidence_by_stage: dict[str, dict[str, Any]],
@@ -333,8 +375,10 @@ def record_completed_cognitive_cycle(
     if not isinstance(evidence_by_stage, dict) or tuple(evidence_by_stage) != CYCLE_STAGES:
         raise ValueError("Evidence must cover all cognitive-cycle stages in order.")
     # Reject malformed later stages before creating or advancing any journal.
-    for evidence in evidence_by_stage.values():
-        _json_object(evidence)
+    encoded = {stage: _json_object(proof) for stage, proof in evidence_by_stage.items()}
+    user_id = _required_text(user_id, "user_id", MAX_USER_ID_LENGTH)
+    if getattr(db, "supports_remote_transactions_only", False):
+        return _record_remote_cycle(db, user_id, idempotency_key, encoded)
     run = begin_cognitive_cycle(db, user_id, idempotency_key)
     if run["status"] == "failed":
         raise ValueError("A failed cognitive cycle cannot be resumed.")
@@ -346,7 +390,7 @@ def record_completed_cognitive_cycle(
         for event in get_cognitive_cycle(db, user_id, run["id"])["events"]
     }
     for stage in CYCLE_STAGES:
-        evidence_json = _json_object(evidence_by_stage[stage])
+        evidence_json = encoded[stage]
         if stage in existing_events:
             if _json_object(existing_events[stage]) != evidence_json:
                 raise ValueError(

@@ -112,6 +112,23 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
   `node --test backend/tests-js/*.test.mjs` (16 tests). La section de suivi
   est placée avant les références pour rester compatible avec #593 et #595.
 
+### Reprise du journal Chat et Live après c6d3228
+
+- Base 35da837 et huit PR inchangées au départ. Les contrôles précédents de
+  #597 sont réussis. L’essai des décisions après reprise est dans #596.
+- Cinq échecs reproduits puis corrigés. Un événement ignoré ne peut plus
+  clore un cycle, et les sept preuves sont relues avant validation du lot
+  libSQL. Le journal reste optionnel. Chat et Live attendent sa confirmation
+  dans un thread distinct avec sa propre connexion.
+- LibSQL local, nouveau cycle complet, 54 puis 9 appels à execute. Les
+  transactions refusant SAVEPOINT conservent le préfixe validé après un
+  échec. La transaction distante de l’appelant reste sous sa responsabilité.
+  Pas de mesure de latence Turso sur le réseau.
+- Sorties 0 de python -m pytest -q sur backend/tests/test_cognitive_cycle*.py
+  et backend/tests/test_chat_live_shared_learning_e2e.py (126 tests), puis sur
+  backend/tests/test_cognitive_cycle_libsql.py (6 tests dont deux nouveaux).
+  Voir #597 pour la suite complète, le SHA et les contrôles de la branche.
+
 ## Références de preuve
 - [Matrice historique](V50_POINT1_MATRICE_ACCEPTATION_2026-11-28.md) : preuves de reprise, isolation, concurrence, provenance et limites.
 - [Architecture cible](V50_ARCHITECTURE_CIBLE.md).

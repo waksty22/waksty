@@ -45,7 +45,7 @@ def _ancestor_ifs(function, line):
 
 def test_chat_cycle_is_recorded_only_after_turn_save_and_learning_success():
     source, tree = _source_and_tree()
-    lines = _call_lines(tree, "record_completed_cognitive_cycle")
+    lines = _call_lines(tree, "persist_turn_cycle")
     chat_line = min(lines)
     function = _enclosing_function(tree, chat_line)
     assert function.name == "run_brain"
@@ -62,7 +62,7 @@ def test_chat_cycle_is_recorded_only_after_turn_save_and_learning_success():
 
 def test_live_cycle_requires_confirmed_persisted_turn_and_successful_refresh():
     source, tree = _source_and_tree()
-    lines = _call_lines(tree, "record_completed_cognitive_cycle")
+    lines = _call_lines(tree, "persist_turn_cycle")
     live_line = max(lines)
     function = _enclosing_function(tree, live_line)
     assert function.name != "run_brain"

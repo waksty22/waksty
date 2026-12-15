@@ -117,6 +117,16 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
     monkeypatch.setattr(server, "GEMINI_API_KEY", "test-only-provider-key")
     server.init_db()
 
+    import threading
+    handler_thread = threading.get_ident()
+    cycle_writers = {}
+    record = server.record_completed_cognitive_cycle
+
+    def track_write(db, user, key, evidence):
+        cycle_writers[key.split(":")[0]] = threading.get_ident()
+        return record(db, user, key, evidence)
+
+    monkeypatch.setattr(server, "record_completed_cognitive_cycle", track_write)
     replies = iter(("zorbital", "velociraptor"))
 
     async def fake_chat_provider(contents, user_id, query=""):
@@ -205,6 +215,8 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
             "WHERE user_id=? ORDER BY id",
             ("creator",),
         ).fetchall()
+        assert set(cycle_writers) == {"chat", "live"}
+        assert handler_thread not in cycle_writers.values()
         assert len(live_cycles) == 2
         assert all(row["status"] == "completed" for row in live_cycles)
         assert all(row["current_stage"] == "consolidation" for row in live_cycles)

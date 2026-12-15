@@ -941,6 +941,21 @@ def test_live_audio_can_search_older_shared_sensory_observations_via_read_only_t
     assert visual_metadata.get("is_learned_fact") is False
     assert result["model_generated_descriptions_require_review"] is True
     assert any(item.get("type") == "turn_complete" for item in fake_client.sent)
+    # The read-only retrieval must not promote visual observations into
+    # confirmed learning, even after the model finishes its spoken reply.
+    with server.db_connection() as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM sensory_observations "
+            "WHERE user_id=? AND source='gemini_live_visual_analysis'",
+            ("creator",),
+        ).fetchone()[0] == 1
+        assert db.execute(
+            "SELECT COUNT(*) FROM sensory_observations "
+            "WHERE user_id=? AND source='gemini_live_visual_analysis' "
+            "AND confidence > 0",
+            ("creator",),
+        ).fetchone()[0] == 0
+
 
 
 def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(

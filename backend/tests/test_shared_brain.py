@@ -1596,7 +1596,8 @@ def test_snapshot_batches_module_totals_into_one_aggregate_query():
     snapshot = get_shared_brain_snapshot(checked, "creator")
 
     assert len(checked.aggregate_queries) == 1
-    assert "UNION ALL" in checked.aggregate_queries[0]
+    assert "UNION ALL" not in checked.aggregate_queries[0]
+    assert checked.aggregate_queries[0].startswith("SELECT (SELECT COUNT(*)")
     assert snapshot["statistics"]["totals"]["vocabulary"] == 1
     # V19 is optional; the legacy memories table remains the count source.
     assert snapshot["statistics"]["totals"]["memories"] == 1

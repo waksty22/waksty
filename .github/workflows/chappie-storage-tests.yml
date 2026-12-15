@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - "backend/server.py"
+      - "backend/cognition/shared_brain.py"
+      - "backend/tests/test_shared_brain.py"
       - "backend/memory/conversation_outbox.py"
       - "backend/learning/live_visual_observation.py"
       - "backend/learning/sensory.py"
@@ -38,6 +40,8 @@ on:
     branches: [main]
     paths:
       - "backend/server.py"
+      - "backend/cognition/shared_brain.py"
+      - "backend/tests/test_shared_brain.py"
       - "backend/memory/conversation_outbox.py"
       - "backend/learning/live_visual_observation.py"
       - "backend/learning/sensory.py"

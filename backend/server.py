@@ -2917,6 +2917,9 @@ def schedule_conversation_finalization(user_id: str) -> bool:
 
     def _release_task(completed: asyncio.Task) -> None:
         _conversation_finalization_tasks.discard(completed)
+        if completed.cancelled():
+            log.info("[MEMORY OUTBOX] Finalisation différée annulée ; reprise par la maintenance")
+            return
         try:
             completed.result()
         except Exception:

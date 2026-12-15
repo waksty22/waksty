@@ -44,3 +44,15 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
   sept étapes; corriger les échecs; ensuite traiter les critères d'intégration
   décision → résultat → réutilisation et reprise Chat/Live/vision encore
   non démontrés, sans toucher à la production.
+
+### Renforcement du journal cognitif (même branche, tests non exécutés)
+- `d2f5c137f84712cdc5d1dd9630c2b1b77163fe45`: refuse les
+  événements hors ordre, le curseur incohérent et un cycle marqué terminé
+  sans sept preuves.
+- `911c6caf25a652f5ba806688a126806faecb53d0`: tests des
+  trois corruptions et de leur refus lors de la reprise.
+- `348fe4baa11a6bbd486493aa758f3334d24238d9`: scénario
+  positif d'un cycle complet, relecture des sept étapes et replay idempotent.
+- Tests non exécutés ici: aucune CI sur branche sans PR. Exécuter
+  `pytest -q backend/tests/test_cognitive_cycle_evidence_json_integrity.py`
+  et les tests existants du cycle avant toute PR globale.

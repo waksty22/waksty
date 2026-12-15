@@ -27,3 +27,24 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
 2. En parallèle, clôturer critères indépendants avec preuve de test exacte; priorité latence et étapes 2/3/7/8. Ne pas répéter les audits acquis.
 3. Décomposer chaque ligne en critères atomiques identifiés, enregistrer test/commit/résultat et calculer les scores mesurables. Conserver les preuves historiques sans les présenter comme nouvelles.
 4. Aucun changement direct des données de production, aucun appel Gemini payant ni abonnement supplémentaire. Déploiements groupés. Les essais humains restent distincts.
+
+## Synchronisation du 15 décembre 2026 — branche étape 3
+- La ligne d'état initial et les références #591 ci-dessus sont un instantané
+  historique et non l'état actuel de GitHub. Toujours récupérer main et les PR
+  avant de prendre une décision; ne pas relancer les anciennes actions de fusion.
+- Branche active: `finish/step-3-autobiographical-memory`. Comparaison GitHub
+  avec `main` lors de cette reprise: 8 commits en avance, 0 en retard;
+  fichiers modifiés: `backend/memory/autobiographical.py`,
+  `backend/tests/test_autobiographical_provenance_batch.py`, `AGENTS.md`.
+- Tests ajoutés: vérification par lots de 1 001 provenances, refus des souvenirs
+  falsifiés et des sources d'un autre utilisateur. **Écrits, pas encore validés
+  par une exécution**. Aucun workflow push n'était disponible pour le commit
+  `0194be03429131ace724ddad6c9ae65e141252d4` lors de la consultation.
+- Le commit `8b31cc242070b24022a656f820f0fa05539d55f0` précise dans AGENTS.md
+  la reprise entre ChatGPT et Codex et la gestion non bloquante des PR.
+- Prochaines actions: exécuter les tests ciblés sur le SHA courant dans un
+  environnement disposant du dépôt, puis tests d'intégration Chat/Live,
+  persistance après redémarrage, isolation et pannes de stockage; corriger
+  toute régression avant d'ouvrir l'unique PR globale de l'étape 3.
+- Pas de fusion, pas de déploiement, pas de modification de données Turso
+  de production autorisés par cette synchronisation.

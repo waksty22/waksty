@@ -240,3 +240,64 @@ describe('Live audio bridge integration', () => {
         }
     });
 });
+
+describe('Live mobile turn boundaries', () => {
+    it('waits for setup and sends exactly one end marker after each transmitted tail', async () => {
+        const previous = new Map();
+        const install = (name, value) => {
+            previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+            Object.defineProperty(globalThis, name, { configurable: true, value });
+        };
+        let clock = 1000;
+        let ready = false;
+        let processor;
+        const node = () => ({ connect() {}, disconnect() {} });
+        const sent = [];
+        const socket = { readyState: 1, send(payload) { sent.push(payload.action); return true; } };
+        class AudioContext {
+            state = 'running';
+            sampleRate = 48000;
+            destination = node();
+            createMediaStreamSource() { return node(); }
+            createScriptProcessor() { processor = node(); return processor; }
+            createGain() { return { ...node(), gain: {} }; }
+        }
+        install('navigator', { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } });
+        install('window', { AudioContext, navigator: { userAgent: 'Android' } });
+        install('WebSocket', { OPEN: 1 });
+        install('performance', { now: () => clock });
+        try {
+            // Load an independent instance, with no AudioContext from the desktop test.
+            const { initLiveAudioStream: init } = await import('../static/js/audio.js?mobile');
+            const controller = await init(socket, () => ready);
+            const frame = (ms, amplitude) => {
+                clock = ms;
+                const samples = new Float32Array(2048).fill(amplitude);
+                processor.onaudioprocess({ inputBuffer: { getChannelData: () => samples } });
+            };
+            frame(1000, 0.1);
+            ready = true;
+            frame(1001, 0);
+            assert.deepEqual(sent, []);
+            frame(1200, 0.1);
+            frame(2050, 0);
+            frame(2120, 0);
+            frame(2500, 0);
+            assert.deepEqual(sent, ['audio_chunk', 'audio_chunk', 'audio_stream_end']);
+            frame(3000, 0.1);
+            frame(4000, 0);
+            assert.deepEqual(sent.slice(3), ['audio_chunk', 'audio_stream_end']);
+            frame(4050, 0.1);
+            controller.handleSocketState('close');
+            controller.handleSocketState('open');
+            frame(5100, 0);
+            assert.equal(sent.at(-1), 'audio_chunk');
+            controller.stop();
+        } finally {
+            for (const [name, descriptor] of previous) {
+                if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+                else delete globalThis[name];
+            }
+        }
+    });
+});

@@ -91,7 +91,9 @@ export function initWebSocket(url, onMessageCallback, onStateCallback) {
             isConnecting = false;
             if (onStateCallback) onStateCallback("close", event);
             if (event.code === 1008) {
-                console.error("Connexion WebSocket refusée : Jeton invalide ou manquant.");
+                console.error(event.reason === "gemini_policy"
+                    ? "Session interrompue par Gemini (1008)."
+                    : "Connexion WebSocket refusée : Jeton invalide ou manquant.");
                 stopReconnect();
                 return;
             }

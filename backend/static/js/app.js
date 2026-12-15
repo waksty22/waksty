@@ -889,6 +889,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         const sessionGeneration = ++liveStartGeneration;
+        let sessionReady = false;
         liveStarting = true;
         liveSessionRejected = false;
         if (liveStatus) liveStatus.textContent = "Connexion au flux Live en cours...";
@@ -906,6 +907,8 @@ document.addEventListener("DOMContentLoaded", () => {
         };
 
         liveSocket = initWebSocket(wsUrlFactory, (data) => {
+            if (sessionGeneration !== liveStartGeneration) return;
+            if (data.type === "connected") sessionReady = true;
             if (data.message && liveStatus) {
                 liveStatus.textContent = data.message;
             }
@@ -951,8 +954,9 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         }, (state, detail) => {
             if (sessionGeneration !== liveStartGeneration) return;
+            if (state === "close" || state === "open") sessionReady = false;
             liveRecorder?.handleSocketState?.(state);
-            if (state === "open" && liveStatus) liveStatus.textContent = "Mode Live actif. Parle à Chappie.";
+            if (state === "open" && liveStatus) liveStatus.textContent = "Chargement de la mémoire de Chappie…";
             if (state === "error") {
                 if (liveStatus) liveStatus.textContent = "Connexion Live impossible : " + (detail?.message || "ticket indisponible");
                 const status = Number(detail?.status);
@@ -965,12 +969,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 liveSessionRejected = true;
                 releaseLiveMicrophone();
                 liveSocket = null;
-                if (liveStatus) liveStatus.textContent = "Session refusée ou expirée. Relance le mode Live.";
+                if (liveStatus) liveStatus.textContent = detail.reason === "gemini_policy"
+                    ? "Gemini a interrompu la session (1008). Micro arrêté. Tu peux relancer le mode Live."
+                    : "Session refusée ou expirée. Relance le mode Live.";
             }
         });
 
         try {
-            const recorder = await initLiveAudioStream(liveSocket);
+            const recorder = await initLiveAudioStream(liveSocket, () => sessionReady && sessionGeneration === liveStartGeneration);
             if (sessionGeneration !== liveStartGeneration || liveSessionRejected) {
                 if (recorder && typeof recorder.stop === "function") recorder.stop();
                 if (sessionGeneration === liveStartGeneration) liveStarting = false;
@@ -980,7 +986,7 @@ document.addEventListener("DOMContentLoaded", () => {
             liveStarting = false;
             if (liveRecorder && liveBtn) {
                 liveBtn.textContent = "⏹ Arrêter la conversation live";
-                if (liveStatus) liveStatus.textContent = "Microphone prêt. Connexion à Chappie...";
+                if (liveStatus && !sessionReady) liveStatus.textContent = "Microphone prêt. Connexion à Chappie...";
             }
         } catch (e) {
             if (sessionGeneration !== liveStartGeneration) return;

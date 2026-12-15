@@ -125,3 +125,37 @@ def test_outbox_fast_path_preserves_rollback_and_repairs_missing_index():
         ).fetchone()
         assert not enqueue_conversation_finalization(db, "a", 2)
         assert [j["through_conversation_id"] for j in list_pending_conversation_finalizations(db)] == [2]
+
+
+def test_direct_turn_index_matches_legacy_provenance_and_rollback():
+    def run(direct):
+        with _database() as (db, statements):
+            db.execute("CREATE TABLE conversations(id INTEGER PRIMARY KEY, user_id, role, content, created_at)")
+            init_autobiographical_tables(db)
+            for i, user, role, content in (
+                (1, "a", "user", "  bonjour\u00a0"),
+                (2, "b", "user", "privé"),
+                (3, "a", "assistant", "é" * 8001),
+                (4, "a", "user", "   "),
+            ):
+                db.execute("INSERT INTO conversations VALUES (?, ?, ?, ?, '2026-01-15')",
+                           (i, user, role, content))
+            db.commit()
+            db.execute("BEGIN")
+            statements.clear()
+            args = dict(commit=False, conversation_ids=[1, 2, 3, 4], include_counts=False,
+                        index_in_sql=direct)
+            assert sync_autobiographical_events(db, "a", **args)["inserted"] == 2
+            count = len(statements)
+            assert sync_autobiographical_events(db, "a", **args)["inserted"] == 0
+            events = list_autobiographical_events(db, "a")
+            links = [tuple(r) for r in db.execute("SELECT * FROM autobiographical_links").fetchall()]
+            assert len(events) == 2 and len(links) == 1
+            db.rollback()
+            assert db.execute("SELECT COUNT(*) FROM autobiographical_events").fetchone()[0] == 0
+            assert db.execute("SELECT COUNT(*) FROM autobiographical_links").fetchone()[0] == 0
+            return events, links, count
+
+    before, after = run(False), run(True)
+    assert before[:2] == after[:2]
+    assert (before[2], after[2]) == (4, 2)

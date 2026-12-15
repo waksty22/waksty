@@ -79,7 +79,7 @@ function floatToPcm16Base64(samples) {
     return btoa(binary);
 }
 
-export async function initLiveAudioStream(socket) {
+export async function initLiveAudioStream(socket, isSessionReady = () => true) {
     let stream = null;
     let source = null;
     let processor = null;
@@ -94,6 +94,7 @@ export async function initLiveAudioStream(socket) {
     let fallbackFlushPending = false;
     let fallbackOverflowWarned = false;
     const audioActivityGate = createLiveAudioActivityGate();
+    let audioSent = false;
     let socketWasOpen = socket?.readyState === WebSocket.OPEN;
     const MAX_PREFLIGHT_CHUNKS = 256;
     const MAX_PREFLIGHT_CHARS = 8_000_000;
@@ -101,7 +102,10 @@ export async function initLiveAudioStream(socket) {
     const sendChunk = (pcmData) => {
         if (!socket || socket.readyState !== WebSocket.OPEN) return false;
         try {
-            return socket.send({ action: 'audio_chunk', pcm_data: pcmData }) !== false;
+            if (!isSessionReady()) return false;
+            const sent = socket.send({ action: 'audio_chunk', pcm_data: pcmData }) !== false;
+            if (sent) audioSent = true;
+            return sent;
         } catch (error) {
             console.warn("Envoi audio Live impossible :", error);
             return false;
@@ -239,6 +243,7 @@ export async function initLiveAudioStream(socket) {
             if (!socket || stopped) return;
             if (socket.readyState !== WebSocket.OPEN) {
                 socketWasOpen = false;
+                audioSent = false;
                 // A transcript acknowledgement can be lost when the transport
                 // drops. Do not leave local preflight waiting forever for a
                 // server event that belonged to the previous socket.
@@ -249,11 +254,24 @@ export async function initLiveAudioStream(socket) {
                 socketWasOpen = true;
                 awaitingContext = false;
             }
+            // A WebSocket can be open while Live is still loading its history.
+            if (!isSessionReady()) return;
             const input = event.inputBuffer.getChannelData(0);
             // Filter sustained silence before recognition startup, resampling,
             // PCM allocation and Base64 work. Keep the trailing VAD window.
             const activity = audioActivityGate(input, performance.now());
-            if (activity === 'silence') return;
+            if (activity === 'silence') {
+                // Automatic VAD stays on. Flush once after the last transmitted
+                // tail, never ahead of local recognition or queued audio.
+                if (audioSent && !pendingChunks.length && !awaitingContext) {
+                    try {
+                        if (socket.send({ action: 'audio_stream_end' }) !== false) audioSent = false;
+                    } catch (_) {
+                        // A failed send is retried only on this same open socket.
+                    }
+                }
+                return;
+            }
             if (activity === 'speech') startRecognition();
             const pcm16k = resampleFloat32(input, audioCtx.sampleRate, 16000);
             if (!pcm16k.length) return;
@@ -304,6 +322,7 @@ export async function initLiveAudioStream(socket) {
         return {
             handleSocketState(state) {
                 if (state === 'close') {
+                    audioSent = false;
                     socketWasOpen = false;
                     // The acknowledgement may have been lost with this socket.
                     awaitingContext = false;

@@ -218,6 +218,7 @@ def sync_autobiographical_events(
     commit: bool = True,
     conversation_ids: list[int] | tuple[int, ...] | None = None,
     include_counts: bool = True,
+    *, index_in_sql: bool = False,
 ) -> dict[str, int]:
     """Indexe les conversations manquantes, ou les sources ciblées d'un tour."""
     user_id = _validated_user_id(user_id)
@@ -226,6 +227,8 @@ def sync_autobiographical_events(
         raise ValueError("commit doit être un booléen.")
     if not isinstance(include_counts, bool):
         raise ValueError("include_counts doit être un booléen.")
+    if not isinstance(index_in_sql, bool) or (index_in_sql and conversation_ids is None):
+        raise ValueError("L’indexation directe doit cibler un tour confirmé.")
     source_filter = ""
     params: list[Any] = [user_id]
     if conversation_ids is not None:
@@ -243,8 +246,7 @@ def sync_autobiographical_events(
         else:
             source_filter = " AND 0"
     params.append(limit)
-    rows = db.execute(
-        f"""
+    source_sql = f"""
         SELECT c.id, c.role, c.content, c.created_at
         FROM conversations c
         LEFT JOIN autobiographical_events e
@@ -259,9 +261,8 @@ def sync_autobiographical_events(
           {source_filter}
         ORDER BY c.id ASC
         LIMIT ?
-        """,
-        params,
-    ).fetchall()
+        """
+    rows = [] if index_in_sql else db.execute(source_sql, params).fetchall()
 
     # SQLite supports nested SAVEPOINTs, which let this helper roll back only
     # its own indexing batch while preserving a caller-owned transaction.
@@ -281,6 +282,22 @@ def sync_autobiographical_events(
         db.execute(f"SAVEPOINT {savepoint}")
     try:
         inserted = 0
+        if index_in_sql:
+            # One remote statement instead of a source read and one write per
+            # message. Read the actual persisted sources, with the same scope,
+            # order, eligibility and size rules as the Python backfill below.
+            cursor = db.execute(
+                f"""INSERT OR IGNORE INTO autobiographical_events
+                    (user_id, source_conversation_id, actor, event_type,
+                     content, happened_at, importance, created_at)
+                    SELECT ?, id, role,
+                           CASE role WHEN 'user' THEN 'user_statement' ELSE 'chappie_response' END,
+                           substr(trim(content, {_SQL_STRIP_CHARSET}), 1, 8000),
+                           created_at, CASE role WHEN 'user' THEN 3 ELSE 1 END, created_at
+                    FROM ({source_sql}) AS turn_sources ORDER BY id ASC""",
+                (user_id, *params),
+            )
+            inserted = max(0, cursor.rowcount)
         for row in rows:
             actor = row["role"]
             raw_content = row["content"]

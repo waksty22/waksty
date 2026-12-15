@@ -97,3 +97,31 @@ def test_autobiographical_context_rejects_invalid_query_before_database(monkeypa
         pass
     else:
         raise AssertionError("Une requête non textuelle doit être refusée.")
+
+
+def test_autobiographical_context_reads_before_scheduling_legacy_backfill(monkeypatch):
+    calls = []
+
+    @contextmanager
+    def fake_db_connection():
+        calls.append("open")
+        yield object()
+        calls.append("close")
+
+    monkeypatch.setattr(server, "db_connection", fake_db_connection)
+    monkeypatch.setattr(
+        server, "list_autobiographical_events",
+        lambda *_args, **_kwargs: calls.append("recent") or [],
+    )
+    monkeypatch.setattr(
+        server, "search_autobiographical_events",
+        lambda *_args, **_kwargs: calls.append("search") or [],
+    )
+    monkeypatch.setattr(
+        server, "schedule_autobiographical_backfill",
+        lambda _user_id: calls.append("backfill") or False,
+    )
+
+    server.build_autobiographical_context("creator", query="souvenir")
+
+    assert calls == ["open", "recent", "search", "close", "backfill"]

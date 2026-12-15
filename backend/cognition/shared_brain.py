@@ -530,12 +530,6 @@ def _rows(
     decoded_rows: list[dict[str, Any]] = []
     for raw_row in rows:
         item = _decode_json_fields(dict(raw_row))
-        if table == "preference_evidence":
-            from cognition.development import valid_preference
-
-            if not valid_preference(item):
-                # Preserve scoped IDs for diagnostics, never surface unverified text.
-                item = {"id": item.get("id"), "user_id": user_id, "evidence_valid": False}
         if table == "memories_v19":
             # Legacy fallback schemas may omit newer provenance columns, but
             # present fields must still have trustworthy primitive types.
@@ -573,6 +567,12 @@ def _rows(
             )
             if not timestamps_valid:
                 continue
+        if table == "preference_evidence":
+            from cognition.development import valid_preference
+
+            if not valid_preference(item):
+                # Preserve scoped IDs for diagnostics, never surface unverified text.
+                item = {"id": item.get("id"), "user_id": user_id, "evidence_valid": False}
         decoded_rows.append(item)
     return decoded_rows
 

@@ -68,3 +68,13 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
 - Validation **non acquise** : tests non exécutés et acceptation
   bout-en-bout architecture cognitive Chat/Live/vision non démontrée.
 - Ne pas créer de PR globale ni afficher 100 % avant preuve d'exécution.
+
+### Cohérence des cycles en échec
+- `e4e821ee60b36414ca9e88a0111a9575287f5690`: la lecture du journal
+  rejette les métadonnées d'échec incohérentes avec le curseur.
+- `2ddafae64b9284068b860dfd9e000e4509c8fb21`: scénarios de
+  corruption de l'étape d'échec, raison vide, et échec légitime avant
+  perception. Tests écrits, pas encore exécutés.
+- L'accès réseau GitHub du conteneur de test a échoué (résolution DNS),
+  et les connecteurs GitHub disponibles ne permettent pas de déclencher
+  directement un workflow de test. Ne pas annoncer 100 % ni ouvrir de PR.

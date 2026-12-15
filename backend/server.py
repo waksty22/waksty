@@ -12,6 +12,7 @@ if str(CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(CURRENT_DIR))
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import ast
 import base64
 import binascii
@@ -74,6 +75,7 @@ import httpx
 _boot_import_mark("done:httpx")
 _boot_import_mark("begin:websockets")
 import websockets
+from websockets.exceptions import ConnectionClosed as ProviderClosed
 _boot_import_mark("done:websockets")
 _boot_import_mark("begin:dotenv")
 from dotenv import load_dotenv
@@ -1795,17 +1797,19 @@ def get_user_intention(user_id: str) -> dict[str, Any]:
         "details": "Non défini", "updated_at": utc_now(),
     }
 
-def get_skills_summary(user_id: str) -> dict[str, Any]:
+def get_skills_summary(user_id: str, *, include_legacy: bool = True) -> dict[str, Any]:
     """Build maturity only from branch-level assessments approved by the supervisor."""
     user_id = valid_user(user_id)
     with db_connection() as db:
-        skill_columns = _skill_table_columns(db)
-        xp_expression = "xp" if "xp" in skill_columns else "0.0 AS xp"
-        legacy_rows = db.execute(
-            f"""SELECT skill_name, level, {xp_expression}, evidence, updated_at
-                FROM skills WHERE user_id=?""",
-            (user_id,),
-        ).fetchall()
+        legacy_rows = []
+        if include_legacy:
+            skill_columns = _skill_table_columns(db)
+            xp_expression = "xp" if "xp" in skill_columns else "0.0 AS xp"
+            legacy_rows = db.execute(
+                f"""SELECT skill_name, level, {xp_expression}, evidence, updated_at
+                    FROM skills WHERE user_id=?""",
+                (user_id,),
+            ).fetchall()
         test_rows = db.execute(
             """SELECT test_name, passed, score, details, tested_at
                FROM competency_tests
@@ -2761,13 +2765,16 @@ def save_conversation_turn(
                 db, user_id, commit=False,
                 conversation_ids=source_conversation_ids,
                 include_counts=False,
+                # SQLite substr stops at an embedded NUL. Keep the original
+                # Python normalization in that case, even for remote turns.
+                index_in_sql=(
+                    source == "gemini_live" and "\x00" not in user_text + assistant_text
+                    and bool(getattr(db, "supports_remote_transactions_only", False))
+                ),
             )
-            through_id = int(db.execute(
-                "SELECT COALESCE(MAX(id), 0) FROM conversations WHERE user_id=?",
-                (user_id,),
-            ).fetchone()[0])
-            if through_id:
-                enqueue_conversation_finalization(db, user_id, through_id)
+            # Scope the durable job to this turn's actual last insert.
+            # No extra MAX read or assumption that the two IDs are adjacent.
+            enqueue_conversation_finalization(db, user_id, source_conversation_ids[-1])
             db.commit()
     except Exception:
         record_persistence_event("save_failed", diagnostic_source)
@@ -3116,33 +3123,89 @@ def get_identity_context(
 
     ensure_user_state_initialized(user_id)
     _identity_timing_mark("initialisation_etat_utilisateur")
-    em = get_emotions(user_id)
-    rel = get_relationship(user_id)
-    intent = get_user_intention(user_id)
-    _identity_timing_mark("emotions_relation_intention")
+    def _profile_and_learning():
+        em = get_emotions(user_id)
+        rel = get_relationship(user_id)
+        intent = get_user_intention(user_id)
+        with db_connection() as db:
+            count = count_active_episodic_memories(db, user_id)
+            goals = db.execute(
+                """SELECT title, progress FROM goals
+                   WHERE user_id=? AND status='active' ORDER BY id DESC LIMIT 5""",
+                (user_id,),
+            ).fetchall()
+        summary = get_latest_summary(user_id) or "Aucun résumé autobiographique consolidé."
+        with db_connection() as development_db:
+            recent_decisions = list_decisions(development_db, user_id, limit=5)
+            documented_preferences = list_preferences(development_db, user_id, limit=12)
+        with db_connection() as learning_db:
+            imitation_state = list_imitation_learning(learning_db, user_id, limit=6)
+            causal_state = list_causal_learning(learning_db, user_id)
+            correction_guidance = format_causal_learning_guidance(
+                learning_db, user_id, limit=8, max_chars=5000
+            )
+            supervised_agenda = format_supervised_learning_agenda(
+                learning_db, user_id, limit=5, max_chars=2200
+            )
+        with db_connection() as goals_db:
+            personal_goals_state = list_personal_learning_goals(goals_db, user_id, limit=8)
+            personal_goal_suggestions = suggest_personal_learning_goals(goals_db, user_id, limit=5)
+        return (
+            em, rel, intent, count, goals, summary, recent_decisions, documented_preferences,
+            imitation_state, causal_state, correction_guidance, supervised_agenda,
+            personal_goals_state, personal_goal_suggestions,
+        )
 
-    skills_summary = get_skills_summary(user_id)  
-    skills = skills_summary["skills"]  
-    avg_level = float(skills_summary["average_level"])  
-    cognitive_profile = skills_summary["cognitive_profile"]  
-    _identity_timing_mark("profil_competences")
+    def _knowledge():
+        with db_connection() as knowledge_db:
+            return retrieve_acquired_knowledge(knowledge_db, user_id, query=query, limit=10)
 
-    behavior = cognitive_profile.get("behavior", {})  
+    def _remote_read(name, load):
+        # Each worker opens, uses and closes its own handle. No connection
+        # or transaction crosses threads, and exceptions reach the caller.
+        started = time.monotonic()
+        with live_database_phase():
+            result = load()
+        log.info("[GEMINI LIVE READ] phase=%s seconds=%.2f", name, time.monotonic() - started)
+        return result
 
-    with db_connection() as db:  
-        count = count_active_episodic_memories(db, user_id)  
+    parallel = include_shared_snapshot and StorageSettings.from_env().backend == "turso"
+    pool = ThreadPoolExecutor(max_workers=2) if parallel else None
+    try:
+        if pool:
+            profile_future = pool.submit(_remote_read, "profil_apprentissages", _profile_and_learning)
+        skills_summary = get_skills_summary(user_id, include_legacy=False) if parallel else get_skills_summary(user_id)
+        avg_level = float(skills_summary["average_level"])
+        cognitive_profile = skills_summary["cognitive_profile"]
+        behavior = cognitive_profile.get("behavior", {})
+        _identity_timing_mark("profil_competences")
 
-        goals = db.execute(  
-            """  
-            SELECT title, progress  
-            FROM goals  
-            WHERE user_id=? AND status='active'  
-            ORDER BY id DESC  
-            LIMIT 5  
-            """,  
-            (user_id,),  
-        ).fetchall()  
-    _identity_timing_mark("compteur_memoires_et_objectifs")
+        autobiographical_context = build_autobiographical_context(
+            user_id, query=query, recent_limit=8, relevant_limit=5
+        )
+        _identity_timing_mark("episodes_autobiographiques")
+        # Both readers below need the just-indexed episodes. Never move
+        # either of them ahead of the synchronous backfill above.
+        if pool:
+            knowledge_future = pool.submit(_remote_read, "connaissances_acquises", _knowledge)
+        shared_snapshot = get_shared_brain_snapshot_with_retry(
+            db_connection, user_id, limit=8, query=query
+        )
+        shared_brain_context = format_shared_brain_context(shared_snapshot)
+        _identity_timing_mark("cerveau_partage")
+        acquired_knowledge = knowledge_future.result() if pool else _knowledge()
+        acquired_knowledge_context = format_acquired_knowledge_context(
+            acquired_knowledge, max_chars=4200
+        )
+        (
+            em, rel, intent, count, goals, summary, recent_decisions, documented_preferences,
+            imitation_state, causal_state, correction_guidance, supervised_agenda,
+            personal_goals_state, personal_goal_suggestions,
+        ) = profile_future.result() if pool else _profile_and_learning()
+    finally:
+        if pool:
+            pool.shutdown(wait=True, cancel_futures=True)
+    _identity_timing_mark("fin_lectures")
 
     validated_skill_lines = []
     for system_key, system_data in cognitive_profile.get("systems", {}).items():
@@ -3204,51 +3267,6 @@ def get_identity_context(
         f"- {g['title']} (progression {g['progress']:.0f} %)"  
         for g in goals  
     ) or "Aucun objectif actif."  
-
-    summary = (
-        get_latest_summary(user_id)
-        or "Aucun résumé autobiographique consolidé."
-    )
-    _identity_timing_mark("resume_autobiographique")
-
-    autobiographical_context = build_autobiographical_context(
-        user_id, query=query, recent_limit=8, relevant_limit=5
-    )
-    _identity_timing_mark("episodes_autobiographiques")
-
-    with db_connection() as development_db:
-        recent_decisions = list_decisions(development_db, user_id, limit=5)
-        documented_preferences = list_preferences(development_db, user_id, limit=12)
-    _identity_timing_mark("decisions_et_preferences")
-
-    shared_snapshot = get_shared_brain_snapshot_with_retry(
-        db_connection, user_id, limit=8, query=query
-    )
-    shared_brain_context = format_shared_brain_context(shared_snapshot)
-    _identity_timing_mark("cerveau_partage")
-
-    with db_connection() as knowledge_db:
-        acquired_knowledge = retrieve_acquired_knowledge(knowledge_db, user_id, query=query, limit=10)
-    acquired_knowledge_context = format_acquired_knowledge_context(
-        acquired_knowledge, max_chars=4200
-    )
-    _identity_timing_mark("connaissances_acquises")
-
-    with db_connection() as learning_db:
-        imitation_state = list_imitation_learning(learning_db, user_id, limit=6)
-        causal_state = list_causal_learning(learning_db, user_id)
-        correction_guidance = format_causal_learning_guidance(
-            learning_db, user_id, limit=8, max_chars=5000
-        )
-        supervised_agenda = format_supervised_learning_agenda(
-            learning_db, user_id, limit=5, max_chars=2200
-        )
-    _identity_timing_mark("apprentissages_et_guidance_causale")
-
-    with db_connection() as goals_db:
-        personal_goals_state = list_personal_learning_goals(goals_db, user_id, limit=8)
-        personal_goal_suggestions = suggest_personal_learning_goals(goals_db, user_id, limit=5)
-    _identity_timing_mark("objectifs_personnels_et_suggestions")
 
     personal_goals_context = "\n".join(
         f"- {goal['title']} | état={goal['status']} | progression={goal['progress']:.0f}% "
@@ -7785,6 +7803,9 @@ async def websocket_endpoint(
         "first_output_at": None,
     }
 
+    audio_pending = False
+    last_audio_end = None
+    provider_go_away = False
     try:
         live_init_started_at = time.monotonic()
         log.info("[GEMINI LIVE] Ouverture session modèle=%s", GEMINI_LIVE_MODEL)
@@ -7957,6 +7978,7 @@ async def websocket_endpoint(
                 )
 
             async def client_to_gemini():
+                nonlocal audio_pending, last_audio_end
                 while True:
                     payload = await websocket.receive_json()
                     if not isinstance(payload, dict):
@@ -7999,6 +8021,12 @@ async def websocket_endpoint(
                             await websocket.close(code=status.WS_1011_INTERNAL_ERROR)
                             return
                         await websocket.send_json({"type": "audio_context_ready"})
+                        continue
+                    if action == "audio_stream_end":
+                        if audio_pending:
+                            audio_pending = False
+                            last_audio_end = time.monotonic()
+                            await send_to_gemini({"realtimeInput": {"audioStreamEnd": True}})
                         continue
                     if action == "audio_chunk":
                         pcm = payload.get("pcm_data")
@@ -8125,16 +8153,26 @@ async def websocket_endpoint(
                                 "[GEMINI LIVE] Échec du rappel contextuel avant le message utilisateur"
                             )
                             raise
+                    # Don't start timing a new input while the previous turn
+                    # still owns the context. Silence markers never open turns.
+                    await brain_context_ready.wait()
+                    if action == "audio_chunk":
+                        audio_pending = True
+                        last_audio_end = None
                     if live_turn_state["response_started_at"] is None:
                         live_turn_state["response_started_at"] = time.monotonic()
                     await send_to_gemini(message)
                     if pending_merged_user_text is not None:
                         live_turn_state["user"] = pending_merged_user_text
             async def gemini_to_client():
+                nonlocal audio_pending, last_audio_end, provider_go_away
                 async for raw_message in gemini_ws:
                     response = json.loads(raw_message)
                     if not isinstance(response, dict):
                         continue
+                    if "goAway" in response:
+                        provider_go_away = True
+                        log.info("[GEMINI LIVE] Provider announced session shutdown")
                     if "error" in response:
                         error_message = _normalize_live_error_message(
                             response["error"]
@@ -8307,6 +8345,9 @@ async def websocket_endpoint(
 
                     if server_content.get("turnComplete") is True:
                         live_turn_completed_at = time.monotonic()
+                        audio_pending = False
+                        completed_audio_end = last_audio_end
+                        last_audio_end = None
                         live_response_started_at = live_turn_state["response_started_at"]
                         live_first_output_at = live_turn_state["first_output_at"]
                         if live_response_started_at is not None:
@@ -8479,7 +8520,9 @@ async def websocket_endpoint(
                                 # completed turn, then reuse it for this session.
                                 if live_turn_state["maturity"] is None:
                                     live_turn_state["maturity"] = float(
-                                        get_skills_summary(user_id).get("average_level", 0.0)
+                                        (get_skills_summary(user_id, include_legacy=False)
+                                         if StorageSettings.from_env().backend == "turso"
+                                         else get_skills_summary(user_id)).get("average_level", 0.0)
                                     )
                                 maturity = live_turn_state["maturity"]
                                 speech_reason = _live_speech_reason(
@@ -8529,6 +8572,13 @@ async def websocket_endpoint(
                         # The optional memory-doubt retrieval is deliberately performed
                         # after audio is sent so it cannot delay the user's first sound.
                         live_release_started_at = time.monotonic()
+                        if completed_audio_end is not None:
+                            log.info(
+                                "[GEMINI LIVE TIMING] audio_end_to_complete_seconds=%.2f "
+                                "audio_end_to_release_seconds=%.2f",
+                                live_turn_completed_at - completed_audio_end,
+                                live_release_started_at - completed_audio_end,
+                            )
                         if lexical_gate_passed:
                             for audio_chunk in live_turn_state["audio"]:
                                 await websocket.send_json({
@@ -8726,6 +8776,34 @@ async def websocket_endpoint(
                 websocket,
             )
 
+    except ProviderClosed as exc:
+        # Keep the upstream close distinct from a rejected browser ticket.
+        # Neither raw provider diagnostics nor the transcript belong in logs.
+        code = exc.rcvd.code if exc.rcvd is not None else 1006
+        policy = code == 1008
+        log.warning(
+            "[GEMINI LIVE] provider_close=%d elapsed_seconds=%.2f "
+            "go_away=%s audio_pending=%s turn_in_progress=%s",
+            code, time.monotonic() - live_init_started_at, provider_go_away,
+            audio_pending, live_turn_state["response_started_at"] is not None,
+        )
+        try:
+            await websocket.send_json({
+                "type": "error",
+                "message": (
+                    "Gemini a interrompu la session (1008). Relance le mode Live."
+                    if policy else "Connexion à Gemini interrompue."
+                ),
+            })
+        except Exception:
+            pass
+        try:
+            await websocket.close(
+                code=1008 if policy else 1011,
+                reason="gemini_policy" if policy else "gemini_disconnected",
+            )
+        except Exception:
+            pass
     except LiveStorageCutover:
         log.info("[GEMINI LIVE] Initialization/session stopped for storage cutover.")
     except WebSocketDisconnect:

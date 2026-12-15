@@ -1786,3 +1786,96 @@ def test_live_remote_adapter_reuses_sessions_and_releases_only_validated_audio(
         assert check.execute(
             "SELECT COUNT(*) FROM conversation_finalization_outbox WHERE status='pending'"
         ).fetchone()[0] == 2
+
+
+def test_live_audio_end_once_and_policy_close_protects_partial_turn(monkeypatch, tmp_path, caplog):
+    import server
+    from websockets.exceptions import ConnectionClosedError
+    from websockets.frames import Close
+
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    for key in ("TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "CHAPPIE_ALLOW_TURSO_MIGRATION"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(server, "DB_PATH", tmp_path / "policy.sqlite")
+    monkeypatch.setattr(server, "STORAGE_MIGRATION_PENDING_CUTOVER", False)
+    monkeypatch.setattr(server, "GEMINI_API_KEY", "fake")
+    server.init_db()
+
+    class Provider(FakeGeminiLiveSocket):
+        async def __anext__(self):
+            if self._yielded:
+                raise ConnectionClosedError(Close(1008, "private-provider-detail"), None)
+            await asyncio.wait_for(self._ready.wait(), timeout=2)
+            self._yielded = True
+            return json.dumps({"serverContent": {
+                "inputTranscription": {"text": "bonjour"},
+                "outputTranscription": {"text": "unfinished"},
+            }})
+
+    provider = Provider()
+
+    @asynccontextmanager
+    async def fake_connection(websocket):
+        yield provider
+
+    monkeypatch.setattr(server, "supervised_gemini_connection", fake_connection)
+    client = FakeClientWebSocket([
+        {"action": "audio_stream_end"},
+        {"action": "audio_chunk", "pcm_data": "AQI="},
+        {"action": "audio_stream_end", "data": "ignored"},
+        {"action": "audio_stream_end"},
+    ])
+    asyncio.run(server.websocket_endpoint(client, ticket=server.live_ws_tickets.issue("creator")))
+    realtime = [item["realtimeInput"] for item in provider.sent if "realtimeInput" in item]
+    assert len(realtime) == 2
+    assert "audio" in realtime[0] and realtime[1] == {"audioStreamEnd": True}
+    assert (client.close_code, client.close_reason) == (1008, "gemini_policy")
+    assert "private-provider-detail" not in caplog.text + str(client.sent)
+    assert not any(p["type"] == "audio_stream" for p in client.sent)
+    with server.db_connection() as db:
+        rows = db.execute("SELECT role, content FROM conversations WHERE user_id='creator'").fetchall()
+        assert [tuple(row) for row in rows] == [("user", "bonjour")]
+
+
+def test_live_parallel_identity_matches_serial_and_waits_for_backfill(monkeypatch, tmp_path):
+    import threading
+    import server
+    from storage.libsql_adapter import LibSQLConnectionAdapter
+
+    path = tmp_path / "profile.sqlite"
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    for key in ("TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "CHAPPIE_ALLOW_TURSO_MIGRATION"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(server, "DB_PATH", path)
+    monkeypatch.setattr(server, "STORAGE_MIGRATION_PENDING_CUTOVER", False)
+    server.init_db()
+    server.ensure_user_state_initialized("creator")
+    with server.db_connection() as db:
+        db.execute("""INSERT INTO conversations(user_id,role,content,created_at)
+                      VALUES ('creator','user','zorbital','2026-01-01')""")
+        db.commit()
+
+    # Compare identical cognitive inputs, including the wall-clock context.
+    monkeypatch.setattr(server, "local_now", lambda: "2026-01-01T12:00:00+01:00")
+    opened_by = set()
+
+    def local_adapter(settings):
+        opened_by.add(threading.get_ident())
+        return LibSQLConnectionAdapter(sqlite3.connect(path))
+
+    with monkeypatch.context() as remote:
+        remote.setattr(server, "open_storage_connection", local_adapter)
+        remote.setenv("CHAPPIE_STORAGE_BACKEND", "turso")
+        original = server.retrieve_acquired_knowledge
+
+        def check_backfill(db, user_id, **kwargs):
+            assert db.execute("SELECT COUNT(*) FROM autobiographical_events").fetchone()[0] == 1
+            return original(db, user_id, **kwargs)
+
+        remote.setattr(server, "retrieve_acquired_knowledge", check_backfill)
+        with server.live_database_phase():
+            parallel = server.get_identity_context("creator", include_shared_snapshot=True)
+        assert len(opened_by) >= 2
+    serial = server.get_identity_context("creator", include_shared_snapshot=True)
+    assert parallel == serial
+    assert "zorbital" in parallel[0]

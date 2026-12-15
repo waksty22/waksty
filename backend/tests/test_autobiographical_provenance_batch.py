@@ -106,7 +106,7 @@ class ProvenanceBatchTests(unittest.TestCase):
             {30},
         )
 
-    def test_end_to_end_backfill_and_oldest_recall_after_restart(self):
+    def test_end_to_end_backfill_and_oldest_recall(self):
         autobio.init_autobiographical_tables(self.db)
         for index in range(1, 1202):
             user_id = "other" if index % 17 == 0 else "creator"

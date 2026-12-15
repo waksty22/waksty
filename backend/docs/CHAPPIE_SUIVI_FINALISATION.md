@@ -48,3 +48,14 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
   toute régression avant d'ouvrir l'unique PR globale de l'étape 3.
 - Pas de fusion, pas de déploiement, pas de modification de données Turso
   de production autorisés par cette synchronisation.
+
+### Travail supplémentaire — provenance stricte
+- `f177b0fae5de1fa4535b77d4946573eb77f12ea5`: validation stricte
+  des types d'identifiants source/événement; refus des alias booléens,
+  flottants et chaînes qui pourraient correspondre à un ID existant.
+- `d232c40ecc44cfc5ee6ea1e957852c9768a97e18`: cas de
+  régression ajoutés aux tests de provenance.
+- `dd06d3d10260a3bef132280fd46d2107aedd2320`: même garantie
+  dans le mode de test sans table conversations.
+- **Statut: changements committés, non testés dans un terminal/CI à ce stade.**
+  Ne pas annoncer la clôture de l'étape 3 avant tests et intégration réelle.

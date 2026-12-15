@@ -124,7 +124,12 @@ def _matching_autobiographical_source_event_ids(
         source_table_exists = _conversations_table_exists(db)
     # Preserve compatibility with isolated callers that have no source table.
     if not source_table_exists:
-        return {int(item["id"]) for item in items}
+        return {
+            item["id"] for item in items
+            if type(item.get("id")) is int and item["id"] > 0
+            and type(item.get("source_conversation_id")) is int
+            and item["source_conversation_id"] > 0
+        }
     # Reject malformed provenance identifiers without aborting the whole recall.
     # An invalid source must never become a trusted autobiographical memory.
     source_ids = []

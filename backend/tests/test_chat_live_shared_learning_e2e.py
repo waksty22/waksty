@@ -1718,3 +1718,71 @@ def test_memory_relevance_doubt_ignores_only_unmeasured_confidence():
         {"content": "Mesure invalide", "confidence": "0.1"},
         {"content": "Valeur booléenne", "confidence": True},
     ]) is None
+
+
+def test_live_remote_adapter_reuses_sessions_and_releases_only_validated_audio(
+    monkeypatch, tmp_path, caplog
+):
+    """Run two real endpoint turns on the production adapter with local data."""
+    import logging
+    import server
+    from storage.libsql_adapter import LibSQLConnectionAdapter
+
+    path = tmp_path / "live-turns.sqlite3"
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    for key in ("TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "CHAPPIE_ALLOW_TURSO_MIGRATION",
+                "CHAPPIE_COGNITIVE_CYCLE_STORAGE"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(server, "DB_PATH", path)
+    monkeypatch.setattr(server, "STORAGE_MIGRATION_PENDING_CUTOVER", False)
+    monkeypatch.setattr(server, "GEMINI_API_KEY", "fake")
+    server.init_db()
+    opened = []
+
+    def open_local_adapter(settings):
+        assert settings.backend == "turso"
+        db = sqlite3.connect(path)
+        db.execute("PRAGMA foreign_keys=ON")
+        db.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 100)
+        opened.append(db)
+        return LibSQLConnectionAdapter(db)
+
+    class AudioProvider(TwoTurnFakeGeminiLiveSocket):
+        async def __anext__(self):
+            result = json.loads(await super().__anext__())
+            result["serverContent"]["modelTurn"]["parts"].append(
+                {"inlineData": {"data": "AQI=", "mimeType": "audio/pcm;rate=24000"}}
+            )
+            return json.dumps(result)
+
+    provider = AudioProvider()
+
+    @asynccontextmanager
+    async def fake_connection(websocket):
+        yield provider
+
+    monkeypatch.setattr(server, "supervised_gemini_connection", fake_connection)
+    monkeypatch.setattr(server, "open_storage_connection", open_local_adapter)
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "turso")
+    monkeypatch.setattr(server, "schedule_conversation_finalization", lambda user_id: True)
+    client = TurnGatedFakeClientWebSocket([
+        {"action": "audio_chunk", "pcm_data": "AQI="},
+        {"action": "audio_chunk", "pcm_data": "BAU="},
+    ])
+    with caplog.at_level(logging.INFO, logger="chappie"):
+        asyncio.run(server.websocket_endpoint(client, ticket=server.live_ws_tickets.issue("creator")))
+    assert provider.refresh_seen_before_second_input
+    assert [p["reason"] for p in client.sent if p["type"] == "speech_blocked"] == ["vocabulary"]
+    assert sum(p["type"] == "audio_stream" for p in client.sent) == 1
+    assert sum(p["type"] == "turn_complete" for p in client.sent) == 2
+    assert "decision=vocabulary" in caplog.text and "decision=allowed" in caplog.text
+    assert "turn_complete_to_ready_seconds=" in caplog.text
+    assert not any("zorbital" in r.message for r in caplog.records if "LIVE SPEECH" in r.message)
+    assert 0 < len(opened) <= 9
+    with sqlite3.connect(path) as check:
+        assert check.execute(
+            "SELECT role, content FROM conversations WHERE user_id='creator' ORDER BY id"
+        ).fetchall() == [("user", "zorbital"), ("user", "zorbital"), ("assistant", "zorbital")]
+        assert check.execute(
+            "SELECT COUNT(*) FROM conversation_finalization_outbox WHERE status='pending'"
+        ).fetchone()[0] == 2

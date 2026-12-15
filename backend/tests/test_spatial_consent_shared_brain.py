@@ -97,3 +97,58 @@ def test_query_aware_spatial_recall_keeps_consent_filtering():
     assert all(row["session_id"] != "denied" for row in snapshot["spatial_visits"])
     assert all(row["place_id"] != "place-denied" for row in snapshot["place_memories"])
     db.close()
+
+
+def test_map_and_recall_exclude_foreign_revoked_and_unattributed_gps():
+    from world.spatial_memory import get_map_state
+
+    db = make_db()
+    seed(db)
+    db.execute("UPDATE spatial_visits SET user_id='creator' WHERE session_id='other-user'")
+    db.execute("UPDATE place_memories SET user_id='creator' WHERE session_id='other-user'")
+    db.execute("""INSERT INTO place_memories
+        (place_id,user_id,label,description,session_id,latitude,longitude,last_seen_at)
+        VALUES ('orphan','creator','parc privé','parc secret',NULL,1,2,'2026-03-01')""")
+    state = get_map_state(db, "creator")
+    assert [row["session_id"] for row in state["sessions"]] == ["allowed"]
+    assert [row["session_id"] for row in state["visits"]] == ["allowed"]
+    assert state["statistics"] == {
+        "sessions": 1, "location_samples": 1, "known_place_observations": 2
+    }
+    allowed = {"place-allowed", "place-visual"}
+    assert {row["place_id"] for row in state["places"]} == allowed
+    for query in ("", "parc privé"):
+        snapshot = get_shared_brain_snapshot(db, "creator", query=query)
+        assert {row["place_id"] for row in snapshot["place_memories"]} == allowed
+        assert snapshot["statistics"]["totals"]["place_memories"] == 2
+    db.close()
+
+
+def test_native_libsql_snapshot_and_map_agree_after_loss_of_consent(tmp_path):
+    import libsql
+    from contextlib import closing
+    from storage.libsql_adapter import adapt_libsql_connection
+    from world.spatial_memory import (
+        get_map_state, init_spatial_tables, record_location,
+        record_place_observation, start_location_session,
+    )
+
+    path = str(tmp_path / "consent.db")
+    with closing(adapt_libsql_connection(libsql.connect(path))) as db:
+        init_spatial_tables(db)
+        sid = start_location_session(db, "creator", True)["session_id"]
+        record_location(db, "creator", sid, 48, 2)
+        record_place_observation(db, "creator", "Grand parc arboré", 48, 2, session_id=sid)
+        visual = record_place_observation(db, "creator", "Clocher bleu")
+        assert len(get_shared_brain_snapshot(db, "creator")["place_memories"]) == 2
+        db.execute("UPDATE spatial_sessions SET consented=0 WHERE session_id=?", (sid,))
+        db.commit()
+
+    with closing(adapt_libsql_connection(libsql.connect(path))) as db:
+        snapshot = get_shared_brain_snapshot(db, "creator", query="parc")
+        state = get_map_state(db, "creator")
+        for key, map_key in (("spatial_visits", "visits"), ("spatial_sessions", "sessions")):
+            assert snapshot[key] == state[map_key] == []
+            assert snapshot["statistics"]["totals"][key] == 0
+        assert [row["place_id"] for row in snapshot["place_memories"]] == [visual["place_id"]]
+        assert [row["place_id"] for row in state["places"]] == [visual["place_id"]]

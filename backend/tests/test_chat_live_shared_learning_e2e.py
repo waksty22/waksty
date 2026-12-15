@@ -622,6 +622,7 @@ def test_interrupted_live_visual_turn_does_not_persist_model_description(
 
     database_path = tmp_path / "live-visual-interrupted.sqlite3"
     monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE", "1")
     monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
     monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
     monkeypatch.delenv("CHAPPIE_ALLOW_TURSO_MIGRATION", raising=False)
@@ -663,6 +664,11 @@ def test_interrupted_live_visual_turn_does_not_persist_model_description(
         ).fetchone()[0]
         assert confirmed_visuals == 0
         assert camera_receipts == 1
+        # Interrupted visual output is not a completed cognitive cycle.
+        assert db.execute(
+            "SELECT COUNT(*) FROM cognitive_cycle_runs WHERE user_id=?",
+            ("creator",),
+        ).fetchone()[0] == 0
         assert db.execute(
             """SELECT COUNT(*) FROM personal_vocabulary
                WHERE user_id=?""",

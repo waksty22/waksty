@@ -612,7 +612,7 @@ def _counts(
     db: sqlite3.Connection, user_id: str, *, empty_modules: set[str] | None = None,
     ranked: bool = False,
 ) -> dict[str, int]:
-    """Read all per-module totals with one schema lookup and one aggregate query.
+    """Read all per-module totals with one schema lookup and one shallow aggregate query.
 
     Table names and predicates are fixed in this module. Optional legacy tables
     are omitted exactly as _count() treated missing tables; spatial aggregates
@@ -678,19 +678,20 @@ def _counts(
                 # masquerade as an empty result, even on the first turn.
                 order_by = ", ".join((order_by, *_RANK_COLUMNS[table]))
             aggregate_queries.append(
-                f"SELECT '{key}' AS module, (SELECT COUNT(*) FROM {effective_table} "
-                f"WHERE {predicate} ORDER BY {order_by}) AS total"
+                f"(SELECT COUNT(*) FROM {effective_table} "
+                f'WHERE {predicate} ORDER BY {order_by}) AS "{key}"'
             )
             continue
         # The SQL is assembled only from the fixed TABLES constants above.
         aggregate_queries.append(
-            f"SELECT '{key}' AS module, COUNT(*) AS total "
-            f"FROM {effective_table} WHERE {predicate}"
+            f"(SELECT COUNT(*) "
+            f'FROM {effective_table} WHERE {predicate}) AS "{key}"'
         )
 
     if aggregate_queries:
-        for row in db.execute(" UNION ALL ".join(aggregate_queries), (user_id,) * len(aggregate_queries)).fetchall():
-            totals[row["module"]] = int(row["total"])
+        row = db.execute("SELECT " + ", ".join(aggregate_queries), (user_id,) * len(aggregate_queries)).fetchone()
+        for key in row.keys():
+            totals[key] = int(row[key])
     if empty_modules is not None:
         empty_modules.update(key for key in ordinary_modules if totals[key] == 0)
     return totals

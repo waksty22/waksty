@@ -21,3 +21,4 @@ jobs:
         run: |
           python -m pytest -q backend/tests/test_cognitive_cycle_evidence_json_integrity.py
           python -m pytest -q backend/tests -k 'cognitive_cycle or chat_live_shared_learning'
+          python -m pytest -q backend/tests

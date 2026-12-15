@@ -286,10 +286,19 @@ def get_cognitive_cycle(db, user_id: str, run_id: int) -> dict[str, Any] | None:
         (run_id, user_id),
     ).fetchall()
     result["events"] = []
-    for event in events:
+    for index, event in enumerate(events):
         item = dict(event)
+        # A corrupt or partially rewritten journal must never be treated as
+        # a valid cognitive history by a later Chat/Live retry.
+        if index >= len(CYCLE_STAGES) or item["stage"] != CYCLE_STAGES[index]:
+            raise ValueError("Persisted cognitive-cycle stage sequence is invalid.")
         item["evidence"] = _parse_persisted_evidence(item.pop("evidence_json"))
         result["events"].append(item)
+    expected_stage = result["events"][-1]["stage"] if result["events"] else ""
+    if result["current_stage"] != expected_stage:
+        raise ValueError("Persisted cognitive-cycle stage cursor is inconsistent.")
+    if result["status"] == "completed" and len(result["events"]) != len(CYCLE_STAGES):
+        raise ValueError("Completed cognitive cycle is missing stage evidence.")
     return result
 
 

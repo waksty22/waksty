@@ -70,6 +70,42 @@ class ProvenanceBatchTests(unittest.TestCase):
             {13},
         )
 
+    def test_duplicate_source_ids_keep_only_matching_event(self):
+        self.db.execute(
+            "INSERT INTO conversations VALUES (7, 'creator', 'user', 'original', '2026-12-15')"
+        )
+        items = [
+            {"id": 20, "source_conversation_id": 7, "actor": "user",
+             "content": "original", "happened_at": "2026-12-15"},
+            {"id": 21, "source_conversation_id": 7, "actor": "assistant",
+             "content": "original", "happened_at": "2026-12-15"},
+            {"id": 22, "source_conversation_id": 7, "actor": "user",
+             "content": "changed", "happened_at": "2026-12-15"},
+            {"id": 23, "source_conversation_id": 7, "actor": "user",
+             "content": "original", "happened_at": "2026-12-14"},
+        ]
+        self.assertEqual(
+            autobio._matching_autobiographical_source_event_ids(
+                self.db, "creator", items
+            ),
+            {20},
+        )
+
+    def test_missing_source_table_rejects_malformed_identifiers(self):
+        self.db.execute("DROP TABLE conversations")
+        items = [
+            {"id": 30, "source_conversation_id": 8},
+            {"id": True, "source_conversation_id": 8},
+            {"id": 31, "source_conversation_id": "8"},
+            {"id": 32, "source_conversation_id": -1},
+        ]
+        self.assertEqual(
+            autobio._matching_autobiographical_source_event_ids(
+                self.db, "creator", items
+            ),
+            {30},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

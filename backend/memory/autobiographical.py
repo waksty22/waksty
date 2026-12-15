@@ -129,12 +129,9 @@ def _matching_autobiographical_source_event_ids(
     # An invalid source must never become a trusted autobiographical memory.
     source_ids = []
     for item in items:
-        try:
-            source_id = int(item["source_conversation_id"])
-            if source_id > 0:
-                source_ids.append(source_id)
-        except (KeyError, TypeError, ValueError, OverflowError):
-            continue
+        source_id = item.get("source_conversation_id")
+        if type(source_id) is int and source_id > 0:
+            source_ids.append(source_id)
     source_ids = list(dict.fromkeys(source_ids))
     if not source_ids:
         return set()
@@ -153,9 +150,10 @@ def _matching_autobiographical_source_event_ids(
         source_by_id.update({row["id"]: row for row in sources})
     valid_event_ids: set[int] = set()
     for item in items:
-        try:
-            source_id = int(item["source_conversation_id"])
-        except (KeyError, TypeError, ValueError, OverflowError):
+        source_id = item.get("source_conversation_id")
+        event_id = item.get("id")
+        if (type(source_id) is not int or source_id < 1
+                or type(event_id) is not int or event_id < 1):
             continue
         source = source_by_id.get(source_id)
         content = source["content"] if source is not None else None
@@ -166,7 +164,7 @@ def _matching_autobiographical_source_event_ids(
             and content.strip()[:8000] == item.get("content")
             and source["created_at"] == item.get("happened_at")
         ):
-            valid_event_ids.add(int(item["id"]))
+            valid_event_ids.add(event_id)
     return valid_event_ids
 
 

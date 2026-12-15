@@ -1,0 +1,21 @@
+name: Step 2 cognitive integrity validation
+on:
+  push:
+    branches:
+      - finish/step-2-evidence-json-integrity
+  workflow_dispatch:
+jobs:
+  cognitive-integrity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install isolated test dependency
+        run: python -m pip install pytest
+      - name: Run cognitive journal regression tests
+        env:
+          PYTHONPATH: backend
+        run: python -m pytest -q backend/tests/test_cognitive_cycle_evidence_json_integrity.py

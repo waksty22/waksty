@@ -726,3 +726,33 @@ def test_remote_failure_on_later_page_never_returns_partial_knowledge():
         retrieve_acquired_knowledge(InterruptedConnection(), "creator", "montre")
     assert retrieve_acquired_knowledge(db, "creator", "montre")["candidate_count"] == 1001
     db.close()
+
+
+def test_model_replies_cannot_become_teaching_by_repetition_or_a_false_event_label():
+    db = make_db()
+    db.execute("CREATE TABLE conversations (id INTEGER PRIMARY KEY, user_id, role, content, created_at)")
+    for index in range(1, 4):
+        db.execute("INSERT INTO conversations VALUES (?, 'creator','assistant','zéphyr','2026-11-02')", (index,))
+        db.execute(
+            "INSERT INTO autobiographical_events VALUES (?, 'creator','assistant','user_statement',"
+            "'zéphyr','2026-11-02',?)", (index, index)
+        )
+    before = db.total_changes
+    result = retrieve_acquired_knowledge(db, "creator", "zéphyr")
+    assert len(result["items"]) == 3
+    for item in result["items"]:
+        assert item["source"] == "autobiographical_events:assistant"
+        assert item["event_type"] == "chappie_response"
+        assert item["status"] == "experience_only_not_proof_of_learning"
+    assert result["rules"]["model_output_is_not_personal_learning"] is True
+    assert db.total_changes == before
+    db.close()
+
+
+@pytest.mark.parametrize("budget", [500, 900, 5000])
+def test_model_origin_warning_survives_empty_or_partial_recall(budget):
+    for items in ([], [{"content": "x" * 6000}]):
+        context = format_acquired_knowledge_context({"items": items}, max_chars=budget)
+        assert "savoir général de Gemini" in context
+        assert len(context) <= budget
+        assert "xxxx" not in context

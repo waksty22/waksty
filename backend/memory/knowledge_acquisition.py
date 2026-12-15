@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterator
 
 from cognition.skill_evidence import assessment_status, decode_assessment_details
-from .autobiographical import _source_provenance_filter
+from .autobiographical import MODEL_ORIGIN_RULE, _source_provenance_filter, episode_view
 
 MAX_QUERY_CHARS = 200
 MAX_ITEMS = 12
@@ -253,7 +253,8 @@ def retrieve_acquired_knowledge(
             ),
         )
 
-    for row in experiences:
+    for raw_event in experiences:
+        row = episode_view(raw_event)
         actor = row.get("actor")
         event_type = row.get("event_type")
         conversation_id = row.get("source_conversation_id")
@@ -328,6 +329,7 @@ def retrieve_acquired_knowledge(
         "user_scoped": True,
         "verified_knowledge_only": False,
         "rules": {
+            "model_output_is_not_personal_learning": True,
             "observation_is_not_understanding": True,
             "teaching_is_not_independent_mastery": True,
             "experience_is_not_proof_of_learning": True,
@@ -355,13 +357,12 @@ def format_acquired_knowledge_context(
         "observed_not_understood = observé sans preuve de compréhension ; "
         "hypothesis_unverified = hypothèse non vérifiée ; "
         "experience_only_not_proof_of_learning = expérience autobiographique, "
-        "pas preuve d'apprentissage ; observed_not_understood = observation non comprise ; "
+        "pas preuve d'apprentissage ; "
         "supervised_skill_validated = compétence "
         "validée par évaluation supervisée réussie.",
     ]
     footer = (
-        "N'utilise une donnée que selon son statut. Une expérience ou une "
-        "observation peut aider à poser une question, mais ne doit jamais être "
+        MODEL_ORIGIN_RULE + " Une simple observation ou expérience ne doit jamais être "
         "présentée comme une connaissance acquise."
     )
     partial_note = "CONTEXTE PARTIEL : d'autres enregistrements sont conservés en base."

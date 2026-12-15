@@ -15,6 +15,23 @@ from datetime import datetime, timezone
 import unicodedata
 from typing import Any
 
+MODEL_ORIGIN_RULE = (
+    "Distingue le savoir général de Gemini des acquis de Chappie. "
+    "Une réponse du modèle, même répétée, ne prouve aucun apprentissage."
+)
+
+
+def episode_view(row: Any) -> dict[str, Any]:
+    """Never attribute a model reply to the user via a contradictory secondary label."""
+    item = dict(row)
+    actor = item.get("actor")
+    if actor == "assistant" and item.get("event_type") == "user_statement":
+        item["event_type"] = "chappie_response"
+    elif actor == "user" and item.get("event_type") == "chappie_response":
+        item["event_type"] = "user_statement"
+    return item
+
+
 # Match Python str.strip() for all Unicode White_Space characters.
 _SQL_STRIP_CHARSET = "char(9)||char(10)||char(11)||char(12)||char(13)||char(28)||char(29)||char(30)||char(31)||char(133)||char(160)||char(5760)||char(8192)||char(8193)||char(8194)||char(8195)||char(8196)||char(8197)||char(8198)||char(8199)||char(8200)||char(8201)||char(8202)||char(8232)||char(8233)||char(8239)||char(8287)||char(12288)||' '"
 
@@ -581,7 +598,7 @@ def list_autobiographical_events(
     ).fetchall()
     # Keep the SQL provenance check before LIMIT and independently verify
     # the returned page against its sources, in one bounded read (<=100 IDs).
-    items = [item for row in rows if _is_valid_autobiographical_event(item := dict(row))]
+    items = [item for row in rows if _is_valid_autobiographical_event(item := episode_view(row))]
     verified = _matching_autobiographical_source_event_ids(
         db, user_id, items, source_table_exists=bool(provenance_filter)
     )
@@ -711,7 +728,7 @@ def search_autobiographical_events(
             break
         page_candidates: list[_RankedEpisode] = []
         for row in rows:
-            item = dict(row)
+            item = episode_view(row)
             if not _is_valid_autobiographical_event(item):
                 continue
             normalized_content = _normalize_search_text(item["content"])
@@ -783,7 +800,7 @@ def search_autobiographical_events(
             (user_id, source_event_id),
         ).fetchall()
         for row in linked:
-            item = dict(row)
+            item = episode_view(row)
             if (
                 not _is_valid_autobiographical_event(item)
                 or not _source_matches_event(db, user_id, item, source_table_exists)
@@ -887,7 +904,7 @@ def find_related_autobiographical_events(
             break
         page_candidates: list[_RankedEpisode] = []
         for row in rows:
-            item = dict(row)
+            item = episode_view(row)
             if not _is_valid_autobiographical_event(item):
                 continue
             candidate_terms = terms(item["content"])

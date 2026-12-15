@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
 from cognition.skill_evidence import assessment_status, decode_assessment_details
-from memory.autobiographical import _source_provenance_filter
+from memory.autobiographical import _source_provenance_filter, episode_view
 
 SNAPSHOT_VERSION = "35.0"
 DEFAULT_LIMIT = 8
@@ -531,7 +531,7 @@ def _rows(
             raise
     decoded_rows: list[dict[str, Any]] = []
     for raw_row in rows:
-        item = dict(raw_row)
+        item = episode_view(raw_row) if table == "autobiographical_events" else dict(raw_row)
         if table == "competency_tests":
             # Never pass through permissive JSON decoding before checking the proof.
             item["details"] = decode_assessment_details(item.get("details"))

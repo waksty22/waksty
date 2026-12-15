@@ -281,6 +281,7 @@ def sync_autobiographical_events(
         db.execute(f"SAVEPOINT {savepoint}")
     try:
         inserted = 0
+        pending_events: list[tuple[Any, ...]] = []
         for row in rows:
             actor = row["role"]
             raw_content = row["content"]
@@ -297,16 +298,26 @@ def sync_autobiographical_events(
                 continue
             event_type = "user_statement" if actor == "user" else "chappie_response"
             importance = 3 if actor == "user" else 1
-            cursor = db.execute(
-                """
-                INSERT OR IGNORE INTO autobiographical_events
-                    (user_id, source_conversation_id, actor, event_type,
-                     content, happened_at, importance, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (user_id, source_id, actor, event_type, content[:8000],
-                 created_at, importance, created_at),
-            )
+            pending_events.append((
+                user_id, source_id, actor, event_type, content[:8000],
+                created_at, importance, created_at,
+            ))
+
+        # Keep the existing transaction and recall order. Sending a small batch
+        # per statement avoids one remote round trip per legacy message. The
+        # bound also keeps parameter counts and request payloads modest.
+        rows_per_insert = 16
+        insert_sql = """
+            INSERT OR IGNORE INTO autobiographical_events
+                (user_id, source_conversation_id, actor, event_type,
+                 content, happened_at, importance, created_at)
+            VALUES
+        """
+        for offset in range(0, len(pending_events), rows_per_insert):
+            batch = pending_events[offset:offset + rows_per_insert]
+            placeholders = ", ".join(["(?, ?, ?, ?, ?, ?, ?, ?)"] * len(batch))
+            parameters = tuple(value for event in batch for value in event)
+            cursor = db.execute(insert_sql + placeholders, parameters)
             inserted += max(0, cursor.rowcount)
 
         # Un enregistrement ciblé ne doit examiner que les réponses nouvellement

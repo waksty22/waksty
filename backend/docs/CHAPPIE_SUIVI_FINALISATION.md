@@ -125,3 +125,25 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
   SHA actuels, vérifier les nouvelles divergences avant intégration. Réserver
   la mesure réseau à une base isolée et les essais voix réels à une session
   autorisée. Aucune fusion ou action de production dans cette reprise.
+
+### Reprise après 4d18f91 — consolidation et rappel épisodique
+- Synchronisation de main 35da837 et des PR #593, #595, #596, #597.
+  Têtes inchangées depuis le dernier suivi, CI verte, aucune revue reçue.
+  Validation précédente des quatre têtes sur l’arbre 8364a65405e922eddd7ecc3a05672cfb44ad6ec7
+  (1 943 tests backend, 46 sous-tests et 16 tests JS). Ne pas attribuer
+  ces résultats aux changements suivants.
+- Reproduit avant correction : résumé arrêté au message 72 malgré un curseur
+  à 80, expression « avec moi » perdue au-delà des premiers candidats et
+  souvenir valide évincé par une importance invalide.
+- Recalcul depuis les sources du propriétaire, conservation des lignes récentes
+  entières, seuil de dix messages propre à chaque utilisateur. Un échec sur
+  un lot de 500 tâches ne prive plus la page suivante de sa tentative.
+  Le rappel épisodique parcourt les pages une fois et incrémente les accès
+  retenus en une requête.
+- Python 3.11, sorties 0 pour
+  `python -m pytest -q backend/tests/test_{conversation*,memory_integration,libsql_adapter,outbox*}.py`
+  (101 tests), puis `python -m pytest -q backend/tests/test_conversation_finalization_outbox.py -k native_libsql`
+  (un nouveau test, 83 messages sur deux pages et une seule mise à jour des tâches).
+- Consulter les résultats de la tête finale dans #595. Revue humaine nécessaire.
+  Le test libSQL utilise un fichier local. Mesures réseau et échange vocal réel
+  restent distincts des vérifications automatiques.

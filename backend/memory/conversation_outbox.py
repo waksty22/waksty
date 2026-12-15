@@ -113,19 +113,42 @@ def list_pending_conversation_finalizations(
 def mark_conversation_finalization(
     db: Any, job_id: int, error: str | None = None,
 ) -> None:
-    if isinstance(job_id, bool) or not isinstance(job_id, int) or job_id < 1:
+    _mark_jobs(db, [job_id], error, user_id=None)
+
+
+def mark_conversation_finalizations(
+    db: Any, user_id: str, job_ids: list[int], error: str | None = None,
+) -> int:
+    """Acknowledge only pending jobs read for this owner in one outbox page."""
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise ValueError("A valid user filter is required")
+    return _mark_jobs(db, job_ids, error, user_id=user_id)
+
+
+def _mark_jobs(db: Any, job_ids: list[int], error: str | None, user_id: str | None) -> int:
+    if not isinstance(job_ids, list) or len(job_ids) > 500 or any(
+        type(job_id) is not int or not 1 <= job_id < 2**63 for job_id in job_ids
+    ):
         raise ValueError("A valid outbox job identifier is required")
+    if not job_ids:
+        return 0
     now = _now()
+    params: list[Any]
     if error is not None:
-        db.execute("""
-            UPDATE conversation_finalization_outbox
-            SET attempts=attempts+1, last_error=?, last_attempt_at=?
-            WHERE id=? AND status='pending'
-        """, (str(error)[:1000], now, job_id))
+        assignments = "last_error=?, last_attempt_at=?"
+        params = [str(error)[:1000], now]
     else:
-        db.execute("""
-            UPDATE conversation_finalization_outbox
-            SET attempts=attempts+1, last_error='', last_attempt_at=?,
-                status='completed', completed_at=?
-            WHERE id=? AND status='pending'
-        """, (now, now, job_id))
+        assignments = "last_error='', last_attempt_at=?, status='completed', completed_at=?"
+        params = [now, now]
+    placeholders = ",".join("?" for _ in job_ids)
+    params.extend(job_ids)
+    owner_filter = ""
+    if user_id is not None:
+        owner_filter = " AND user_id=?"
+        params.append(user_id)
+    cursor = db.execute(f"""
+        UPDATE conversation_finalization_outbox
+        SET attempts=attempts+1, {assignments}
+        WHERE status='pending' AND id IN ({placeholders}){owner_filter}
+    """, params)
+    return cursor.rowcount

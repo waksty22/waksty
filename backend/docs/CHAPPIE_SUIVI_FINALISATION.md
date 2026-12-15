@@ -86,3 +86,12 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
 - `bfc9a64d73cb6f71709dee4720cd38e9a1e910ae`: étend le workflow
   aux tests existants `-k 'cognitive_cycle or chat_live_shared_learning'`.
   Le résultat de cette exécution élargie doit être vérifié avant clôture.
+
+### CI élargie validée et validation globale lancée
+- GitHub Actions run `49604767386`, SHA `2b942531a2e6b0213b79bbeaebec595252992014`, **success**.
+- Log job `152757531659`: `18 passed` sur les tests nouveaux du journal,
+  puis `116 passed, 1798 deselected, 2 warnings` sur le périmètre cognitif
+  et apprentissage Chat/Live.
+- `869661a8a279a3343e6fa88f16491454279e66b4`: ajoute la suite
+  **complète** `python -m pytest -q backend/tests` au workflow, sans
+  accès à la production. Résultat à confirmer avant clôture.

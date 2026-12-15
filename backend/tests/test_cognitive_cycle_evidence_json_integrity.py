@@ -102,3 +102,25 @@ def test_complete_seven_stage_cycle_remains_readable_and_idempotent():
         assert len(get_cognitive_cycle(db, "owner", first["id"])["events"]) == 7
     finally:
         db.close()
+
+
+def test_old_cycle_version_cannot_be_read_as_current_journal():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        init_cognitive_cycle_tables(db)
+        run = begin_cognitive_cycle(db, "owner", "old-version")
+        advance_cognitive_cycle(db, "owner", run["id"], "perception", {"source": "confirmed"})
+        db.execute(
+            "UPDATE cognitive_cycle_runs SET cycle_version='obsolete' WHERE id=?",
+            (run["id"],),
+        )
+        with pytest.raises(ValueError, match="version mismatch"):
+            get_cognitive_cycle(db, "owner", run["id"])
+        with pytest.raises(ValueError, match="version mismatch"):
+            record_completed_cognitive_cycle(
+                db, "owner", "old-version",
+                {stage: {"source": stage} for stage in CYCLE_STAGES},
+            )
+    finally:
+        db.close()

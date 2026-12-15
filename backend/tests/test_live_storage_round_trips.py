@@ -186,9 +186,12 @@ def test_native_libsql_multi_page_recall_after_restart_and_source_edit(tmp_path)
 
     class CountingAdapter(LibSQLConnectionAdapter):
         calls = 0
+        source_ids_requested = 0
 
         def execute(self, *args, **kwargs):
             self.calls += 1
+            if "FROM conversations" in args[0] and "AND id IN (" in args[0]:
+                self.source_ids_requested += len(args[1]) - 1
             return super().execute(*args, **kwargs)
 
     path = str(tmp_path / "recall.db")
@@ -225,6 +228,24 @@ def test_native_libsql_multi_page_recall_after_restart_and_source_edit(tmp_path)
         assert db.calls <= 10
         assert not search_autobiographical_events(db, "other", "horloge")
         assert not retrieve_acquired_knowledge(db, "other", "horloge")["items"]
+        # A frequent term must not require a second download of every source.
+        db.calls = db.source_ids_requested = 0
+        hits = search_autobiographical_events(db, "creator", "journal")
+        assert [hit["source_conversation_id"] for hit in hits] == list(range(6100, 6090, -1))
+        assert db.calls <= 7
+        assert 10 <= db.source_ids_requested <= 20
+
+        # Whole invalid batches must not hide a lower-ranked genuine match.
+        db.execute("UPDATE conversations SET content='changed' WHERE id > 5200")
+        db.commit()
+        hits = search_autobiographical_events(db, "creator", "journal")
+        assert [hit["source_conversation_id"] for hit in hits] == list(range(5200, 5190, -1))
+        # A stronger match on the oldest page still displaces a recent result.
+        db.execute("UPDATE autobiographical_events SET importance=5 WHERE source_conversation_id=2")
+        db.commit()
+        hits = search_autobiographical_events(db, "creator", "journal")
+        assert [hit["source_conversation_id"] for hit in hits] == [2, *range(5200, 5191, -1)]
+
         db.execute("UPDATE conversations SET content='edited' WHERE id=1")
         db.commit()
         assert not retrieve_acquired_knowledge(db, "creator", "horloge")["items"]

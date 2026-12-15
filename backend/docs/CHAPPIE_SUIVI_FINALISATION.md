@@ -183,3 +183,22 @@ Reprise suivante — synchroniser main et les sept têtes, lire les revues,
 corriger toute divergence. Revue humaine obligatoire sur #595. Mesurer le
 rappel rare et fréquent sur Turso isolé, puis vérifier le rappel vocal réel
 sur plusieurs jours. Les preuves libSQL locales ne mesurent pas la latence réseau.
+
+### Recherche fréquente sur libSQL local
+
+- Sur 4934a25, compilation et suites complètes réussies (1 917 tests backend,
+  46 sous-tests et 16 JS). Arbre temporaire d2289dfa51559ee1e4434a271455d35cbe67761d
+  avec les six autres têtes ci-dessus, 1 986 tests, 46 sous-tests et 19 JS.
+  Deux démarrages du serveur, propriétaire accentué, 501 tâches illisibles
+  préservées, une tâche valide traitée. Intégrité SQLite confirmée.
+- Sur 6 100 messages, le mot « journal » demandait 22 appels SQL et la
+  relecture de 6 099 sources. Classement par page avant validation des
+  candidats, avec seuil calculé uniquement sur des sources vérifiées.
+  Pour dix résultats dans ce cas, au plus 7 appels et 20 sources relues.
+  Les pages d’événements restent parcourues en totalité. Cas supplémentaires
+  avec 900 sources modifiées et meilleure réponse sur la page la plus ancienne.
+- Sortie 0 pour `python -m pytest -q backend/tests/test_{*autobiographical*,live_storage_round_trips}.py`
+  (89 tests). Comparaison locale à 4934a25 sur 4 387 tours synthétiques
+  avec dates et contenus altérés, graine 920, huit recherches et six limites.
+  Les 48 résultats complets, ordre et contexte compris, sont identiques.
+  Suite complète du commit proposé et contrôles sur la PR #595.

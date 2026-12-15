@@ -634,7 +634,8 @@ def search_autobiographical_events(
         token for token in normalized_query.split()
         if len(token) >= 2 and token not in _SEARCH_STOPWORDS
     ]
-    if not tokens:
+    terms = set(tokens)
+    if not terms:
         return []
 
     # Scan the complete autobiographical history in bounded keyset pages.
@@ -674,7 +675,7 @@ def search_autobiographical_events(
             ).fetchall()
         if not rows:
             break
-        page_candidates: list[dict[str, Any]] = []
+        page_candidates: list[tuple[tuple[float, int, float, int], dict[str, Any]]] = []
         for row in rows:
             item = dict(row)
             if not _is_valid_autobiographical_event(item):
@@ -685,44 +686,49 @@ def search_autobiographical_events(
                 continue
             # Match complete normalized tokens only: substring matches can create
             # false autobiographical recalls (e.g. "art" inside "partage").
-            matched_tokens = set(tokens) & content_tokens
+            matched_tokens = terms & content_tokens
             present = len(matched_tokens)
             if not present:
                 continue
-            coverage = present / max(1, len(set(tokens)))
+            coverage = present / len(terms)
             phrase_bonus = 0.35 if normalized_query and normalized_query in normalized_content else 0.0
             importance = max(1, min(5, int(item.get("importance") or 1)))
             # Relevance dominates importance: an unrelated important episode cannot win.
             score = coverage * 4.0 + phrase_bonus + importance * 0.04
+            key = (score, importance, _timestamp_sort_key(item["happened_at"]), item["id"])
+            if len(ranked) == limit and key <= ranked[0][:4]:
+                continue
             item["relevance_score"] = round(score, 4)
             item["matched_terms"] = [
                 token for token in dict.fromkeys(tokens) if token in content_tokens
             ]
             item["dialogue_context"] = False
-            item["_rank"] = (
-                score,
-                importance,
-                _timestamp_sort_key(item.get("happened_at")),
-                int(item.get("id") or 0),
-            )
-            page_candidates.append(item)
+            page_candidates.append((key, item))
 
-        # Validate all lexical matches in this page together instead of issuing
-        # one provenance SELECT per matching event.
+        # Only verified episodes can set the cutoff. Check the strongest
+        # candidates first, widening batches if sources are missing or edited.
+        # A lower-ranked candidate on this page cannot beat a full heap,
+        # but a stronger episode on an older page still can.
+        page_candidates.sort(key=lambda pair: pair[0], reverse=True)
         if page_candidates and source_table_exists is None:
             source_table_exists = _conversations_table_exists(db)
-        valid_source_event_ids = _matching_autobiographical_source_event_ids(
-            db, user_id, page_candidates, source_table_exists
-        )
-        for item in page_candidates:
-            if int(item["id"]) not in valid_source_event_ids:
-                continue
-            rank_key = item.pop("_rank")
-            rank = (*rank_key, item)
-            if len(ranked) < limit:
-                heapq.heappush(ranked, rank)
-            elif rank[:4] > ranked[0][:4]:
-                heapq.heapreplace(ranked, rank)
+        offset = 0
+        while offset < len(page_candidates):
+            if len(ranked) == limit and page_candidates[offset][0] <= ranked[0][:4]:
+                break
+            batch_size = 2 * limit if offset == 0 else 400
+            batch = page_candidates[offset:offset + batch_size]
+            offset += len(batch)
+            valid_ids = _matching_autobiographical_source_event_ids(
+                db, user_id, [item for _, item in batch], source_table_exists
+            )
+            for key, item in batch:
+                if item["id"] not in valid_ids:
+                    continue
+                if len(ranked) < limit:
+                    heapq.heappush(ranked, (*key, item))
+                elif key > ranked[0][:4]:
+                    heapq.heapreplace(ranked, (*key, item))
         if len(rows) < page_size:
             break
         last_seen_id = int(rows[-1]["id"])

@@ -186,6 +186,8 @@ def advance_cognitive_cycle(
     ).fetchone()
     if row is None:
         raise ValueError("Cognitive cycle not found.")
+    if row["cycle_version"] != CYCLE_VERSION:
+        raise ValueError("Cognitive cycle version mismatch.")
     if row["status"] != "running":
         raise ValueError("Only a running cognitive cycle can advance.")
     current = row["current_stage"]

@@ -1,6 +1,7 @@
 """Regression tests for source-grounded autobiographical recall batching."""
 import importlib.util
 import sqlite3
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -133,6 +134,44 @@ class ProvenanceBatchTests(unittest.TestCase):
             ),
             [],
         )
+
+    def test_persisted_recall_survives_database_reopen(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.sqlite3"
+            db = sqlite3.connect(path)
+            db.row_factory = sqlite3.Row
+            try:
+                db.execute(
+                    "CREATE TABLE conversations (id INTEGER PRIMARY KEY, user_id TEXT, "
+                    "role TEXT, content TEXT, created_at TEXT)"
+                )
+                autobio.init_autobiographical_tables(db)
+                db.execute(
+                    "INSERT INTO conversations VALUES (1, 'creator', 'user', "
+                    "'remember the blue telescope', '2026-12-15T10:00:00+00:00')"
+                )
+                db.commit()
+                self.assertEqual(
+                    autobio.sync_autobiographical_events(db, "creator")["inserted"], 1
+                )
+            finally:
+                db.close()
+            reopened = sqlite3.connect(path)
+            reopened.row_factory = sqlite3.Row
+            try:
+                results = autobio.search_autobiographical_events(
+                    reopened, "creator", "blue telescope", limit=3
+                )
+                self.assertEqual(len(results), 1)
+                self.assertEqual(results[0]["content"], "remember the blue telescope")
+                self.assertEqual(
+                    autobio.search_autobiographical_events(
+                        reopened, "other", "blue telescope", limit=3
+                    ),
+                    [],
+                )
+            finally:
+                reopened.close()
 
 
 if __name__ == "__main__":

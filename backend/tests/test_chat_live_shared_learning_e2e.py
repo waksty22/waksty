@@ -1855,6 +1855,8 @@ def test_live_parallel_identity_matches_serial_and_waits_for_backfill(monkeypatc
                       VALUES ('creator','user','zorbital','2026-01-01')""")
         db.commit()
 
+    # Compare identical cognitive inputs, including the wall-clock context.
+    monkeypatch.setattr(server, "local_now", lambda: "2026-01-01T12:00:00+01:00")
     opened_by = set()
 
     def local_adapter(settings):

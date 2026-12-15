@@ -95,3 +95,33 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
 - À la reprise, consulter la PR par branche et ses checks au SHA exact, traiter
   les retours et attendre la revue humaine. Rappel longitudinal, latence Turso
   distante et sessions Gemini réelles restent à mesurer hors production.
+
+### Suivi interbranches — base commune 35da837
+- [#595](https://github.com/waksty22/waksty/pull/595) ouverte sur
+  `finish/step-3-autobiographical-memory`. Sur 41a4c9c, 1 907 tests Python,
+  46 sous-tests et 16 tests JS réussis. CI quality 49619050152 et storage-tests
+  49619050331 réussies. Revue humaine requise par AGENTS.md.
+- [#593](https://github.com/waksty22/waksty/pull/593) ouverte sur
+  `finish/latency-and-evidence`. Échec quality reproduit (assertion sur
+  l’indentation), corrigé par 8c0c226 avec un test du thread de préparation
+  Live. CI quality 49619353746 et storage-tests 49619353839 réussies.
+- [#596](https://github.com/waksty22/waksty/pull/596) ouverte sur
+  `finish/decision-recall-integrity`, 39fe286. Une option invalide bloquait
+  le contexte. Réutilisation du résultat après redémarrage vérifiée sur deux
+  processus et deux modes de contexte. 1 906 tests backend réussis.
+- [#597](https://github.com/waksty22/waksty/pull/597) ouverte sur
+  `finish/step-2-evidence-json-integrity`, c6d3228, CI de branche 49619617410
+  réussie. Protection du journal avant transition ou échec.
+- Intégration locale sans fusion de ces quatre SHA, arbre 81198650786a81ba97f893d8050af56d4e98485a.
+  Sorties 0 pour `python -m compileall -q backend`, `python -m pytest -q backend/tests`
+  (1 942 tests, 46 sous-tests, avertissement ZIP du cas de doublon) et
+  `node --test backend/tests-js/*.test.mjs` (16 tests).
+- Ajout ultérieur sur #595 du test natif libSQL local avec 6 100 conversations,
+  réouverture, édition de la source et isolation. 8 succès, sortie 0 pour
+  `python -m pytest -q backend/tests/test_live_storage_round_trips.py`.
+  Plafonds de 7 et 10 appels à execute pour ces deux recherches précises.
+  Ce sont des comptes de requêtes locales, pas des latences réseau.
+- Reprise : récupérer les quatre têtes, consulter les contrôles et revues des
+  SHA actuels, vérifier les nouvelles divergences avant intégration. Réserver
+  la mesure réseau à une base isolée et les essais voix réels à une session
+  autorisée. Aucune fusion ou action de production dans cette reprise.

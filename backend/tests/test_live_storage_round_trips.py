@@ -176,3 +176,56 @@ def test_large_targeted_sync_obeys_remote_parameter_limit_and_global_order():
         assert result == {"inserted": 2, "total_events": 2, "dialogue_links": 1}
         result = sync_autobiographical_events(db, "a", conversation_ids=ids)
         assert result == {"inserted": 1, "total_events": 3, "dialogue_links": 1}
+
+
+def test_native_libsql_multi_page_recall_after_restart_and_source_edit(tmp_path):
+    import libsql
+    from contextlib import closing
+    from memory.autobiographical import search_autobiographical_events
+    from memory.knowledge_acquisition import retrieve_acquired_knowledge
+
+    class CountingAdapter(LibSQLConnectionAdapter):
+        calls = 0
+
+        def execute(self, *args, **kwargs):
+            self.calls += 1
+            return super().execute(*args, **kwargs)
+
+    path = str(tmp_path / "recall.db")
+    with closing(CountingAdapter(libsql.connect(path))) as db:
+        db.execute("""CREATE TABLE conversations(
+            id INTEGER PRIMARY KEY, user_id TEXT, role TEXT, content TEXT, created_at TEXT
+        )""")
+        db.execute("CREATE INDEX by_user ON conversations(user_id, id)")
+        init_autobiographical_tables(db)
+        db.execute("""WITH RECURSIVE seq(id) AS (
+            SELECT 1 UNION ALL SELECT id+1 FROM seq WHERE id < 6100
+        )
+        INSERT INTO conversations
+        SELECT id, 'creator', 'user',
+               CASE WHEN id=1 THEN 'horloge ancienne' ELSE 'journal '||id END,
+               '2026-01-01' FROM seq""")
+        db.commit()
+        for start in range(1, 6101, 2000):
+            result = sync_autobiographical_events(
+                db, "creator", limit=2000, index_in_sql=True,
+                conversation_ids=list(range(start, min(start + 2000, 6101))),
+            )
+            assert result["total_events"] == min(start + 1999, 6100)
+
+    with closing(CountingAdapter(libsql.connect(path))) as db:
+        hits = search_autobiographical_events(db, "creator", "horloge ancienne")
+        assert [item["source_conversation_id"] for item in hits] == [1]
+        # Four event pages, schema check, source batch and linked reply lookup.
+        assert db.calls <= 7
+        db.calls = 0
+        knowledge = retrieve_acquired_knowledge(db, "creator", "horloge ancienne")
+        assert [item["source_conversation_id"] for item in knowledge["items"]] == [1]
+        # Seven experience pages, schema check and two optional stores.
+        assert db.calls <= 10
+        assert not search_autobiographical_events(db, "other", "horloge")
+        assert not retrieve_acquired_knowledge(db, "other", "horloge")["items"]
+        db.execute("UPDATE conversations SET content='edited' WHERE id=1")
+        db.commit()
+        assert not retrieve_acquired_knowledge(db, "creator", "horloge")["items"]
+        assert not search_autobiographical_events(db, "creator", "horloge")

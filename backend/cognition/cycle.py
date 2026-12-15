@@ -301,6 +301,11 @@ def get_cognitive_cycle(db, user_id: str, run_id: int) -> dict[str, Any] | None:
         raise ValueError("Persisted cognitive-cycle stage cursor is inconsistent.")
     if result["status"] == "completed" and len(result["events"]) != len(CYCLE_STAGES):
         raise ValueError("Completed cognitive cycle is missing stage evidence.")
+    if result["status"] == "completed" and result["current_stage"] != CYCLE_STAGES[-1]:
+        raise ValueError("Completed cognitive cycle has an invalid terminal stage.")
+    if result["status"] == "failed":
+        if result["failure_stage"] != result["current_stage"] or not result["failure_reason"]:
+            raise ValueError("Failed cognitive cycle has inconsistent failure metadata.")
     return result
 
 

@@ -125,7 +125,19 @@ def _matching_autobiographical_source_event_ids(
     # Preserve compatibility with isolated callers that have no source table.
     if not source_table_exists:
         return {int(item["id"]) for item in items}
-    source_ids = list(dict.fromkeys(int(item["source_conversation_id"]) for item in items))
+    # Reject malformed provenance identifiers without aborting the whole recall.
+    # An invalid source must never become a trusted autobiographical memory.
+    source_ids = []
+    for item in items:
+        try:
+            source_id = int(item["source_conversation_id"])
+            if source_id > 0:
+                source_ids.append(source_id)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    source_ids = list(dict.fromkeys(source_ids))
+    if not source_ids:
+        return set()
     # Stay below SQLite's legacy 999-variable limit, even when a remote
     # recall page contains thousands of matching episodes.
     source_by_id: dict[int, Any] = {}

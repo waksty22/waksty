@@ -291,6 +291,9 @@ def record_completed_cognitive_cycle(
     """
     if not isinstance(evidence_by_stage, dict) or tuple(evidence_by_stage) != CYCLE_STAGES:
         raise ValueError("Evidence must cover all cognitive-cycle stages in order.")
+    # Reject malformed later stages before creating or advancing any journal.
+    for evidence in evidence_by_stage.values():
+        _json_object(evidence)
     run = begin_cognitive_cycle(db, user_id, idempotency_key)
     if run["status"] == "failed":
         raise ValueError("A failed cognitive cycle cannot be resumed.")

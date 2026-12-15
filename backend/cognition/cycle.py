@@ -280,6 +280,8 @@ def get_cognitive_cycle(db, user_id: str, run_id: int) -> dict[str, Any] | None:
     if row is None:
         return None
     result = dict(row)
+    if result["cycle_version"] != CYCLE_VERSION:
+        raise ValueError("Persisted cognitive-cycle version mismatch.")
     events = db.execute(
         """SELECT stage,evidence_json,created_at FROM cognitive_cycle_events
         WHERE run_id=? AND user_id=? ORDER BY id ASC""",

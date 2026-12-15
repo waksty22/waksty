@@ -793,7 +793,9 @@ def find_related_autobiographical_events(
     # Resolve remote table metadata lazily and reuse it across keyset pages.
     source_table_exists: bool | None = None
     candidates: list[tuple[float, float, int, dict[str, Any]]] = []
-    page_size = 500
+    # Match the bounded recall page size to avoid excessive Turso round trips
+    # while preserving a complete scan of older episodes.
+    page_size = 2000
     last_seen_id: int | None = None
     while True:
         if last_seen_id is None:

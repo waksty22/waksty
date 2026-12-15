@@ -60,7 +60,7 @@ def enqueue_conversation_finalization(
     user = user_id.strip()
     if not user or len(user) > 128:
         raise ValueError("A valid user and conversation cursor are required")
-    if isinstance(through_conversation_id, bool) or not isinstance(through_conversation_id, int) or through_conversation_id < 1:
+    if type(through_conversation_id) is not int or not 1 <= through_conversation_id < 2**63:
         raise ValueError("A valid user and conversation cursor are required")
     through_id = through_conversation_id
     init_conversation_finalization_outbox(db)
@@ -72,42 +72,62 @@ def enqueue_conversation_finalization(
     return cursor.rowcount == 1
 
 
+# SQLite affinity alone does not guarantee integer cursors or counters.
+# Leave malformed jobs untouched for diagnosis, including saturated counters.
+_RETRYABLE = """typeof(user_id)='text'
+    AND length(CAST(user_id AS BLOB)) BETWEEN 1 AND 512
+    AND typeof(through_conversation_id)='integer' AND through_conversation_id > 0
+    AND typeof(attempts)='integer' AND attempts BETWEEN 0 AND 9223372036854775806"""
+
+
 def list_pending_conversation_finalizations(
     db: Any, limit: int = 100, user_id: str | None = None,
     after_id: int | None = None,
 ) -> list[dict[str, Any]]:
+    """Expose invalid job IDs during global scans, never as retryable owner jobs."""
     if isinstance(limit, bool) or not isinstance(limit, int):
         raise ValueError("A valid outbox limit is required")
     if user_id is not None and (not isinstance(user_id, str) or not user_id.strip()):
         raise ValueError("A valid user filter is required")
-    if after_id is not None and (isinstance(after_id, bool) or not isinstance(after_id, int) or after_id < 0):
+    if after_id is not None and (type(after_id) is not int or not 0 <= after_id < 2**63):
         raise ValueError("A valid outbox cursor is required")
     init_conversation_finalization_outbox(db)
     where = "status='pending'"
     params: list[Any] = []
     if user_id is not None:
-        where += " AND user_id=?"
+        # Filter before LIMIT so a full page of bad rows cannot starve Live.
+        where += f" AND user_id=? AND {_RETRYABLE}"
         params.append(user_id.strip())
     if after_id is not None:
         where += " AND id>?"
         params.append(after_id)
     params.append(max(1, min(limit, 500)))
+    # Keep every position when paging at startup, even a whole damaged page.
+    # Fetch owner bytes to isolate invalid UTF-8 before the driver decodes it.
     rows = db.execute(f"""
-        SELECT id, user_id, through_conversation_id, attempts
+        SELECT id, CASE WHEN {_RETRYABLE} THEN CAST(user_id AS BLOB) END AS owner,
+               CASE WHEN typeof(through_conversation_id)='integer'
+                    THEN through_conversation_id END AS cursor_id,
+               CASE WHEN typeof(attempts)='integer' THEN attempts END AS attempts
         FROM conversation_finalization_outbox
         WHERE {where}
         ORDER BY id ASC
         LIMIT ?
     """, params).fetchall()
-    return [
-        {
-            "id": int(row["id"]),
-            "user_id": str(row["user_id"]),
-            "through_conversation_id": int(row["through_conversation_id"]),
-            "attempts": int(row["attempts"]),
-        }
-        for row in rows
-    ]
+    result = []
+    for row in rows:
+        try:
+            owner = (row["owner"] or b"").decode("utf-8")
+        except UnicodeDecodeError:
+            owner = ""
+        if not owner or owner != owner.strip() or len(owner) > 128:
+            result.append({"id": row["id"], "invalid": True})
+            continue
+        result.append({
+            "id": row["id"], "user_id": owner,
+            "through_conversation_id": row["cursor_id"], "attempts": row["attempts"],
+        })
+    return result
 
 
 def mark_conversation_finalization(
@@ -149,6 +169,6 @@ def _mark_jobs(db: Any, job_ids: list[int], error: str | None, user_id: str | No
     cursor = db.execute(f"""
         UPDATE conversation_finalization_outbox
         SET attempts=attempts+1, {assignments}
-        WHERE status='pending' AND id IN ({placeholders}){owner_filter}
+        WHERE status='pending' AND id IN ({placeholders}){owner_filter} AND {_RETRYABLE}
     """, params)
     return cursor.rowcount

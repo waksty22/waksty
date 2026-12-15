@@ -147,3 +147,39 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
 - Consulter les résultats de la tête finale dans #595. Revue humaine nécessaire.
   Le test libSQL utilise un fichier local. Mesures réseau et échange vocal réel
   restent distincts des vérifications automatiques.
+
+### Reprise après dea6a7b — interruption et données illisibles
+
+Base main 35da837 (#594 fusionnée). Aucune revue ni commentaire sur les sept
+PR suivantes au dernier relevé. Les contrôles GitHub sont réussis sur les
+versions indiquées. Aucune fusion ni opération de production dans cette reprise.
+
+| PR ouverte | Branche et commit vérifiés | Preuve |
+|---|---|---|
+| #595 | finish/step-3-autobiographical-memory dea6a7b | 1 914 tests Python, 46 sous-tests et 16 JS. CI 49622256393 et 49622259846 |
+| #593 | finish/latency-and-evidence 8c0c226 | Préparation Live et CI réussies |
+| #597 | finish/step-2-evidence-json-integrity c6d3228 | Contrôles qualité, stockage et intégrité cognitive réussis |
+| #596 | finish/decision-recall-integrity 39fe286 | Décisions après redémarrage, CI réussie |
+| #598 | finish/spatial-consent-integrity bc2c1f4 | Consentement GPS vérifié en lecture et écriture. 1 903 tests Python |
+| #599 | finish/perception-source-integrity 0edbea9 | 12 régressions initiales puis 5 cas de reprise et de preuves ambiguës corrigés. 1 917 tests Python |
+| #600 | finish/vocabulary-correction-integrity f51ab29 | 5 régressions corrigées. Historique atomique libSQL, 1 902 tests Python et 19 JS |
+
+Intégration temporaire des sept versions sur l’arbre Git
+da19b2b62e50656b415f4524f9ed4d7ffbf1603e. Compilation, 1 983 tests backend,
+46 sous-tests et 19 JS réussis. Parcours HTTP local sur deux démarrages du
+serveur avec le même fichier SQLite. Cinq niveaux, refus de modification par
+progression, correction explicite conservée dans le contexte commun, ancien
+sens dans l’historique uniquement. /ready, /health et integrity_check réussis.
+
+Depuis ce relevé, trois échecs reproduits puis corrigés sur #595. Une page
+entière de tâches invalides bloquait les tours suivants. Un propriétaire
+accentué pouvait interrompre le démarrage. Un curseur hors plage provoquait
+une erreur du pilote. Les lignes invalides restent intactes et comptées en
+attente, à diagnostiquer séparément sans réinitialisation. Sortie 0 pour
+`python -m pytest -q backend/tests/test_{conversation*,memory_integration,libsql_adapter,outbox*,live_storage_round_trips}.py`
+(113 réussis). Consulter #595 pour le SHA et la suite finale.
+
+Reprise suivante — synchroniser main et les sept têtes, lire les revues,
+corriger toute divergence. Revue humaine obligatoire sur #595. Mesurer le
+rappel rare et fréquent sur Turso isolé, puis vérifier le rappel vocal réel
+sur plusieurs jours. Les preuves libSQL locales ne mesurent pas la latence réseau.

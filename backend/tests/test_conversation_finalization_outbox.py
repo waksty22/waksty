@@ -710,3 +710,54 @@ def test_native_libsql_recovers_multiple_pages_in_one_acknowledgement(tmp_path, 
         f"Utilisateur : Note {index}" for index in range(54, 84)
     ]
     assert server.recover_pending_conversation_finalizations()["jobs_completed"] == 0
+
+
+def test_malformed_pending_page_does_not_block_recovery_or_live_turns(tmp_path, monkeypatch):
+    _isolate_database(monkeypatch, tmp_path / "malformed.db")
+    with server.db_connection() as db:
+        init_conversation_finalization_outbox(db)
+        db.executemany("""INSERT INTO conversation_finalization_outbox
+            (user_id, through_conversation_id, attempts, created_at)
+            VALUES ('creator', ?, 'invalid', '2026-01-01')""", [(n,) for n in range(1, 501)])
+        db.execute("""INSERT INTO conversation_finalization_outbox
+            (user_id, through_conversation_id, attempts, created_at) VALUES
+            ('creator', 'invalid', 0, '2026-01-01'),
+            ('creator', 0.5, 0, '2026-01-01'),
+            ('creator', 501, 9223372036854775807, '2026-01-01'),
+            (CAST(x'FF' AS TEXT), 502, 0, '2026-01-01'),
+            (' creator ', 503, 0, '2026-01-01')""")
+        enqueue_conversation_finalization(db, "creator", 504)
+        db.commit()
+    assert server.finalize_conversation_turn("creator")["completed"] == 1
+    with server.db_connection() as db:
+        enqueue_conversation_finalization(db, "creator", 505)
+        db.commit()
+    report = server.recover_pending_conversation_finalizations()
+    assert report == {"users_checked": 1, "jobs_completed": 1, "jobs_still_pending": 505}
+    with server.db_connection() as db:
+        assert db.execute("""SELECT count(*) FROM conversation_finalization_outbox
+                          WHERE status='pending' AND last_attempt_at=''""").fetchone()[0] == 505
+
+
+def test_recovery_checks_accented_owner_without_accepting_other_users(tmp_path, monkeypatch):
+    _isolate_database(monkeypatch, tmp_path / "owner.db")
+    monkeypatch.setattr(server, "CHAPPIE_OWNER_ID", "créateur")
+    with server.db_connection() as db:
+        enqueue_conversation_finalization(db, "createur", 1)
+        enqueue_conversation_finalization(db, "créateur", 2)
+        db.commit()
+    assert server.recover_pending_conversation_finalizations() == {
+        "users_checked": 2, "jobs_completed": 1, "jobs_still_pending": 1
+    }
+    with server.db_connection() as db:
+        pending, = list_pending_conversation_finalizations(db)
+        assert pending["user_id"] == "createur"
+
+
+def test_reject_out_of_range_cursors_before_binding():
+    with sqlite3.connect(":memory:") as db:
+        for operation in (lambda: enqueue_conversation_finalization(db, "creator", 2**63),
+                          lambda: list_pending_conversation_finalizations(db, after_id=2**63)):
+            with pytest.raises(ValueError):
+                operation()
+        assert db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0

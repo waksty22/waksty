@@ -1296,7 +1296,7 @@ def valid_user(user_id: str) -> str:
             str(e),
         )
 
-    if not hmac.compare_digest(user_id, CHAPPIE_OWNER_ID):  
+    if not hmac.compare_digest(user_id.encode("utf-8"), CHAPPIE_OWNER_ID.encode("utf-8")):
         raise HTTPException(  
             403,  
             "Cet identifiant n'est pas autorisé sur cette instance mono-utilisateur.",  
@@ -2836,6 +2836,9 @@ def recover_pending_conversation_finalizations() -> dict[str, int]:
         last_seen_id = int(jobs[-1]["id"])
         by_user: dict[str, list[int]] = {}
         for job in jobs:
+            if job.get("invalid"):
+                pending += 1
+                continue
             by_user.setdefault(job["user_id"], []).append(job["id"])
         for user_id, job_ids in by_user.items():
             checked_users.add(user_id)

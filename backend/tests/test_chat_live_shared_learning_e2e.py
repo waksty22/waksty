@@ -101,6 +101,7 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
 ):
     import server
     from cognition.shared_brain import get_shared_brain_snapshot
+    from cognition.cycle import CYCLE_STAGES, get_cognitive_cycle
 
     database_path = tmp_path / "shared-chat-live.sqlite3"
     database_path.parent.mkdir(parents=True, exist_ok=True)
@@ -159,10 +160,9 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
         assert len(chat_cycles) == 1
         assert chat_cycles[0]["status"] == "completed"
         assert chat_cycles[0]["current_stage"] == "consolidation"
-        assert cycle_db.execute(
-            "SELECT COUNT(*) FROM cognitive_cycle_events WHERE run_id=?",
-            (chat_cycles[0]["id"],),
-        ).fetchone()[0] == 7
+        chat_journal = get_cognitive_cycle(cycle_db, "creator", chat_cycles[0]["id"])
+        assert [event["stage"] for event in chat_journal["events"]] == list(CYCLE_STAGES)
+        assert all(event["evidence"] for event in chat_journal["events"])
 
     # Close and reopen the database connection before inspecting shared memory.
     with server.db_connection() as reopened:
@@ -208,13 +208,11 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
         assert len(live_cycles) == 2
         assert all(row["status"] == "completed" for row in live_cycles)
         assert all(row["current_stage"] == "consolidation" for row in live_cycles)
-        assert all(
-            cycle_db.execute(
-                "SELECT COUNT(*) FROM cognitive_cycle_events WHERE run_id=?",
-                (row["id"],),
-            ).fetchone()[0] == 7
-            for row in live_cycles
-        )
+        for row in live_cycles:
+            journal = get_cognitive_cycle(cycle_db, "creator", row["id"])
+            assert [event["stage"] for event in journal["events"]] == list(CYCLE_STAGES)
+            assert all(event["evidence"] for event in journal["events"])
+            assert journal["status"] == "completed"
 
     with server.db_connection() as reopened:
         snapshot_after_live = get_shared_brain_snapshot(reopened, "creator")

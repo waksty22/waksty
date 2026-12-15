@@ -53,6 +53,7 @@ class ProvenanceBatchTests(unittest.TestCase):
              "content": "tampered", "happened_at": "2026-12-15"},
             {"id": 12, "source_conversation_id": "invalid", "actor": "user",
              "content": "actual", "happened_at": "2026-12-15"},
+            {"id": 17, "source_conversation_id": 2**63},
             {"id": 13, "source_conversation_id": 2, "actor": "user",
              "content": "actual", "happened_at": "2026-12-15"},
             {"id": 14, "source_conversation_id": True, "actor": "user",
@@ -174,5 +175,25 @@ class ProvenanceBatchTests(unittest.TestCase):
                 reopened.close()
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_forged_dialogue_link_does_not_hide_authentic_reply():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.execute("CREATE TABLE conversations (id INTEGER PRIMARY KEY, user_id, role, content, created_at)")
+    autobio.init_autobiographical_tables(db)
+    db.executemany(
+        "INSERT INTO conversations VALUES (?, ?, ?, ?, '2026-12-15')",
+        [(1, "creator", "user", "violet lighthouse"),
+         (2, "other", "user", "private"),
+         (3, "creator", "assistant", "authentic reply"),
+         (4, "creator", "user", "different topic"),
+         (5, "creator", "assistant", "unrelated answer")],
+    )
+    autobio.sync_autobiographical_events(db, "creator")
+    db.executemany(
+        "INSERT INTO autobiographical_links VALUES (NULL, 'creator', 1, ?, 'same_dialogue_turn', '2026-12-15')",
+        [(3,), (4,)],
+    )
+    hits = autobio.search_autobiographical_events(db, "creator", "lighthouse")
+    assert [item["source_conversation_id"] for item in hits] == [1, 3]
+    assert autobio.autobiographical_statistics(db, "creator")["dialogue_links"] == 2
+    db.close()

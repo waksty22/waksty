@@ -14,6 +14,8 @@ import unicodedata
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
+from memory.autobiographical import _source_provenance_filter
+
 SNAPSHOT_VERSION = "35.0"
 DEFAULT_LIMIT = 8
 MAX_LIMIT = 30
@@ -186,6 +188,10 @@ def _rows(
             "AND actor IN ('user', 'assistant') "
             if "actor" in autobiographical_columns else ""
         )
+        if {"actor", "source_conversation_id"} <= autobiographical_columns:
+            # Filter before ranking: an edited or foreign source must never
+            # displace a grounded episode in either Chat or Live.
+            source_conversation_filter += _source_provenance_filter(db)
         # Query-aware retrieval keeps old words AND their linked visual
         # evidence in the same bounded snapshot consumed by Chat and Live.
         query_terms = _query_terms(query) if table in {

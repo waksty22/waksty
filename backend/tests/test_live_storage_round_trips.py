@@ -21,6 +21,7 @@ def _database():
     raw = sqlite3.connect(":memory:")
     try:
         raw.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 100)
+        raw.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
         statements = []
         raw.set_trace_callback(statements.append)
         yield LibSQLConnectionAdapter(raw), statements
@@ -160,3 +161,18 @@ def test_direct_turn_index_matches_legacy_provenance_and_rollback():
     assert before[:2] == after[:2]
     # Legacy backfill now batches both valid events into one INSERT.
     assert (before[2], after[2]) == (3, 2)
+
+
+def test_large_targeted_sync_obeys_remote_parameter_limit_and_global_order():
+    with _database() as (db, statements):
+        db.execute("CREATE TABLE conversations(id INTEGER PRIMARY KEY, user_id, role, content, created_at)")
+        init_autobiographical_tables(db)
+        db.execute("INSERT INTO conversations VALUES (1, 'a', 'user', 'question', '2026-01-15')")
+        db.execute("INSERT INTO conversations VALUES (2, 'a', 'assistant', 'reply', '2026-01-15')")
+        db.execute("INSERT INTO conversations VALUES (3, 'a', 'user', 'later', '2026-01-16')")
+        db.commit()
+        ids = list(range(2000, 0, -1))
+        result = sync_autobiographical_events(db, "a", limit=2, conversation_ids=ids, index_in_sql=True)
+        assert result == {"inserted": 2, "total_events": 2, "dialogue_links": 1}
+        result = sync_autobiographical_events(db, "a", conversation_ids=ids)
+        assert result == {"inserted": 1, "total_events": 3, "dialogue_links": 1}

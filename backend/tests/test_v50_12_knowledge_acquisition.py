@@ -667,3 +667,61 @@ def test_retrieval_excludes_experiences_with_mismatched_or_foreign_sources():
     experiences = [item for item in result["items"] if item["kind"] == "experience"]
     assert [item["source_id"] for item in experiences] == [1]
     db.close()
+
+
+def test_old_teaching_and_model_reply_survive_large_history_and_reopen(tmp_path):
+    path = tmp_path / "knowledge.sqlite"
+    db = make_db()
+    seed(db)
+    with sqlite3.connect(path) as disk:
+        db.backup(disk)
+    disk.close()
+    db.close()
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE conversations (id INTEGER PRIMARY KEY, user_id, role, content, created_at)")
+    db.execute("UPDATE autobiographical_events SET actor='assistant', event_type='chappie_response'")
+    db.execute("""INSERT INTO conversations SELECT source_conversation_id, user_id,
+                  actor, char(160)||content||char(160), happened_at FROM autobiographical_events""")
+    db.executemany(
+        "INSERT INTO memories_v19 VALUES (?, 'creator', 'divers', 'montre', "
+        "'observed', 0.2, 5, '2026-12-01', '2026-12-01')",
+        [(i,) for i in range(10, 5020)],
+    )
+    db.commit()
+    db.close()
+
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    result = retrieve_acquired_knowledge(db, "creator", "montre cadran")
+    assert result["candidate_count"] == 5015
+    assert [item["status"] for item in result["items"][:2]] == [
+        "confirmed_memory", "taught_not_independently_verified"
+    ]
+    reply = retrieve_acquired_knowledge(db, "creator", "créateur")["items"]
+    assert len(reply) == 1
+    assert reply[0]["source"] == "autobiographical_events:assistant"
+    assert reply[0]["status"] == "experience_only_not_proof_of_learning"
+    assert reply[0]["source_conversation_id"] == 12
+    assert not retrieve_acquired_knowledge(db, "other", "montre")["items"]
+    assert db.total_changes == 0
+    db.close()
+
+
+def test_remote_failure_on_later_page_never_returns_partial_knowledge():
+    db = make_db()
+    db.executemany(
+        "INSERT INTO memories_v19 VALUES (?, 'creator', 'divers', 'montre', "
+        "'observed', 0.2, 5, '2026-12-01', '2026-12-01')",
+        [(i,) for i in range(1, 1002)],
+    )
+
+    class InterruptedConnection:
+        def execute(self, sql, params=()):
+            if "FROM memories_v19" in sql and "id < ?" in sql:
+                raise sqlite3.OperationalError("remote connection interrupted")
+            return db.execute(sql, params)
+
+    with pytest.raises(sqlite3.OperationalError, match="remote connection interrupted"):
+        retrieve_acquired_knowledge(InterruptedConnection(), "creator", "montre")
+    assert retrieve_acquired_knowledge(db, "creator", "montre")["candidate_count"] == 1001
+    db.close()

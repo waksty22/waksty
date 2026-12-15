@@ -76,3 +76,22 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
 - Reprise concrète: exécuter `python -m unittest backend.tests.test_autobiographical_provenance_batch -v`
   depuis la racine du dépôt sur le SHA courant, corriger tout échec, puis
   lancer la suite d'intégration Chat/Live et les contrôles CI requis.
+
+### Reprise Codex — mémoire sur main 35da837
+- #591, #592, #594 fusionnées. #593 ouverte (quality en échec), #584 brouillon.
+  Étape 2 indépendante sur 9011465. Aucune fusion automatique.
+- Sur 13835a8, depuis la racine Python 3.11, sortie 0 pour
+  `python -m unittest backend.tests.test_autobiographical_provenance_batch -v`
+  (6 succès) et `python -m pytest backend/tests -q` (1 902 succès, 46 sous-tests).
+- Régressions reproduites puis corrigées ici : limite de 5 000 connaissances,
+  faux liens de dialogue, source périmée dans le contexte Chat/Live et dépassement
+  de 999 paramètres avec 2 000 ID. Test du lot avec adaptateur libSQL local,
+  interruption de lecture puis reprise, réouverture et maintien des statuts.
+- Tests ciblés `python -m pytest -q backend/tests/test_{live_storage_round_trips,v50_12_knowledge_acquisition,autobiographical*}.py`
+  (81 succès, sortie 0 avant dernier filtre sur les ID). Scénarios de contradictions
+  dans test_memory_integration.py et test_object_learning.py, reprise de consolidation
+  dans test_conversation_finalization_outbox.py. Les résultats du SHA final et les
+  contrôles restants seront consignés dans la PR unique de cette branche.
+- À la reprise, consulter la PR par branche et ses checks au SHA exact, traiter
+  les retours et attendre la revue humaine. Rappel longitudinal, latence Turso
+  distante et sessions Gemini réelles restent à mesurer hors production.

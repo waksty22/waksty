@@ -7,6 +7,7 @@ Chaque entrée conserve son identifiant source dans la table conversations.
 from __future__ import annotations
 
 import heapq
+import json
 import re
 import sqlite3
 import uuid
@@ -135,7 +136,7 @@ def _matching_autobiographical_source_event_ids(
     source_ids = []
     for item in items:
         source_id = item.get("source_conversation_id")
-        if type(source_id) is int and source_id > 0:
+        if type(source_id) is int and 0 < source_id <= 2**63 - 1:
             source_ids.append(source_id)
     source_ids = list(dict.fromkeys(source_ids))
     if not source_ids:
@@ -175,12 +176,12 @@ def _matching_autobiographical_source_event_ids(
 
 def _source_provenance_filter(db: sqlite3.Connection) -> str:
     """Filter ungrounded episodes before applying a chronological page limit."""
-    table = db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations'"
-    ).fetchone()
-    if table is None:
+    if not _conversations_table_exists(db):
         return ""
     return f"""
+        AND typeof(autobiographical_events.source_conversation_id)='integer'
+        AND autobiographical_events.source_conversation_id > 0
+        AND autobiographical_events.actor IN ('user', 'assistant')
         AND EXISTS (
             SELECT 1 FROM conversations source_message
             WHERE source_message.id=autobiographical_events.source_conversation_id
@@ -191,6 +192,25 @@ def _source_provenance_filter(db: sqlite3.Connection) -> str:
               AND source_message.created_at=autobiographical_events.happened_at
         )
     """
+
+
+def _dialogue_filter(has_sources: bool) -> str:
+    """Recheck the original turn even when both endpoint copies are authentic."""
+    predicate = """
+        AND source.actor='user' AND target.actor='assistant'
+        AND source.happened_at=target.happened_at
+        AND source.source_conversation_id < target.source_conversation_id
+    """
+    if has_sources:
+        predicate += """
+            AND NOT EXISTS (
+                SELECT 1 FROM conversations intervening
+                WHERE intervening.user_id=source.user_id
+                  AND intervening.id > source.source_conversation_id
+                  AND intervening.id < target.source_conversation_id
+            )
+        """
+    return predicate
 
 
 def init_autobiographical_tables(db: sqlite3.Connection) -> None:
@@ -235,6 +255,17 @@ def init_autobiographical_tables(db: sqlite3.Connection) -> None:
     """)
 
 
+def _id_filter(column: str, ids: list[int], params: list[Any]) -> str:
+    """Bind large batches once so ORDER BY and LIMIT apply across all IDs."""
+    if not ids:
+        return " AND 0"
+    if len(ids) > 400:
+        params.append(json.dumps(ids))
+        return f" AND {column} IN (SELECT value FROM json_each(?))"
+    params.extend(ids)
+    return f" AND {column} IN (" + ",".join("?" for _ in ids) + ")"
+
+
 def sync_autobiographical_events(
     db: sqlite3.Connection,
     user_id: str,
@@ -264,11 +295,7 @@ def sync_autobiographical_events(
                 _validated_integer(conversation_id, "Identifiant de conversation")
             )
         validated_ids = list(dict.fromkeys(validated_ids))
-        if validated_ids:
-            source_filter = " AND c.id IN (" + ",".join("?" for _ in validated_ids) + ")"
-            params.extend(dict.fromkeys(validated_ids))
-        else:
-            source_filter = " AND 0"
+        source_filter = _id_filter("c.id", validated_ids, params)
     params.append(limit)
     source_sql = f"""
         SELECT c.id, c.role, c.content, c.created_at
@@ -357,13 +384,12 @@ def sync_autobiographical_events(
         # Un enregistrement ciblé ne doit examiner que les réponses nouvellement
         # indexées : reparcourir tout l'historique à chaque tour rendrait le coût
         # cumulé quadratique. Le rattrapage sans filtre conserve le balayage complet.
-        link_filter = ""
         link_params: list[Any] = [user_id]
         # Bound link reconstruction to assistant messages in this batch.
         # A previous batch may already have indexed the matching user message;
         # that is safe because the join below still validates the exact same turn.
         if conversation_ids is not None:
-            target_ids = list(dict.fromkeys(validated_ids))
+            target_ids = validated_ids
         else:
             # Also repair missing links for episodes indexed by an earlier batch.
             # Only select bounded, source-grounded assistant turns that have an
@@ -407,12 +433,7 @@ def sync_autobiographical_events(
                 (user_id, limit),
             ).fetchall()
             target_ids = list(dict.fromkeys(int(row["id"]) for row in link_candidates))
-        if not target_ids:
-            link_filter = " AND 0"
-        else:
-            placeholders = ",".join("?" for _ in target_ids)
-            link_filter = f" AND assistant_message.id IN ({placeholders})"
-            link_params.extend(target_ids)
+        link_filter = _id_filter("assistant_message.id", target_ids, link_params)
 
         # Relie uniquement deux messages adjacents dans l'historique de CE
         # user. Les IDs de conversations sont globaux : un message d'un autre
@@ -702,6 +723,8 @@ def search_autobiographical_events(
                 heapq.heappush(ranked, rank)
             elif rank[:4] > ranked[0][:4]:
                 heapq.heapreplace(ranked, rank)
+        if len(rows) < page_size:
+            break
         last_seen_id = int(rows[-1]["id"])
 
     ranked.sort(key=lambda rank: rank[:4], reverse=True)
@@ -724,15 +747,18 @@ def search_autobiographical_events(
     if preferred_user_event is not None and limit > 1:
         source_event_id = int(preferred_user_event["id"])
         linked = db.execute(
-            """
-            SELECT a.id, a.source_conversation_id, a.actor, a.event_type,
-                   a.content, a.happened_at, a.importance
+            f"""
+            SELECT target.id, target.source_conversation_id, target.actor, target.event_type,
+                   target.content, target.happened_at, target.importance
             FROM autobiographical_links l
-            JOIN autobiographical_events a
-              ON a.id=l.target_event_id AND a.user_id=l.user_id
+            JOIN autobiographical_events source
+              ON source.id=l.source_event_id AND source.user_id=l.user_id
+            JOIN autobiographical_events target
+              ON target.id=l.target_event_id AND target.user_id=l.user_id
             WHERE l.user_id=? AND l.relation_type='same_dialogue_turn'
               AND l.source_event_id=?
-            ORDER BY a.id DESC
+              {_dialogue_filter(bool(source_table_exists))}
+            ORDER BY target.id DESC
             LIMIT 1
             """,
             (user_id, source_event_id),
@@ -883,6 +909,8 @@ def find_related_autobiographical_events(
                 heapq.heappush(candidates, rank)
             elif rank[:3] > candidates[0][:3]:
                 heapq.heapreplace(candidates, rank)
+        if len(rows) < page_size:
+            break
         last_seen_id = int(rows[-1]["id"])
 
     candidates.sort(key=lambda rank: rank[:3], reverse=True)
@@ -896,13 +924,14 @@ def autobiographical_statistics(
     # Statistics must describe recall-eligible episodes, not merely raw rows.
     # This keeps dashboards honest when legacy/corrupt records are rejected by
     # list and search. Links count only when both endpoints are valid episodes.
+    provenance = _source_provenance_filter(db)
     row = db.execute(
         f"""
         WITH valid_events AS (
-            SELECT id, user_id, actor
+            SELECT id, user_id, actor, happened_at, source_conversation_id
             FROM autobiographical_events
             WHERE user_id=?
-              AND 1=1 {_source_provenance_filter(db)}
+              {provenance}
               AND typeof(id)='integer' AND id > 0
               AND typeof(source_conversation_id)='integer'
               AND source_conversation_id > 0
@@ -915,42 +944,21 @@ def autobiographical_statistics(
         )
         SELECT COUNT(*) AS total,
                SUM(CASE WHEN actor='user' THEN 1 ELSE 0 END) AS user_events,
-               SUM(CASE WHEN actor='assistant' THEN 1 ELSE 0 END) AS chappie_events
+               SUM(CASE WHEN actor='assistant' THEN 1 ELSE 0 END) AS chappie_events,
+               (SELECT COUNT(*) FROM autobiographical_links l
+                JOIN valid_events source ON source.id=l.source_event_id
+                                        AND source.user_id=l.user_id
+                JOIN valid_events target ON target.id=l.target_event_id
+                                        AND target.user_id=l.user_id
+                WHERE l.user_id=? AND l.relation_type='same_dialogue_turn'
+                {_dialogue_filter(bool(provenance))}) AS dialogue_links
         FROM valid_events
         """,
-        (user_id,),
-    ).fetchone()
-    links = db.execute(
-        f"""
-        WITH valid_events AS (
-            SELECT id, user_id
-            FROM autobiographical_events
-            WHERE user_id=?
-              AND 1=1 {_source_provenance_filter(db)}
-              AND typeof(id)='integer' AND id > 0
-              AND typeof(source_conversation_id)='integer'
-              AND source_conversation_id > 0
-              AND actor IN ('user', 'assistant')
-              AND typeof(event_type)='text' AND length(trim(event_type, {_SQL_STRIP_CHARSET})) > 0
-              AND typeof(content)='text' AND length(trim(content, {_SQL_STRIP_CHARSET})) > 0
-              AND typeof(happened_at)='text'
-              AND julianday(happened_at) IS NOT NULL
-              AND typeof(importance)='integer' AND importance BETWEEN 1 AND 5
-        )
-        SELECT COUNT(*)
-        FROM autobiographical_links l
-        JOIN valid_events source ON source.id=l.source_event_id
-                                AND source.user_id=l.user_id
-        JOIN valid_events target ON target.id=l.target_event_id
-                                AND target.user_id=l.user_id
-        WHERE l.user_id=?
-          AND l.relation_type='same_dialogue_turn'
-        """,
         (user_id, user_id),
-    ).fetchone()[0]
+    ).fetchone()
     return {
         "total_events": int(row["total"] or 0),
         "user_events": int(row["user_events"] or 0),
         "chappie_events": int(row["chappie_events"] or 0),
-        "dialogue_links": int(links or 0),
+        "dialogue_links": int(row["dialogue_links"] or 0),
     }

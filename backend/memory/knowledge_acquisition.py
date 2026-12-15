@@ -6,14 +6,16 @@ promote observations, or infer that an experience proves understanding.
 """
 from __future__ import annotations
 
-import math
-
+import heapq
 import json
+import math
 import re
 import sqlite3
 import unicodedata
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Iterator
+
+from .autobiographical import _source_provenance_filter
 
 MAX_QUERY_CHARS = 200
 MAX_ITEMS = 12
@@ -76,98 +78,33 @@ def _safe_rows(
         raise
 
 
-def _folded_sql(column: str) -> str:
-    """SQLite expression matching the accent-insensitive Python tokenizer."""
-    # SQLite LOWER() is ASCII-only. Fold precomposed uppercase Latin
-    # characters before LOWER(), then fold their lowercase equivalents so
-    # SQL token matching follows Python's casefold/NFKD behavior for French.
-    expression = f"COALESCE({column}, '')"
-    for source, target in (
-        ("À", "a"), ("Á", "a"), ("Â", "a"), ("Ä", "a"), ("Ã", "a"),
-        ("Ç", "c"), ("È", "e"), ("É", "e"), ("Ê", "e"), ("Ë", "e"),
-        ("Ì", "i"), ("Í", "i"), ("Î", "i"), ("Ï", "i"),
-        ("Ò", "o"), ("Ó", "o"), ("Ô", "o"), ("Ö", "o"), ("Õ", "o"),
-        ("Ù", "u"), ("Ú", "u"), ("Û", "u"), ("Ü", "u"),
-        ("Ý", "y"), ("Ÿ", "y"), ("Œ", "oe"), ("Æ", "ae"),
-        ("Ñ", "n"), ("ẞ", "ss"), ("ß", "ss"),
-    ):
-        expression = f"REPLACE({expression}, '{source}', '{target}')"
-    expression = f"LOWER({expression})"
-    # Python NFKD removes combining marks. SQLite has no Unicode
-    # normalization, so strip the common Latin combining marks explicitly
-    # to keep SQL candidate matching consistent with the Python tokenizer.
-    for combining_mark in (
-        "\u0300", "\u0301", "\u0302", "\u0303",
-        "\u0304", "\u0306", "\u0307", "\u0308",
-        "\u030a", "\u030b", "\u030c", "\u0327",
-        "\u0328",
-    ):
-        expression = f"REPLACE({expression}, '{combining_mark}', '')"
-    for source, target in (
-        ("à", "a"), ("á", "a"), ("â", "a"), ("ä", "a"), ("ã", "a"),
-        ("ç", "c"), ("è", "e"), ("é", "e"), ("ê", "e"), ("ë", "e"),
-        ("ì", "i"), ("í", "i"), ("î", "i"), ("ï", "i"),
-        ("ò", "o"), ("ó", "o"), ("ô", "o"), ("ö", "o"), ("õ", "o"),
-        ("ù", "u"), ("ú", "u"), ("û", "u"), ("ü", "u"),
-        ("ý", "y"), ("ÿ", "y"), ("œ", "oe"), ("æ", "ae"), ("ñ", "n"),
-    ):
-        expression = f"REPLACE({expression}, '{source}', '{target}')"
-    return expression
-
-
-def _query_rows(
-    db: sqlite3.Connection,
-    table: str,
-    selected_columns: str,
-    searchable_columns: tuple[str, ...],
-    timestamp_column: str,
-    user_id: str,
-    query_terms: set[str],
-    limit: int = 5000,
-    extra_where: str = "",
-) -> list[dict[str, Any]]:
-    """Find matching records with bounded SQL and Unicode matching in Python.
-
-    Avoid building deeply nested REPLACE/GLOB expressions: Hrana's SQLite
-    parser can exhaust its stack on those generated statements. Candidate
-    retrieval remains user-scoped and bounded to 5,000 candidates so an exact
-    older match is not hidden by a recent burst; the existing Python tokenizer
-    performs the exact accent-insensitive token match afterwards.
-    """
-    if not query_terms:
-        return []
-    sql = (
-        f"SELECT {selected_columns} FROM {table} "
-        "WHERE user_id=? "
-        f"{'AND (' + extra_where + ') ' if extra_where else ''}"
-        f"ORDER BY COALESCE(julianday({timestamp_column}), -1.0) DESC, "
-        f"id DESC LIMIT ?"
-    )
-    rows = _safe_rows(db, sql, (user_id, limit))
-    return [
-        row for row in rows
-        if query_terms.intersection(
-            _terms(" ".join(
-                str(row.get(column) or "") for column in searchable_columns
-            ))
+def _knowledge_rows(
+    db: sqlite3.Connection, user_id: str, select_sql: str,
+    recent_order: str, recent_limit: int, full_history: bool,
+) -> Iterator[dict[str, Any]]:
+    """Page by immutable primary key for searches. Keep startup snapshots small."""
+    if not full_history:
+        yield from _safe_rows(
+            db, f"{select_sql} ORDER BY {recent_order}, id DESC LIMIT ?",
+            (user_id, recent_limit),
         )
-    ]
+        return
 
-
-def _merge_query_rows(
-    recent_rows: list[dict[str, Any]], matching_rows: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    """Put historical matches first and keep recent rows as a bounded fallback."""
-    merged: dict[int, dict[str, Any]] = {}
-    for row in matching_rows:
-        row_id = row.get("id")
-        if isinstance(row_id, int) and not isinstance(row_id, bool):
-            merged[row_id] = row
-    for row in recent_rows:
-        row_id = row.get("id")
-        if isinstance(row_id, int) and not isinstance(row_id, bool):
-            merged.setdefault(row_id, row)
-    return list(merged.values())
+    # Match Unicode terms once in add_candidate. A SQL LOWER filter would
+    # discard accented matches before the Python tokenizer could see them.
+    select_sql += " AND typeof(id)='integer' AND id>0"
+    page_size = 1000
+    before = None
+    while True:
+        bound = " AND id < ?" if before is not None else ""
+        params = (user_id, before, page_size) if bound else (user_id, page_size)
+        rows = _safe_rows(
+            db, f"{select_sql}{bound} ORDER BY id DESC LIMIT ?", params,
+        )
+        yield from rows
+        if len(rows) < page_size:
+            return
+        before = rows[-1]["id"]
 
 
 def _validated_assessment(details: Any, passed: Any, score: Any) -> bool:
@@ -215,34 +152,6 @@ def _safe_confidence(value: Any) -> float | None:
 
 
 
-def _experience_source_is_valid(
-    db: sqlite3.Connection, user_id: str, row: dict[str, Any]
-) -> bool:
-    """Reject indexed experiences whose original conversation no longer matches."""
-    table = db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations'"
-    ).fetchone()
-    if table is None:
-        # Older isolated/test schemas may not contain the conversation store.
-        return True
-    source_id = row.get("source_conversation_id")
-    actor = row.get("actor")
-    content = row.get("content")
-    happened_at = row.get("happened_at")
-    if (isinstance(source_id, bool) or not isinstance(source_id, int)
-            or source_id < 1 or not isinstance(actor, str)
-            or actor not in {"user", "assistant"}
-            or not isinstance(content, str) or not isinstance(happened_at, str)):
-        return False
-    return db.execute(
-        """SELECT 1 FROM conversations
-           WHERE id=? AND user_id=? AND role=?
-             AND typeof(content)='text'
-             AND substr(trim(content, char(9)||char(10)||char(11)||char(12)||char(13)||' '), 1, 8000)=?
-             AND created_at=? LIMIT 1""",
-        (source_id, user_id, actor, content, happened_at),
-    ).fetchone() is not None
-
 def retrieve_acquired_knowledge(
     db: sqlite3.Connection,
     user_id: str,
@@ -263,76 +172,39 @@ def retrieve_acquired_knowledge(
     limit = max(1, min(limit, MAX_ITEMS))
     query_terms = set(_terms(query))
 
-    memories = _safe_rows(
-        db,
+    memories = _knowledge_rows(
+        db, user_id,
         """SELECT id, category, content, source_type, confidence, importance,
-                  created_at, updated_at
-           FROM memories_v19 WHERE user_id=?
-           ORDER BY importance DESC, COALESCE(julianday(updated_at), -1.0) DESC, id DESC LIMIT 300""",
-        (user_id,),
+                  created_at, updated_at FROM memories_v19 WHERE user_id=?""",
+        "importance DESC, COALESCE(julianday(updated_at), -1.0) DESC", 300, bool(query_terms),
     )
-    has_conversations = db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations'"
-    ).fetchone() is not None
-    experience_source_filter = (
-        "EXISTS (SELECT 1 FROM conversations c "
-        "WHERE c.id=autobiographical_events.source_conversation_id "
-        "AND c.id > 0 "
-        "AND c.user_id=autobiographical_events.user_id "
-        "AND c.role=autobiographical_events.actor "
-        "AND c.role IN ('user', 'assistant') "
-        "AND typeof(c.content)='text' "
-        "AND substr(trim(c.content, char(9)||char(10)||char(11)||char(12)||char(13)||' '), 1, 8000)=autobiographical_events.content "
-        "AND c.created_at=autobiographical_events.happened_at)"
-        if has_conversations else ""
+    experiences = _knowledge_rows(
+        db, user_id,
+        """SELECT id, actor, event_type, content, happened_at, source_conversation_id
+           FROM autobiographical_events WHERE user_id=?""" + _source_provenance_filter(db),
+        "COALESCE(julianday(happened_at), -1.0) DESC", 300, bool(query_terms),
     )
-    experience_where = (
-        f" AND {experience_source_filter}" if experience_source_filter else ""
-    )
-    experiences = _safe_rows(
-        db,
-        """SELECT id, actor, event_type, content, happened_at,
-                  source_conversation_id
-           FROM autobiographical_events WHERE user_id=?""" + experience_where +
-        " ORDER BY COALESCE(julianday(happened_at), -1.0) DESC, id DESC LIMIT 300",
-        (user_id,),
-    )
-    assessments = _safe_rows(
-        db,
+    assessments = _knowledge_rows(
+        db, user_id,
         """SELECT id, test_name, passed, score, details, tested_at
-           FROM competency_tests WHERE user_id=?
-           ORDER BY COALESCE(julianday(tested_at), -1.0) DESC, id DESC LIMIT 200""",
-        (user_id,),
+           FROM competency_tests WHERE user_id=?""",
+        "COALESCE(julianday(tested_at), -1.0) DESC", 200, bool(query_terms),
     )
 
-    if query_terms:
-        memories = _merge_query_rows(
-            memories,
-            _query_rows(
-                db, "memories_v19",
-                "id, category, content, source_type, confidence, importance, created_at, updated_at",
-                ("category", "content"), "updated_at", user_id, query_terms,
-            ),
-        )
-        experiences = _merge_query_rows(
-            experiences,
-            _query_rows(
-                db, "autobiographical_events",
-                "id, actor, event_type, content, happened_at, source_conversation_id",
-                ("actor", "event_type", "content"), "happened_at",
-                user_id, query_terms, extra_where=experience_source_filter,
-            ),
-        )
-        assessments = _merge_query_rows(
-            assessments,
-            _query_rows(
-                db, "competency_tests",
-                "id, test_name, passed, score, details, tested_at",
-                ("test_name", "details"), "tested_at", user_id, query_terms,
-            ),
-        )
-
-    candidates: list[dict[str, Any]] = []
+    # Relevance is primary for a query. Without one, prefer verified sources,
+    # then recency. A lexical overlap never upgrades a source's epistemic state.
+    status_rank = {
+        "supervised_skill_validated": 4,
+        "confirmed_memory": 3,
+        "taught_not_independently_verified": 2,
+        "observed_not_understood": 1,
+        "hypothesis_unverified": 1,
+        "experience_only_not_proof_of_learning": 0,
+        "supervised_assessment_not_validated": 0,
+        "assessment_provenance_unconfirmed": 0,
+    }
+    candidate_count = 0
+    candidates = []
 
     def add_candidate(
         kind: str, source_id: int, content: str, status: str,
@@ -364,7 +236,17 @@ def retrieve_acquired_knowledge(
         }
         if metadata:
             item.update(metadata)
-        candidates.append(item)
+        # The sequence number preserves stable ties and prevents comparing dicts.
+        nonlocal candidate_count
+        candidate_count += 1
+        ranked = (
+            item["relevance"], status_rank[status], _timestamp_sort_key(timestamp),
+            source_id, -candidate_count, item,
+        )
+        if len(candidates) < limit:
+            heapq.heappush(candidates, ranked)
+        else:
+            heapq.heappushpop(candidates, ranked)
 
     for row in memories:
         # Corrupt or untyped legacy rows are omitted, never relabelled as
@@ -402,11 +284,6 @@ def retrieve_acquired_knowledge(
         )
 
     for row in experiences:
-        # When the conversations table exists, the SELECT above has already
-        # enforced the complete source-conversation predicate in SQL. Repeating
-        # that same lookup here caused one remote Turso round trip per episode.
-        # When the table is absent, the existing compatibility path accepts
-        # historical rows exactly as _experience_source_is_valid() does.
         actor = row.get("actor")
         event_type = row.get("event_type")
         conversation_id = row.get("source_conversation_id")
@@ -485,32 +362,11 @@ def retrieve_acquired_knowledge(
             )),
         )
 
-    # Relevance is primary for a query. Without one, prefer verified sources,
-    # then recency. A lexical overlap never upgrades a source's epistemic state.
-    status_rank = {
-        "supervised_skill_validated": 4,
-        "confirmed_memory": 3,
-        "taught_not_independently_verified": 2,
-        "observed_not_understood": 1,
-        "hypothesis_unverified": 1,
-        "experience_only_not_proof_of_learning": 0,
-        "supervised_assessment_not_validated": 0,
-        "assessment_provenance_unconfirmed": 0,
-    }
-    candidates.sort(
-        key=lambda item: (
-            item["relevance"] if query_terms else 0,
-            status_rank.get(item["status"], 0),
-            _timestamp_sort_key(item["timestamp"]),
-            item["source_id"],
-        ),
-        reverse=True,
-    )
-    selected = candidates[:limit]
+    selected = [entry[-1] for entry in sorted(candidates, reverse=True)]
     return {
         "items": selected,
         "query": query,
-        "candidate_count": len(candidates),
+        "candidate_count": candidate_count,
         "read_only": True,
         "user_scoped": True,
         "verified_knowledge_only": False,

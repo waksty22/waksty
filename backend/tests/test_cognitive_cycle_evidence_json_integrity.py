@@ -8,6 +8,7 @@ from cognition.cycle import (
     advance_cognitive_cycle,
     record_completed_cognitive_cycle,
     CYCLE_STAGES,
+    fail_cognitive_cycle,
 )
 
 
@@ -122,5 +123,47 @@ def test_old_cycle_version_cannot_be_read_as_current_journal():
                 db, "owner", "old-version",
                 {stage: {"source": stage} for stage in CYCLE_STAGES},
             )
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("corruption", ["wrong_failure_stage", "empty_failure_reason"])
+def test_failed_cycle_metadata_must_match_durable_cursor(corruption):
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        init_cognitive_cycle_tables(db)
+        run = begin_cognitive_cycle(db, "owner", "failed-metadata")
+        advance_cognitive_cycle(db, "owner", run["id"], "perception", {"source": "observed"})
+        failed = fail_cognitive_cycle(db, "owner", run["id"], "storage interrupted")
+        assert failed["status"] == "failed"
+        assert get_cognitive_cycle(db, "owner", run["id"])["failure_stage"] == "perception"
+        if corruption == "wrong_failure_stage":
+            db.execute(
+                "UPDATE cognitive_cycle_runs SET failure_stage='reasoning' WHERE id=?",
+                (run["id"],),
+            )
+        else:
+            db.execute(
+                "UPDATE cognitive_cycle_runs SET failure_reason='' WHERE id=?",
+                (run["id"],),
+            )
+        with pytest.raises(ValueError, match="failure metadata"):
+            get_cognitive_cycle(db, "owner", run["id"])
+    finally:
+        db.close()
+
+
+def test_failed_cycle_before_first_stage_is_valid():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    try:
+        init_cognitive_cycle_tables(db)
+        run = begin_cognitive_cycle(db, "owner", "failure-before-perception")
+        fail_cognitive_cycle(db, "owner", run["id"], "no confirmed input")
+        result = get_cognitive_cycle(db, "owner", run["id"])
+        assert result["status"] == "failed"
+        assert result["failure_stage"] == ""
+        assert result["events"] == []
     finally:
         db.close()

@@ -1718,19 +1718,23 @@ def ensure_user_state_initialized(user_id: str) -> None:
                 VALUES (?, ?, ?, ?)""",
              (user_id, now, "", now)),
         ]
+        # Live checks this on every confirmed utterance. Read all five tables
+        # in one round trip. Only the fixed table names above enter the SQL.
+        checks = [
+            f"SELECT '{table}' AS source, '' AS name "
+            f"WHERE EXISTS (SELECT 1 FROM {table} WHERE user_id=?)"
+            for table, _, _ in required_defaults
+        ]
+        checks.append("SELECT 'skills', skill_name FROM skills WHERE user_id=?")
+        rows = db.execute(
+            " UNION ALL ".join(checks), (user_id,) * len(checks)
+        ).fetchall()
+        present = {row[0] for row in rows}
+        existing_skills = {str(row[1]) for row in rows if row[0] == "skills"}
         for table, insert_sql, values in required_defaults:
-            exists = db.execute(
-                f"SELECT 1 FROM {table} WHERE user_id=? LIMIT 1",
-                (user_id,),
-            ).fetchone()
-            if not exists:
+            if table not in present:
                 db.execute(insert_sql, values)
 
-        existing_skills = {
-            str(row[0]) for row in db.execute(
-                "SELECT skill_name FROM skills WHERE user_id=?", (user_id,)
-            ).fetchall()
-        }
         missing_skills = [
             (skill_id, label) for skill_id, label in default_skills
             if skill_id not in existing_skills

@@ -117,7 +117,7 @@ def _matching_autobiographical_source_event_ids(
     items: list[dict[str, Any]],
     source_table_exists: bool | None = None,
 ) -> set[int]:
-    """Validate a page of matching episodes with one source-table query."""
+    """Validate matching episodes in bounded source-table query batches."""
     if not items:
         return set()
     if source_table_exists is None:

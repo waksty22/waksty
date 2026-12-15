@@ -3003,6 +3003,46 @@ def persist_interrupted_live_turn(user_id: str, turn_state: dict[str, Any]) -> b
     return True
 
 
+_autobiographical_backfill_tasks: set[asyncio.Task] = set()
+
+
+def _run_autobiographical_backfill(user_id: str) -> None:
+    """Index a bounded batch of legacy turns outside the Live startup path."""
+    with db_connection() as db:
+        report = sync_autobiographical_events(
+            db, user_id, limit=50, include_counts=False
+        )
+    log.info(
+        "[AUTOBIO BACKFILL] batch différé terminé user_scope=authenticated_user inserted=%s",
+        report.get("inserted", 0) if isinstance(report, dict) else 0,
+    )
+
+
+def schedule_autobiographical_backfill(user_id: str) -> bool:
+    """Continue legacy indexing after recall; never block an active Live turn."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        # Preserve synchronous behavior for CLI, tests, and non-async callers.
+        _run_autobiographical_backfill(user_id)
+        return False
+
+    task = loop.create_task(asyncio.to_thread(_run_autobiographical_backfill, user_id))
+    _autobiographical_backfill_tasks.add(task)
+
+    def _release_task(completed: asyncio.Task) -> None:
+        _autobiographical_backfill_tasks.discard(completed)
+        try:
+            completed.result()
+        except Exception:
+            log.exception(
+                "[AUTOBIO BACKFILL] Échec du rattrapage différé; il sera retenté ultérieurement"
+            )
+
+    task.add_done_callback(_release_task)
+    return True
+
+
 def build_autobiographical_context(
     user_id: str,
     query: str = "",
@@ -3023,17 +3063,9 @@ def build_autobiographical_context(
         raise ValueError("Les limites de rappel autobiographique sont invalides.")
 
     with db_connection() as autobio_db:
-        autobio_sync_started_at = time.monotonic()
-        # Keep Live startup bounded: new turns are indexed synchronously when saved;
-        # older legacy history is backfilled in small batches across later sessions.
-        # This does not limit autobiographical search over already-indexed history.
-        sync_autobiographical_events(
-            autobio_db, user_id, limit=50, include_counts=False
-        )
-        log.info(
-            "[GEMINI LIVE AUTOBIO TIMING] phase=synchronisation_seconds=%.2f",
-            time.monotonic() - autobio_sync_started_at,
-        )
+        # Recent turns are indexed atomically when saved. Retrieve the complete
+        # already-indexed autobiographical context first; legacy backfill is
+        # scheduled only after recall so remote writes cannot delay Live startup.
         autobio_recent_started_at = time.monotonic()
         recent = list_autobiographical_events(
             autobio_db, user_id, limit=recent_limit
@@ -3053,6 +3085,12 @@ def build_autobiographical_context(
             "[GEMINI LIVE AUTOBIO TIMING] phase=recherche_pertinente_seconds=%.2f",
             time.monotonic() - autobio_search_started_at,
         )
+
+    backfill_scheduled = schedule_autobiographical_backfill(user_id)
+    log.info(
+        "[GEMINI LIVE AUTOBIO TIMING] phase=backfill_differe scheduled=%s",
+        backfill_scheduled,
+    )
 
     selected: list[tuple[dict[str, Any], str]] = []
     selected_ids: set[int] = set()

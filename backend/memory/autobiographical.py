@@ -298,6 +298,7 @@ def sync_autobiographical_events(
                 (user_id, *params),
             )
             inserted = max(0, cursor.rowcount)
+        pending_events: list[tuple[Any, ...]] = []
         for row in rows:
             actor = row["role"]
             raw_content = row["content"]
@@ -314,15 +315,18 @@ def sync_autobiographical_events(
                 continue
             event_type = "user_statement" if actor == "user" else "chappie_response"
             importance = 3 if actor == "user" else 1
+            pending_events.append((
+                user_id, source_id, actor, event_type, content[:8000],
+                created_at, importance, created_at,
+            ))
+        for offset in range(0, len(pending_events), 16):
+            batch = pending_events[offset:offset + 16]
+            placeholders = ", ".join(["(?, ?, ?, ?, ?, ?, ?, ?)"] * len(batch))
             cursor = db.execute(
-                """
-                INSERT OR IGNORE INTO autobiographical_events
-                    (user_id, source_conversation_id, actor, event_type,
-                     content, happened_at, importance, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (user_id, source_id, actor, event_type, content[:8000],
-                 created_at, importance, created_at),
+                """INSERT OR IGNORE INTO autobiographical_events
+                (user_id, source_conversation_id, actor, event_type,
+                 content, happened_at, importance, created_at) VALUES """ + placeholders,
+                tuple(value for event in batch for value in event),
             )
             inserted += max(0, cursor.rowcount)
 

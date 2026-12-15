@@ -153,7 +153,11 @@ def _matching_autobiographical_source_event_ids(
         source_by_id.update({row["id"]: row for row in sources})
     valid_event_ids: set[int] = set()
     for item in items:
-        source = source_by_id.get(item["source_conversation_id"])
+        try:
+            source_id = int(item["source_conversation_id"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        source = source_by_id.get(source_id)
         content = source["content"] if source is not None else None
         if (
             source is not None

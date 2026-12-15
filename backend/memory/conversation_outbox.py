@@ -14,6 +14,19 @@ def _now() -> str:
 
 
 def init_conversation_finalization_outbox(db: Any) -> None:
+    # Both enqueue and recovery run on every Live turn. Check the table and
+    # both indexes together, without caching schema state across connections.
+    ready = db.execute("""
+        SELECT COUNT(*) FROM sqlite_master
+        WHERE tbl_name='conversation_finalization_outbox'
+          AND ((type='table' AND name='conversation_finalization_outbox')
+               OR (type='index' AND name IN (
+                   'idx_conversation_finalization_pending',
+                   'idx_conversation_finalization_user_pending'
+               )))
+    """).fetchone()
+    if ready is not None and ready[0] == 3:
+        return
     db.execute("""
         CREATE TABLE IF NOT EXISTS conversation_finalization_outbox (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

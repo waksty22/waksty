@@ -1,0 +1,127 @@
+"""Regression tests for the SQL work on the Live response path."""
+import sqlite3
+from contextlib import contextmanager
+
+from cognition.shared_brain import TABLES, get_shared_brain_snapshot
+from learning.language import (
+    init_language_tables, record_confirmed_turn_learning, record_heard_text,
+)
+from memory.autobiographical import (
+    init_autobiographical_tables, list_autobiographical_events, sync_autobiographical_events,
+)
+from memory.conversation_outbox import (
+    enqueue_conversation_finalization, init_conversation_finalization_outbox,
+    list_pending_conversation_finalizations,
+)
+from storage.libsql_adapter import LibSQLConnectionAdapter
+
+
+@contextmanager
+def _database():
+    raw = sqlite3.connect(":memory:")
+    try:
+        raw.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 100)
+        statements = []
+        raw.set_trace_callback(statements.append)
+        yield LibSQLConnectionAdapter(raw), statements
+    finally:
+        raw.close()
+
+
+def test_recent_episodes_verify_sources_once_per_page_before_and_after_limit():
+    with _database() as (db, statements):
+        db.execute("CREATE TABLE conversations(id INTEGER PRIMARY KEY, user_id, role, content, created_at)")
+        init_autobiographical_tables(db)
+        for i in range(1, 16):
+            db.execute(
+                "INSERT INTO conversations VALUES (?, 'a', 'user', ?, ?)",
+                (i, f" archive {i} ", f"2026-01-{i:02}"),
+            )
+        sync_autobiographical_events(db, "a", include_counts=False)
+        db.execute("UPDATE conversations SET user_id='b' WHERE id=15")
+        db.execute("UPDATE conversations SET role='assistant' WHERE id=14")
+        db.execute("UPDATE conversations SET content='edited' WHERE id=13")
+        db.execute("UPDATE conversations SET created_at='2025-01-01' WHERE id=12")
+        db.execute("DELETE FROM conversations WHERE id=11")
+        statements.clear()
+        recent = list_autobiographical_events(db, "a", 8)
+        assert [e["source_conversation_id"] for e in recent] == list(range(10, 2, -1))
+        assert len(statements) == 3
+        older = list_autobiographical_events(db, "a", 8, before_id=recent[-1]["id"])
+        assert [e["source_conversation_id"] for e in older] == [2, 1]
+
+
+def test_empty_modules_skip_redundant_reads_without_caching_across_snapshots():
+    with _database() as (db, statements):
+        # Include every module in the aggregate at the remote depth limit.
+        for table, _ in TABLES.values():
+            db.execute(f"""CREATE TABLE {table} (
+                user_id, id, word, state, updated_at, created_at, last_observed_at,
+                importance, event_type, content, happened_at, tested_at,
+                consented, session_id, started_at, recorded_at, last_seen_at
+            )""")
+        db.execute("INSERT INTO personal_vocabulary(user_id,word) VALUES ('b','other')")
+        db.commit()
+        statements.clear()
+        first = get_shared_brain_snapshot(db, "a")
+        assert all(first[key] == [] for key in TABLES)
+        assert len([s for s in statements if s.startswith("SELECT")]) <= 7
+        db.execute("INSERT INTO personal_vocabulary(user_id,word,state) VALUES ('a','salut','heard')")
+        second = get_shared_brain_snapshot(db, "a")
+        assert [r["word"] for r in second["vocabulary"]] == ["salut"]
+        assert second["statistics"]["totals"]["vocabulary"] == 1
+        assert db.in_transaction
+        db.rollback()
+        assert get_shared_brain_snapshot(db, "a")["vocabulary"] == []
+
+
+def test_heard_words_batched_in_input_order_without_changing_proof_or_level():
+    with _database() as (db, statements):
+        init_language_tables(db)
+        record_heard_text(db, "a", "pomme", evidence="original")
+        record_heard_text(db, "b", "pomme")
+        db.execute("UPDATE personal_vocabulary SET state='usable' WHERE user_id='a'")
+        db.commit()
+        statements.clear()
+        result = record_confirmed_turn_learning(db, "a", "Zèbre pomme l’arbre pomme")
+        assert [r["word"] for r in result["heard"]] == ["zèbre", "pomme", "arbre"]
+        assert [r["state"] for r in result["heard"]] == ["heard", "usable", "heard"]
+        assert [r["exposure_count"] for r in result["heard"]] == [1, 2, 1]
+        assert result["heard"][1]["evidence"] == "original"
+        assert len([s for s in statements if "personal_vocabulary" in s]) == 2
+        assert db.execute("SELECT exposure_count FROM personal_vocabulary WHERE user_id='b'").fetchone()[0] == 1
+        many = record_heard_text(db, "a", " ".join(f"mot{i}" for i in range(110)), max_tokens=100)
+        assert [r["word"] for r in many] == [f"mot{i}" for i in range(100)]
+
+
+def test_exposure_batch_rolls_back_if_one_word_is_rejected():
+    with _database() as (db, _):
+        init_language_tables(db)
+        db.execute("""CREATE TRIGGER reject_word BEFORE INSERT ON personal_vocabulary
+                      WHEN NEW.word='stop' BEGIN SELECT RAISE(ABORT, 'rejected'); END""")
+        try:
+            record_confirmed_turn_learning(db, "a", "bonjour stop merci")
+        except sqlite3.IntegrityError as exc:
+            assert "rejected" in str(exc)
+        else:
+            raise AssertionError("Expected failed insert")
+        assert not db.in_transaction
+        assert db.execute("SELECT COUNT(*) FROM personal_vocabulary").fetchone()[0] == 0
+
+
+def test_outbox_fast_path_preserves_rollback_and_repairs_missing_index():
+    with _database() as (db, statements):
+        init_conversation_finalization_outbox(db)
+        db.execute("BEGIN")
+        statements.clear()
+        assert enqueue_conversation_finalization(db, "a", 1)
+        assert len(statements) == 2
+        db.rollback()
+        assert list_pending_conversation_finalizations(db) == []
+        db.execute("DROP INDEX idx_conversation_finalization_pending")
+        assert enqueue_conversation_finalization(db, "a", 2)
+        assert db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='idx_conversation_finalization_pending'"
+        ).fetchone()
+        assert not enqueue_conversation_finalization(db, "a", 2)
+        assert [j["through_conversation_id"] for j in list_pending_conversation_finalizations(db)] == [2]

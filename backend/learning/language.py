@@ -101,11 +101,25 @@ def record_heard_word(
     clean = normalize_word(word)
     if not isinstance(evidence, str):
         raise ValueError("La preuve d'exposition doit être du texte.")
-    now = utc_now()
+    return _record_heard_words(db, user_id, [clean], evidence)[0]
+
+
+def _record_heard_words(
+    db: sqlite3.Connection, user_id: str, words: list[str], evidence: str,
+) -> list[dict[str, Any]]:
+    """Persist distinct normalized words, then read them back in speech order."""
+    if not words:
+        return []
+    # The caller caps this at MAX_HEARD_TOKENS (500 bindings at most).
+    values = ", ".join("(?, ?, 'heard', 1, ?, ?, ?)" for _ in words)
+    parameters = []
+    for word in words:
+        now = utc_now()
+        parameters.extend((user_id, word, evidence[:500], now, now))
     db.execute(
-        """INSERT INTO personal_vocabulary
+        f"""INSERT INTO personal_vocabulary
            (user_id, word, state, exposure_count, evidence, created_at, updated_at)
-           VALUES (?, ?, 'heard', 1, ?, ?, ?)
+           VALUES {values}
            ON CONFLICT(user_id, word) DO UPDATE SET
              exposure_count=CASE
                  WHEN typeof(personal_vocabulary.exposure_count)='integer'
@@ -121,13 +135,15 @@ def record_heard_word(
                  ELSE personal_vocabulary.evidence
              END,
              updated_at=excluded.updated_at""",
-        (user_id, clean, evidence[:500], now, now),
+        parameters,
     )
-    row = db.execute(
-        "SELECT * FROM personal_vocabulary WHERE user_id=? AND word=?",
-        (user_id, clean),
-    ).fetchone()
-    return dict(row)
+    placeholders = ", ".join("?" for _ in words)
+    rows = db.execute(
+        f"SELECT * FROM personal_vocabulary WHERE user_id=? AND word IN ({placeholders})",
+        (user_id, *words),
+    ).fetchall()
+    by_word = {row["word"]: dict(row) for row in rows}
+    return [by_word[word] for word in words]
 
 
 def record_heard_text(
@@ -154,21 +170,19 @@ def record_heard_text(
             f"La limite de mots doit être un entier entre 1 et {MAX_HEARD_TOKENS}."
         )
     tokens = re.findall(r"[\wÀ-ÖØ-öø-ÿ’'-]+", text, flags=re.UNICODE)
-    recorded: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    words: dict[str, None] = {}
     for token in tokens:
         try:
             parts = tuple(normalize_word(part) for part in _lexical_parts(token))
         except ValueError:
             continue
         for word in parts:
-            if word in seen:
-                continue
-            if len(recorded) >= max_tokens:
-                return recorded
-            seen.add(word)
-            recorded.append(record_heard_word(db, user_id, word, evidence))
-    return recorded
+            words[word] = None
+            if len(words) >= max_tokens:
+                break
+        if len(words) >= max_tokens:
+            break
+    return _record_heard_words(db, user_id, list(words), evidence)
 
 
 

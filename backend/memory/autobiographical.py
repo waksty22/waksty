@@ -472,7 +472,8 @@ def list_autobiographical_events(
     user_id = _validated_user_id(user_id)
     limit = _bounded_limit(limit, 100)
     params: list[Any] = [user_id]
-    where = "user_id=?" + _source_provenance_filter(db)
+    provenance_filter = _source_provenance_filter(db)
+    where = "user_id=?" + provenance_filter
     if before_id is not None:
         before_id = _validated_integer(before_id, "Identifiant de pagination")
         cursor = db.execute(
@@ -513,11 +514,13 @@ def list_autobiographical_events(
         """,
         params,
     ).fetchall()
-    return [
-        item for row in rows
-        if _is_valid_autobiographical_event(item := dict(row))
-        and _source_matches_event(db, user_id, item)
-    ]
+    # Keep the SQL provenance check before LIMIT and independently verify
+    # the returned page against its sources, in one bounded read (<=100 IDs).
+    items = [item for row in rows if _is_valid_autobiographical_event(item := dict(row))]
+    verified = _matching_autobiographical_source_event_ids(
+        db, user_id, items, source_table_exists=bool(provenance_filter)
+    )
+    return [item for item in items if item["id"] in verified]
 
 
 def _normalize_search_text(value: str) -> str:

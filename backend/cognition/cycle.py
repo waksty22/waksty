@@ -199,6 +199,9 @@ def advance_cognitive_cycle(
         raise ValueError("Cognitive cycle not found.")
     if row["cycle_version"] != CYCLE_VERSION:
         raise ValueError("Cognitive cycle version mismatch.")
+    # The cursor alone is not evidence that preceding stages were recorded.
+    # Refuse to extend a partially corrupted journal before any write.
+    get_cognitive_cycle(db, user_id, run_id)
     if row["status"] != "running":
         raise ValueError("Only a running cognitive cycle can advance.")
     current = row["current_stage"]

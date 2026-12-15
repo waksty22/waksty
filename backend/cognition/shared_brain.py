@@ -49,6 +49,35 @@ TABLES = {
 }
 
 
+# Shared by the ranking SQL and the aggregate that validates empty tables.
+_SEARCH_COLUMNS = {
+    "memories_v19": ("content", "category", "tags"),
+    "object_properties": ("object_id", "property_key", "property_value", "evidence"),
+    "causal_observations": ("event", "context", "outcome", "evidence"),
+    "causal_hypotheses": ("statement", "predicted_effect", "status"),
+    "causal_experiments": ("procedure", "prediction", "result", "evaluation", "status"),
+    "imitation_examples": ("behavior", "context", "evidence", "status"),
+    "imitation_attempts": ("result", "evidence"),
+    "decision_journal": ("question", "chosen_option", "reasons", "outcome", "options_json", "evidence_json"),
+    "preference_evidence": ("domain", "preference", "evidence", "basis"),
+    "skills": ("skill_name", "evidence"),
+    "competency_tests": ("test_name", "details"),
+    "affective_history": ("source", "event_label", "state_json"),
+}
+
+# Ranked reads that only reference columns on the same table. Modules with
+# cross-table dependencies still run their full query even at zero rows.
+_RANK_COLUMNS = {
+    **_SEARCH_COLUMNS,
+    "personal_vocabulary": ("word",),
+    "word_visual_associations": ("word",),
+    "perception_fusion_candidates": ("evidence_json",),
+    "world_entities": ("properties_json", "entity_type"),
+    "metacognition_logs": (),
+    "emotional_state": (),
+}
+
+
 def _decode_json_fields(item: dict[str, Any]) -> dict[str, Any]:
     for key in ("metadata_json", "properties_json", "options_json",
                 "evidence_json", "state_json", "tags", "details", "findings",
@@ -337,10 +366,13 @@ def _rows(
                     "place.label", "place.description", "place.visual_signature",
                     "place.confirmation_evidence",
                 ]
+                # Group the four fields per term. The correlated EXISTS
+                # otherwise exceeds libSQL's expression depth of 100 at
+                # twelve terms, even when no session matches.
                 match = " OR ".join(
-                    " OR ".join(
+                    "(" + " OR ".join(
                         f"LOWER(CAST({column} AS TEXT)) GLOB ?" for column in searchable
-                    )
+                    ) + ")"
                     for _ in query_terms
                 )
                 parameters = tuple(
@@ -362,29 +394,8 @@ def _rows(
                     f" AND ({match})) THEN 0 ELSE 1 END, {timestamp} LIMIT ?",
                     (user_id, *parameters, limit),
                 ).fetchall()
-            elif table in {
-                "memories_v19", "object_properties", "causal_observations",
-                "causal_hypotheses", "causal_experiments", "imitation_examples",
-                "imitation_attempts", "decision_journal", "preference_evidence",
-                "skills", "competency_tests", "affective_history",
-            }:
-                # Search only fixed, schema-verified text fields. This brings
-                # older episodic memories and supervised cognitive records into
-                # the same query-ranked snapshot without trusting user SQL.
-                searchable_columns = {
-                    "memories_v19": ("content", "category", "tags"),
-                    "object_properties": ("object_id", "property_key", "property_value", "evidence"),
-                    "causal_observations": ("event", "context", "outcome", "evidence"),
-                    "causal_hypotheses": ("statement", "predicted_effect", "status"),
-                    "causal_experiments": ("procedure", "prediction", "result", "evaluation", "status"),
-                    "imitation_examples": ("behavior", "context", "evidence", "status"),
-                    "imitation_attempts": ("result", "evidence"),
-                    "decision_journal": ("question", "chosen_option", "reasons", "outcome", "options_json", "evidence_json"),
-                    "preference_evidence": ("domain", "preference", "evidence", "basis"),
-                    "skills": ("skill_name", "evidence"),
-                    "competency_tests": ("test_name", "details"),
-                    "affective_history": ("source", "event_label", "state_json"),
-                }[table]
+            elif table in _SEARCH_COLUMNS:
+                searchable_columns = _SEARCH_COLUMNS[table]
                 match = " OR ".join(
                     "(" + " OR ".join(
                         f"LOWER(CAST({column} AS TEXT)) GLOB ?" for column in searchable_columns
@@ -597,17 +608,19 @@ def _count(db: sqlite3.Connection, table: str, user_id: str) -> int:
         raise
 
 
-def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
-    """Read per-module totals without building a deeply nested UNION tree.
+def _counts(
+    db: sqlite3.Connection, user_id: str, *, empty_modules: set[str] | None = None,
+    ranked: bool = False,
+) -> dict[str, int]:
+    """Read all per-module totals with one schema lookup and one shallow aggregate query.
 
     Table names and predicates are fixed in this module. Optional legacy tables
     are omitted exactly as _count() treated missing tables; spatial aggregates
-    remain fail-closed when their consent ledger is unavailable. Independent
-    scalar subqueries keep the SQL expression tree shallow for remote libSQL,
-    whose parser rejects a long UNION ALL chain once it exceeds its depth limit.
+    remain fail-closed when their consent ledger is unavailable.
     """
     totals = {key: 0 for key in TABLES}
     table_names = {table for table, _order_by in TABLES.values()}
+    # Include the legacy fallback table even though it is not a primary TABLES entry.
     table_names.add("memories")
     existing = {
         row[0] for row in db.execute(
@@ -617,9 +630,9 @@ def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
         ).fetchall()
     }
 
-    aggregate_expressions: list[str] = []
-    parameters: list[str] = []
-    for key, (table, _order_by) in TABLES.items():
+    aggregate_queries: list[str] = []
+    ordinary_modules: set[str] = set()
+    for key, (table, order_by) in TABLES.items():
         effective_table = table
         if table == "memories_v19" and table not in existing:
             effective_table = "memories"
@@ -650,20 +663,37 @@ def _counts(db: sqlite3.Connection, user_id: str) -> dict[str, int]:
         else:
             predicate = "user_id=?"
 
-        # The SELECT list contains independent, shallow scalar aggregates.
-        # All identifiers and aliases originate from the fixed TABLES mapping.
-        aggregate_expressions.append(
-            f'(SELECT COUNT(*) FROM {effective_table} WHERE {predicate}) AS "{key}"'
+        # On unranked reads the ordinary modules only need user_id and the
+        # ordering columns. Resolve those columns even for an empty table:
+        # an invalid schema must still fail loudly. The aggregate returns a
+        # single row, so this ORDER BY never sorts the underlying records.
+        can_skip = not ranked or table in _RANK_COLUMNS
+        if empty_modules is not None and can_skip and table not in {
+            "spatial_sessions", "spatial_visits", "place_memories",
+            "autobiographical_events", "memories_v19",
+        }:
+            ordinary_modules.add(key)
+            if ranked:
+                # Also resolve every search field. Broken schemas must not
+                # masquerade as an empty result, even on the first turn.
+                order_by = ", ".join((order_by, *_RANK_COLUMNS[table]))
+            aggregate_queries.append(
+                f"(SELECT COUNT(*) FROM {effective_table} "
+                f'WHERE {predicate} ORDER BY {order_by}) AS "{key}"'
+            )
+            continue
+        # The SQL is assembled only from the fixed TABLES constants above.
+        aggregate_queries.append(
+            f"(SELECT COUNT(*) "
+            f'FROM {effective_table} WHERE {predicate}) AS "{key}"'
         )
-        parameters.append(user_id)
 
-    if aggregate_expressions:
-        row = db.execute(
-            "SELECT " + ", ".join(aggregate_expressions), tuple(parameters)
-        ).fetchone()
-        for key in totals:
-            if key in row.keys():
-                totals[key] = int(row[key])
+    if aggregate_queries:
+        row = db.execute("SELECT " + ", ".join(aggregate_queries), (user_id,) * len(aggregate_queries)).fetchone()
+        for key in row.keys():
+            totals[key] = int(row[key])
+    if empty_modules is not None:
+        empty_modules.update(key for key in ordinary_modules if totals[key] == 0)
     return totals
 
 
@@ -723,12 +753,19 @@ def get_shared_brain_snapshot(
     limit = min(limit, MAX_LIMIT)
 
     data: dict[str, Any] = {}
-    totals: dict[str, int] = {}
     # Rows and aggregate counts must describe the same committed database
     # state. Without an explicit read transaction, SQLite's legacy transaction
     # mode can give each SELECT a different snapshot while another writer runs.
     with _consistent_read_snapshot(db):
+        # Only skip reads proved empty and schema-checked in this transaction.
+        empty_modules: set[str] = set()
+        totals = _counts(
+            db, user_id, empty_modules=empty_modules, ranked=bool(_query_terms(query))
+        )
         for key, (table, order_by) in TABLES.items():
+            if key in empty_modules:
+                data[key] = []
+                continue
             data[key] = _rows(
                 db, table, order_by, user_id, limit,
                 query=query if key in {
@@ -742,7 +779,6 @@ def get_shared_brain_snapshot(
                     "skills", "competency_tests", "affective_history",
                 } else "",
             )
-        totals.update(_counts(db, user_id))
 
     vocabulary_states = {
         state: sum(1 for word in data["vocabulary"] if word.get("state") == state)

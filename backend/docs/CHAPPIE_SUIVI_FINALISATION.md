@@ -56,3 +56,15 @@ Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (in
 - Tests non exécutés ici: aucune CI sur branche sans PR. Exécuter
   `pytest -q backend/tests/test_cognitive_cycle_evidence_json_integrity.py`
   et les tests existants du cycle avant toute PR globale.
+
+### Contrôle de reprise sur version du journal
+- `b887939d0b72aae18d36eaa99cd0401d4c7744da` refuse la lecture
+  des journaux cognitifs persistés avec une version incompatible.
+- `ceac1056ca2a3f33582f062d118eca5b324fb610` ajoute le test
+  de lecture et replay refusés sur un ancien format.
+- Comparaison GitHub: branche en avance de 9 commits sur main, aucun
+  retard au moment de la vérification; pas de workflow Actions push pour
+  `ceac1056ca2a3f33582f062d118eca5b324fb610`.
+- Validation **non acquise** : tests non exécutés et acceptation
+  bout-en-bout architecture cognitive Chat/Live/vision non démontrée.
+- Ne pas créer de PR globale ni afficher 100 % avant preuve d'exécution.

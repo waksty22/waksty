@@ -126,14 +126,19 @@ def _matching_autobiographical_source_event_ids(
     if not source_table_exists:
         return {int(item["id"]) for item in items}
     source_ids = list(dict.fromkeys(int(item["source_conversation_id"]) for item in items))
-    placeholders = ",".join("?" for _ in source_ids)
-    sources = db.execute(
-        f"""SELECT id, role, content, created_at
-            FROM conversations
-            WHERE user_id=? AND id IN ({placeholders})""",
-        (user_id, *source_ids),
-    ).fetchall()
-    source_by_id = {row["id"]: row for row in sources}
+    # Stay below SQLite's legacy 999-variable limit, even when a remote
+    # recall page contains thousands of matching episodes.
+    source_by_id: dict[int, Any] = {}
+    for offset in range(0, len(source_ids), 400):
+        chunk = source_ids[offset:offset + 400]
+        placeholders = ",".join("?" for _ in chunk)
+        sources = db.execute(
+            f"""SELECT id, role, content, created_at
+                FROM conversations
+                WHERE user_id=? AND id IN ({placeholders})""",
+            (user_id, *chunk),
+        ).fetchall()
+        source_by_id.update({row["id"]: row for row in sources})
     valid_event_ids: set[int] = set()
     for item in items:
         source = source_by_id.get(item["source_conversation_id"])

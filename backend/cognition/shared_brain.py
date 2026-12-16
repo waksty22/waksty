@@ -545,9 +545,6 @@ def _rows(
         return [decision_view(row) for row in rows]
     decoded_rows: list[dict[str, Any]] = []
     for raw_row in rows:
-            raise
-    decoded_rows: list[dict[str, Any]] = []
-    for raw_row in rows:
         item = episode_view(raw_row) if table == "autobiographical_events" else dict(raw_row)
         if table == "competency_tests":
             # Never pass through permissive JSON decoding before checking the proof.

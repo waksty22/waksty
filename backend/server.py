@@ -4701,6 +4701,16 @@ async def call_gemini(
             "Réponse Gemini illisible.",  
         )
 
+async def persist_turn_cycle(user_id: str, key: str, evidence: dict[str, dict[str, Any]]) -> None:
+    """Snapshot evidence in the handler and keep the connection on one worker thread."""
+    def write_cycle():
+        with db_connection() as db:
+            record_completed_cognitive_cycle(db, user_id, key, evidence)
+            db.commit()
+
+    await asyncio.to_thread(write_cycle)
+
+
 async def run_brain(
     user_id: str,
     message: str,
@@ -4955,45 +4965,42 @@ async def run_brain(
     if cognitive_cycle_storage_enabled(os.getenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE")):
         if learning_succeeded and saved_turn_id is not None:
             try:
-                with db_connection() as cycle_db:
-                    record_completed_cognitive_cycle(
-                        cycle_db,
-                        user_id,
-                        f"chat:{saved_turn_id}",
-                        {
-                            "perception": {
-                                "operation": "written_message_received",
-                                "message_chars": len(message),
-                            },
-                            "memory": {
-                                "operation": "memory_retrieval_completed",
-                                "retrieved_count": len(relevant),
-                            },
-                            "learning": {
-                                "operation": "lexical_exposure_recorded",
-                                "heard_count": len(learning.get("heard", [])),
-                                "taught_count": len(learning.get("taught", [])),
-                            },
-                            "reasoning": {
-                                "operation": "model_generation_completed",
-                                "model_rounds": model_rounds,
-                            },
-                            "decision": {
-                                "operation": "response_gate_selected",
-                                "reply_mode": reply_mode,
-                                "reply_chars": len(reply),
-                            },
-                            "action": {
-                                "operation": "tool_execution_phase_completed",
-                                "executed_tool_calls": executed_tool_calls,
-                            },
-                            "consolidation": {
-                                "operation": "conversation_turn_committed",
-                                "source": "conversation",
-                            },
+                await persist_turn_cycle(
+                    user_id,
+                    f"chat:{saved_turn_id}",
+                    {
+                        "perception": {
+                            "operation": "written_message_received",
+                            "message_chars": len(message),
                         },
-                    )
-                    cycle_db.commit()
+                        "memory": {
+                            "operation": "memory_retrieval_completed",
+                            "retrieved_count": len(relevant),
+                        },
+                        "learning": {
+                            "operation": "lexical_exposure_recorded",
+                            "heard_count": len(learning.get("heard", [])),
+                            "taught_count": len(learning.get("taught", [])),
+                        },
+                        "reasoning": {
+                            "operation": "model_generation_completed",
+                            "model_rounds": model_rounds,
+                        },
+                        "decision": {
+                            "operation": "response_gate_selected",
+                            "reply_mode": reply_mode,
+                            "reply_chars": len(reply),
+                        },
+                        "action": {
+                            "operation": "tool_execution_phase_completed",
+                            "executed_tool_calls": executed_tool_calls,
+                        },
+                        "consolidation": {
+                            "operation": "conversation_turn_committed",
+                            "source": "conversation",
+                        },
+                    },
+                )
             except Exception:
                 log.exception("[COGNITIVE CYCLE] Échec de journalisation du cycle Chat")
         else:
@@ -8731,56 +8738,53 @@ async def websocket_endpoint(
                             )
                         ):
                             try:
-                                with db_connection() as cycle_db:
-                                    record_completed_cognitive_cycle(
-                                        cycle_db,
-                                        user_id,
-                                        f"live:{live_turn_state['live_session_id']}:{live_turn_id}",
-                                        {
-                                            "perception": {
-                                                "operation": "confirmed_live_transcript_received",
-                                                **build_live_visual_cycle_perception_evidence(
-                                                    confirmed_user_text,
-                                                    current_frame_sequence,
-                                                    live_turn_state[
-                                                        "last_visual_analysis_frame_sequence"
-                                                    ],
-                                                    live_turn_state["live_session_id"],
-                                                    live_turn_state[
-                                                        "last_visual_analysis_session_id"
-                                                    ],
-                                                ),
-                                            },
-                                            "memory": {
-                                                "operation": "shared_brain_context_refreshed",
-                                                "snapshot_items": len(refreshed_snapshot),
-                                                "refresh_version": live_turn_state["brain_refresh_version"],
-                                            },
-                                            "learning": {
-                                                "operation": "confirmed_live_learning_processed",
-                                                "heard_count": len(live_learning.get("heard", [])),
-                                                "taught_count": len(live_learning.get("taught", [])),
-                                            },
-                                            "reasoning": {
-                                                "operation": "provider_turn_completed",
-                                                "assistant_chars": len(assistant_text),
-                                            },
-                                            "decision": {
-                                                "operation": "live_speech_gate_evaluated",
-                                                "speech_allowed": lexical_gate_passed,
-                                                "assistant_chars": len(assistant_text),
-                                            },
-                                            "action": {
-                                                "operation": "live_tool_execution_phase_completed",
-                                                "executed_tool_calls": live_turn_state["executed_tool_calls"],
-                                            },
-                                            "consolidation": {
-                                                "operation": "live_conversation_turn_committed",
-                                                "source": "gemini_live",
-                                            },
+                                await persist_turn_cycle(
+                                    user_id,
+                                    f"live:{live_turn_state['live_session_id']}:{live_turn_id}",
+                                    {
+                                        "perception": {
+                                            "operation": "confirmed_live_transcript_received",
+                                            **build_live_visual_cycle_perception_evidence(
+                                                confirmed_user_text,
+                                                current_frame_sequence,
+                                                live_turn_state[
+                                                    "last_visual_analysis_frame_sequence"
+                                                ],
+                                                live_turn_state["live_session_id"],
+                                                live_turn_state[
+                                                    "last_visual_analysis_session_id"
+                                                ],
+                                            ),
                                         },
-                                    )
-                                    cycle_db.commit()
+                                        "memory": {
+                                            "operation": "shared_brain_context_refreshed",
+                                            "snapshot_items": len(refreshed_snapshot),
+                                            "refresh_version": live_turn_state["brain_refresh_version"],
+                                        },
+                                        "learning": {
+                                            "operation": "confirmed_live_learning_processed",
+                                            "heard_count": len(live_learning.get("heard", [])),
+                                            "taught_count": len(live_learning.get("taught", [])),
+                                        },
+                                        "reasoning": {
+                                            "operation": "provider_turn_completed",
+                                            "assistant_chars": len(assistant_text),
+                                        },
+                                        "decision": {
+                                            "operation": "live_speech_gate_evaluated",
+                                            "speech_allowed": lexical_gate_passed,
+                                            "assistant_chars": len(assistant_text),
+                                        },
+                                        "action": {
+                                            "operation": "live_tool_execution_phase_completed",
+                                            "executed_tool_calls": live_turn_state["executed_tool_calls"],
+                                        },
+                                        "consolidation": {
+                                            "operation": "live_conversation_turn_committed",
+                                            "source": "gemini_live",
+                                        },
+                                    },
+                                )
                                 log.info("[COGNITIVE CYCLE] Cycle Gemini Live enregistré.")
                             except Exception:
                                 log.exception("[COGNITIVE CYCLE] Échec de journalisation du cycle Gemini Live")

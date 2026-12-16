@@ -266,7 +266,7 @@ from cognition.development import (
     list_decisions,
     record_preference,
     list_preferences,
-    development_statistics,
+    development_statistics, suggested_initiative,
 )
 _boot_import_mark("done:cognition.development")
 _boot_import_mark("begin:cognition.engine")
@@ -5944,6 +5944,13 @@ async def api_update_skill(auth=Depends(require_auth)):
         status_code=410,
         detail="La progression par XP libre est désactivée. Utilise une évaluation de sous-compétence avec preuve et validation du superviseur.",
     )
+
+@app.get("/api/cognition/initiative")
+def api_initiative(auth=Depends(require_auth)):
+    user_id = _authenticated_user(auth)
+    with db_connection() as db:
+        return suggested_initiative(db, user_id)
+
 
 @app.get("/api/cognition/development")
 async def api_cognition_development(auth=Depends(require_auth)):

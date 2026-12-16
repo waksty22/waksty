@@ -82,8 +82,13 @@ _RANK_COLUMNS = {
 
 
 def _decode_json_fields(item: dict[str, Any]) -> dict[str, Any]:
+    if "state_json" in item:
+        from cognition.development import decode_affective_state
+
+        item["state"] = decode_affective_state(item.pop("state_json"))
+        item["state_valid"] = item["state"] is not None
     for key in ("metadata_json", "properties_json", "options_json",
-                "evidence_json", "state_json", "tags", "details", "findings",
+                "evidence_json", "tags", "details", "findings",
                 "recommendations"):
         if key not in item or not isinstance(item[key], str):
             continue
@@ -591,6 +596,12 @@ def _rows(
             )
             if not timestamps_valid:
                 continue
+        if table == "preference_evidence":
+            from cognition.development import valid_preference
+
+            if not valid_preference(item):
+                # Preserve scoped IDs for diagnostics, never surface unverified text.
+                item = {"id": item.get("id"), "user_id": user_id, "evidence_valid": False}
         decoded_rows.append(item)
     return decoded_rows
 
@@ -925,6 +936,10 @@ def format_shared_brain_context(snapshot: dict[str, Any]) -> str:
         encoded_rows: list[str] = []
         omitted_count = 0
         for index, row in enumerate(rows):
+            if key == "preference_evidence" and row.get("evidence_valid") is False:
+                continue
+            if key == "affective_history" and row.get("state_valid") is False:
+                continue
             try:
                 encoded = json.dumps(
                     row, ensure_ascii=False, allow_nan=False, default=str

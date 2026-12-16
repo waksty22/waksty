@@ -190,9 +190,13 @@ def _matching_autobiographical_source_event_ids(
     return valid_event_ids
 
 
-def _source_provenance_filter(db: sqlite3.Connection) -> str:
+def _source_provenance_filter(
+    db: sqlite3.Connection, *, source_table_exists: bool | None = None
+) -> str:
     """Filter ungrounded episodes before applying a chronological page limit."""
-    if not _conversations_table_exists(db):
+    if source_table_exists is None:
+        source_table_exists = _conversations_table_exists(db)
+    if not source_table_exists:
         return ""
     return f"""
         AND typeof(autobiographical_events.source_conversation_id)='integer'

@@ -70,13 +70,10 @@ def suggest_personal_learning_goals(
     """Derive measurable goal proposals without writing any database row."""
     user_id = _user_id(user_id)
     limit = _limit(limit, MAX_GOALS)
-    agenda = suggest_supervised_learning_agenda(db, user_id, limit=limit)
-    existing = db.execute(
-        "SELECT title FROM goals WHERE user_id=? AND status='active' ORDER BY id DESC LIMIT 100",
-        (user_id,),
-    ).fetchall()
-    active_titles = {_normalize(str(row["title"])) for row in existing}
-    proposals: list[dict[str, Any]] = []
+    # Apply the requested budget to distinct suggestions, not the first raw
+    # agenda entries. The agenda has its own bounded ten-topic window.
+    agenda = suggest_supervised_learning_agenda(db, user_id, limit=MAX_GOALS)
+    proposals: dict[str, dict[str, Any]] = {}
 
     for item in agenda.get("agenda", []):
         topic = str(item.get("topic") or "").strip()
@@ -101,9 +98,10 @@ def suggest_personal_learning_goals(
             criterion = "L'observation, ses inconnues et la décision du Créateur sont documentées."
         else:
             continue
-        if _normalize(title) in active_titles:
+        key = _normalize(title)
+        if key in proposals:
             continue
-        proposals.append({
+        proposals[key] = {
             "source_kind": str(kind),
             "source_id": int(item.get("source_id", 0)),
             "topic": topic[:240],
@@ -114,10 +112,27 @@ def suggest_personal_learning_goals(
             "steps": steps,
             "requires_supervisor_approval": True,
             "persisted": False,
-        })
+        }
+
+    # Older active goals must remain visible after weeks of activity. Keyset
+    # pagination bounds each transfer, and only candidate keys stay in memory.
+    cursor = None
+    while proposals:
+        page = db.execute(
+            "SELECT id, title FROM goals WHERE user_id=? AND status='active' "
+            + ("AND id < ? " if cursor is not None else "")
+            + "ORDER BY id DESC LIMIT 200",
+            (user_id, cursor) if cursor is not None else (user_id,),
+        ).fetchall()
+        for row in page:
+            if isinstance(row["title"], str):
+                proposals.pop(_normalize(row["title"]), None)
+        if len(page) < 200:
+            break
+        cursor = page[-1]["id"]
 
     return {
-        "proposals": proposals[:limit],
+        "proposals": list(proposals.values())[:limit],
         "read_only": True,
         "goals_created": 0,
         "user_scoped": True,

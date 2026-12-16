@@ -390,3 +390,73 @@ def test_native_libsql_goal_step_interruption_and_reopen(tmp_path):
         goal, = list_personal_learning_goals(db, "creator")["goals"]
         assert goal["progress"] == 100
         assert goal["steps"][0]["evidence"] == "Preuve vérifiée"
+
+
+def test_suggestion_budget_counts_unique_available_topics_after_active_filtering():
+    db = make_db()
+    try:
+        record_observation(db, "creator", "Sujet encore libre", "Résultat distinct")
+        for _ in range(2):
+            record_observation(db, "creator", "Sujet répété", "Résultat similaire")
+        first = suggest_personal_learning_goals(db, "creator", limit=2)["proposals"]
+        assert [item["topic"] for item in first] == ["Sujet répété", "Sujet encore libre"]
+        db.execute("INSERT INTO goals(user_id,title) VALUES('creator',?)", (first[0]["title"],))
+        db.execute("INSERT INTO goals(user_id,title) VALUES('other',?)", (first[1]["title"],))
+        before = db.total_changes
+        remaining = suggest_personal_learning_goals(db, "creator", limit=1)
+        assert [item["topic"] for item in remaining["proposals"]] == ["Sujet encore libre"]
+        assert db.total_changes == before
+    finally:
+        db.close()
+
+
+def test_four_weeks_of_supervised_goals_restarts_and_interrupted_corrections(tmp_path):
+    from datetime import date, timedelta
+
+    path = tmp_path / "longitudinal.sqlite"
+    seed = make_db()
+    add_contradicted_hypothesis(seed)
+    proposal = suggest_personal_learning_goals(seed, "creator", limit=1)["proposals"][0]
+    # The supervisor accepts the proposal with an equivalent spelling.
+    title = proposal["title"].upper().replace(" ", "   ")
+    seed.execute("INSERT INTO goals(user_id,title) VALUES('creator',?)", (title,))
+    seed.execute("INSERT INTO goal_steps(goal_id,description) VALUES(1,'Vérifier la correction')")
+    seed.commit()
+    disk = sqlite3.connect(path)
+    seed.backup(disk)
+    disk.close()
+    seed.close()
+
+    for day in range(28):
+        db = sqlite3.connect(path)
+        db.row_factory = sqlite3.Row
+        try:
+            today = (date(2026, 1, 1) + timedelta(days=day)).isoformat()
+            if day:
+                step = db.execute("SELECT status,evidence FROM goal_steps WHERE id=1").fetchone()
+                assert step["evidence"] == f"Révision supervisée du jour {day - 1}"
+                assert step["status"] == ("completed" if day % 7 == 0 else "pending")
+            db.executemany(
+                "INSERT INTO goals(user_id,title,created_at) VALUES('creator',?,?)",
+                [(f"Exercice {day}-{index}", today) for index in range(8)],
+            )
+            db.commit()
+            if day % 7 == 0:
+                db.execute("BEGIN")
+                record_personal_goal_step(db, "creator", 1, 1, "Interruption sans validation")
+                db.close()
+                db = sqlite3.connect(path)
+                db.row_factory = sqlite3.Row
+                assert db.execute("SELECT evidence FROM goal_steps WHERE id=1").fetchone()[0] != "Interruption sans validation"
+            done = day % 7 == 6
+            result = record_personal_goal_step(
+                db, "creator", 1, 1, f"Révision supervisée du jour {day}", completed=done
+            )
+            assert result["progress"] == (100.0 if done else 0.0)
+            before = db.total_changes
+            agenda = suggest_personal_learning_goals(db, "creator", limit=1)
+            assert agenda["approval_required"] and agenda["goals_created"] == 0
+            assert len(agenda["proposals"]) == int(done)
+            assert db.total_changes == before
+        finally:
+            db.close()

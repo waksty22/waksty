@@ -164,6 +164,7 @@ from learning.curriculum import (
 _boot_import_mark("done:learning.curriculum")
 _boot_import_mark("begin:learning.language")
 from learning.sentences import practice_sentence
+from learning.tones import teach_tone, recognize_tone
 from learning.language import (
     init_language_tables, advance_word, list_vocabulary,
     get_usable_words, get_repeatable_words, gate_spoken_text,
@@ -6736,6 +6737,49 @@ async def api_list_sensory_observations(auth=Depends(require_auth)):
     user_id = _authenticated_user(auth)
     with db_connection() as db:
         return {"observations": list_observations(db, user_id)}
+
+
+class ToneSample(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sample_rate: StrictInt
+    pcm16_base64: str = Field(min_length=1, max_length=128000)
+
+    def decode(self) -> bytes:
+        try:
+            return base64.b64decode(self.pcm16_base64, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise ValueError("Échantillon sonore invalide.") from exc
+
+
+class ToneLesson(ToneSample):
+    label: str = Field(min_length=1, max_length=80)
+    evidence: str = Field(min_length=1, max_length=500)
+    supervisor_approved: StrictBool = False
+
+
+@app.post("/api/perception/tones/teach")
+def api_teach_tone(payload: ToneLesson, auth=Depends(require_auth)):
+    owner = _authenticated_user(auth)
+    if not payload.supervisor_approved:
+        raise HTTPException(status_code=403, detail="Validation explicite requise.")
+    try:
+        with db_connection() as db:
+            lesson = teach_tone(db, owner, payload.decode(), payload.sample_rate,
+                                payload.label, payload.evidence, approved=payload.supervisor_approved)
+            db.commit()
+            return lesson
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/perception/tones/recognize")
+def api_recognize_tone(payload: ToneSample, auth=Depends(require_auth)):
+    owner = _authenticated_user(auth)
+    try:
+        with db_connection() as db:
+            return recognize_tone(db, owner, payload.decode(), payload.sample_rate)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/api/perception/fusions")

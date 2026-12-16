@@ -128,8 +128,6 @@ def init_spatial_tables(db: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_place_memories_user
             ON place_memories(user_id, last_seen_at DESC);
-        CREATE INDEX IF NOT EXISTS idx_place_memories_scan
-            ON place_memories(user_id, place_id);
     """)
     columns = {row[1] for row in db.execute("PRAGMA table_info(place_memories)").fetchall()}
     if "candidate_place_id" not in columns:

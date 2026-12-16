@@ -7293,33 +7293,26 @@ async def api_teach_vocabulary(
     user_id = _authenticated_user(auth)
     try:
         with db_connection() as db:
-            existing = db.execute(
-                "SELECT state FROM personal_vocabulary WHERE user_id=? AND word=?",
-                (user_id, payload.word.strip().casefold()),
-            ).fetchone()
-            if existing is None:
-                if payload.state != "heard":
-                    raise ValueError(
-                        "Commence par valider l'étape « entendu » pour ce nouveau mot."
-                    )
+            if payload.state == "heard":
+                if payload.meaning.strip():
+                    raise ValueError("Une simple exposition ne peut pas définir un mot.")
                 response = record_heard_word(
                     db, user_id, payload.word, payload.evidence
                 )
             else:
-                if payload.state != "heard":
-                    if payload.supervisor_approved is not True:
-                        raise HTTPException(
-                            status_code=403,
-                            detail="La progression au-delà de « entendu » exige une validation explicite du créateur.",
-                        )
-                    if len(payload.evidence.strip()) < 20:
-                        raise ValueError(
-                            "Une preuve concrète d'au moins 20 caractères est obligatoire pour valider cette étape."
-                        )
-                    if payload.state in {"understood", "usable"} and not payload.meaning.strip():
-                        raise ValueError(
-                            "Une définition ou explication est obligatoire pour valider la compréhension ou l'utilisation."
-                        )
+                if payload.supervisor_approved is not True:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="La progression au-delà de « entendu » exige une validation explicite du créateur.",
+                    )
+                if len(payload.evidence.strip()) < 20:
+                    raise ValueError(
+                        "Une preuve concrète d'au moins 20 caractères est obligatoire pour valider cette étape."
+                    )
+                if payload.state in {"understood", "usable"} and not payload.meaning.strip():
+                    raise ValueError(
+                        "Une définition ou explication est obligatoire pour valider la compréhension ou l'utilisation."
+                    )
                 response = advance_word(
                     db, user_id, payload.word, payload.state,
                     payload.meaning, payload.evidence,

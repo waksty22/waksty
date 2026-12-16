@@ -8302,6 +8302,15 @@ async def websocket_endpoint(
 
                 return live_turn_id, live_learning, lexical_gate_passed, speech_reason, maturity
 
+            def review_live_memory_doubt(query):
+                # Retrieval and trace persistence are sequential synchronous
+                # operations. Reuse an idle Turso lease without sharing a
+                # transaction or crossing an await.
+                with live_database_phase():
+                    return record_memory_relevance_doubt_trace(
+                        user_id, query, channel="gemini_live"
+                    )
+
             def read_committed_context(query):
                 with db_connection() as db:
                     snapshot = get_shared_brain_snapshot(db, user_id, limit=8, query=query)
@@ -8635,9 +8644,7 @@ async def websocket_endpoint(
                             memory_doubt_started_at = time.monotonic()
                             try:
                                 await asyncio.to_thread(
-                                    record_memory_relevance_doubt_trace, user_id,
-                                    confirmed_user_text,
-                                    channel="gemini_live",
+                                    review_live_memory_doubt, confirmed_user_text
                                 )
                             except Exception:
                                 log.exception(

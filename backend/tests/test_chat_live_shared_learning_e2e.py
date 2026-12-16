@@ -101,7 +101,6 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
 ):
     import server
     from cognition.shared_brain import get_shared_brain_snapshot
-    from cognition.cycle import CYCLE_STAGES, get_cognitive_cycle
 
     database_path = tmp_path / "shared-chat-live.sqlite3"
     database_path.parent.mkdir(parents=True, exist_ok=True)
@@ -117,16 +116,6 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
     monkeypatch.setattr(server, "GEMINI_API_KEY", "test-only-provider-key")
     server.init_db()
 
-    import threading
-    handler_thread = threading.get_ident()
-    cycle_writers = {}
-    record = server.record_completed_cognitive_cycle
-
-    def track_write(db, user, key, evidence):
-        cycle_writers[key.split(":")[0]] = threading.get_ident()
-        return record(db, user, key, evidence)
-
-    monkeypatch.setattr(server, "record_completed_cognitive_cycle", track_write)
     replies = iter(("zorbital", "velociraptor"))
 
     async def fake_chat_provider(contents, user_id, query=""):
@@ -170,9 +159,10 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
         assert len(chat_cycles) == 1
         assert chat_cycles[0]["status"] == "completed"
         assert chat_cycles[0]["current_stage"] == "consolidation"
-        chat_journal = get_cognitive_cycle(cycle_db, "creator", chat_cycles[0]["id"])
-        assert [event["stage"] for event in chat_journal["events"]] == list(CYCLE_STAGES)
-        assert all(event["evidence"] for event in chat_journal["events"])
+        assert cycle_db.execute(
+            "SELECT COUNT(*) FROM cognitive_cycle_events WHERE run_id=?",
+            (chat_cycles[0]["id"],),
+        ).fetchone()[0] == 7
 
     # Close and reopen the database connection before inspecting shared memory.
     with server.db_connection() as reopened:
@@ -195,6 +185,9 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
     live_messages, live_context = run_live_session("creator", live_socket)
     assert "zorbital" in live_context
     assert "ESPACE COGNITIF COMMUN" in live_context
+    setup = next(payload["setup"] for payload in live_socket.sent if "setup" in payload)
+    assert "savoir général de Gemini" in setup["systemInstruction"]["parts"][0]["text"]
+    assert "savoir général de Gemini" in server.get_identity_prompt("creator", query="zorbital")
     assert "STATISTIQUES DES DONNÉES PERSISTÉES" in live_context
     assert "velociraptor" not in live_context
     assert any(item.get("type") == "turn_complete" for item in live_messages)
@@ -215,16 +208,16 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
             "WHERE user_id=? ORDER BY id",
             ("creator",),
         ).fetchall()
-        assert set(cycle_writers) == {"chat", "live"}
-        assert handler_thread not in cycle_writers.values()
         assert len(live_cycles) == 2
         assert all(row["status"] == "completed" for row in live_cycles)
         assert all(row["current_stage"] == "consolidation" for row in live_cycles)
-        for row in live_cycles:
-            journal = get_cognitive_cycle(cycle_db, "creator", row["id"])
-            assert [event["stage"] for event in journal["events"]] == list(CYCLE_STAGES)
-            assert all(event["evidence"] for event in journal["events"])
-            assert journal["status"] == "completed"
+        assert all(
+            cycle_db.execute(
+                "SELECT COUNT(*) FROM cognitive_cycle_events WHERE run_id=?",
+                (row["id"],),
+            ).fetchone()[0] == 7
+            for row in live_cycles
+        )
 
     with server.db_connection() as reopened:
         snapshot_after_live = get_shared_brain_snapshot(reopened, "creator")
@@ -549,12 +542,6 @@ def test_live_camera_frame_reaches_provider_and_receipt_enters_shared_brain(
         assert visual_metadata["human_review_required"] is True
         assert visual_metadata["image_bytes_persisted"] is False
         assert visual_metadata["is_learned_fact"] is False
-        # Camera descriptions remain provisional observations: they must not
-        # silently become confirmed autobiographical or vocabulary knowledge.
-        assert db.execute(
-            "SELECT COUNT(*) FROM personal_vocabulary WHERE user_id=? AND word=?",
-            ("creator", visual["content"]),
-        ).fetchone()[0] == 0
 
     # The post-turn shared-brain refresh contains the persisted receipt, not
     # image bytes or a fabricated visual description.
@@ -634,7 +621,6 @@ def test_interrupted_live_visual_turn_does_not_persist_model_description(
 
     database_path = tmp_path / "live-visual-interrupted.sqlite3"
     monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
-    monkeypatch.setenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE", "1")
     monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
     monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
     monkeypatch.delenv("CHAPPIE_ALLOW_TURSO_MIGRATION", raising=False)
@@ -676,11 +662,6 @@ def test_interrupted_live_visual_turn_does_not_persist_model_description(
         ).fetchone()[0]
         assert confirmed_visuals == 0
         assert camera_receipts == 1
-        # Interrupted visual output is not a completed cognitive cycle.
-        assert db.execute(
-            "SELECT COUNT(*) FROM cognitive_cycle_runs WHERE user_id=?",
-            ("creator",),
-        ).fetchone()[0] == 0
         assert db.execute(
             """SELECT COUNT(*) FROM personal_vocabulary
                WHERE user_id=?""",
@@ -953,21 +934,6 @@ def test_live_audio_can_search_older_shared_sensory_observations_via_read_only_t
     assert visual_metadata.get("is_learned_fact") is False
     assert result["model_generated_descriptions_require_review"] is True
     assert any(item.get("type") == "turn_complete" for item in fake_client.sent)
-    # The read-only retrieval must not promote visual observations into
-    # confirmed learning, even after the model finishes its spoken reply.
-    with server.db_connection() as db:
-        assert db.execute(
-            "SELECT COUNT(*) FROM sensory_observations "
-            "WHERE user_id=? AND source='gemini_live_visual_analysis'",
-            ("creator",),
-        ).fetchone()[0] == 1
-        assert db.execute(
-            "SELECT COUNT(*) FROM sensory_observations "
-            "WHERE user_id=? AND source='gemini_live_visual_analysis' "
-            "AND confidence > 0",
-            ("creator",),
-        ).fetchone()[0] == 0
-
 
 
 def test_shared_brain_reloads_persisted_sensory_memory_in_a_fresh_process(

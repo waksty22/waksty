@@ -28,10 +28,11 @@ def make_db():
     return db
 
 
-def add_event(db, event_id, user_id, actor, content, importance=2):
+def add_event(db, event_id, user_id, actor, content, importance=2, *, timestamp=None):
+    timestamp = timestamp or f"2026-11-{event_id:02d}T10:00:00+00:00"
     db.execute(
         "INSERT OR IGNORE INTO conversations VALUES (?, ?, ?, ?, ?)",
-        (event_id, user_id, actor, content, f"2026-11-0{event_id}T10:00:00+00:00"),
+        (event_id, user_id, actor, content, timestamp),
     )
     db.execute(
         """
@@ -42,8 +43,8 @@ def add_event(db, event_id, user_id, actor, content, importance=2):
         """,
         (event_id, user_id, event_id, actor,
          "user_statement" if actor == "user" else "chappie_response",
-         content, f"2026-11-0{event_id}T10:00:00+00:00",
-         importance, f"2026-11-0{event_id}T10:00:00+00:00"),
+         content, timestamp,
+         importance, timestamp),
     )
 
 
@@ -69,7 +70,8 @@ def test_autobiographical_search_adds_only_explicit_same_turn_reply():
     add_event(db, 1, "creator", "user",
               "J'ai acheté un vélo rouge hier.", 3)
     add_event(db, 2, "creator", "assistant",
-              "Je me souviens de ce que tu m'as raconté hier.", 1)
+              "Je me souviens de ce que tu m'as raconté hier.", 1,
+              timestamp="2026-11-01T10:00:00+00:00")
     db.execute(
         """
         INSERT INTO autobiographical_links
@@ -86,6 +88,11 @@ def test_autobiographical_search_adds_only_explicit_same_turn_reply():
     assert results[0]["dialogue_context"] is False
     assert results[1]["dialogue_context"] is True
     assert results[1]["relevance_score"] == 0.0
+    # Both copies still match their sources but no longer belong to one turn.
+    db.execute("UPDATE conversations SET created_at='2026-11-02' WHERE id=2")
+    db.execute("UPDATE autobiographical_events SET happened_at='2026-11-02' WHERE id=2")
+    hits = search_autobiographical_events(db, "creator", "vélo rouge")
+    assert [item["id"] for item in hits] == [1]
     db.close()
 
 

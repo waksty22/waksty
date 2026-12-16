@@ -532,3 +532,34 @@ def test_legacy_backfill_batches_writes_without_losing_cross_batch_dialogue():
         }
     finally:
         db.close()
+
+
+def test_up_to_date_live_sync_stays_read_only_while_chat_owns_the_writer(tmp_path):
+    path = tmp_path / "overlap.sqlite"
+    chat = sqlite3.connect(path)
+    live = sqlite3.connect(path, timeout=0)
+    try:
+        chat.row_factory = live.row_factory = sqlite3.Row
+        chat.execute("PRAGMA journal_mode=WAL")
+        chat.execute("CREATE TABLE conversations(id INTEGER PRIMARY KEY, user_id, role, content, created_at)")
+        init_autobiographical_tables(chat)
+        chat.executemany(
+            "INSERT INTO conversations VALUES (?, 'creator', ?, ?, '2026-12-01')",
+            [(1, "user", "question"), (2, "assistant", "réponse")],
+        )
+        chat.commit()
+        assert sync_autobiographical_events(chat, "creator")["dialogue_links"] == 1
+        chat.execute("INSERT INTO conversations VALUES (3,'creator','user','suivant','2026-12-02')")
+        statements = []
+        live.set_trace_callback(statements.append)
+        assert sync_autobiographical_events(live, "creator", include_counts=False) == {"inserted": 0}
+        assert not any(sql.strip().upper().startswith(("INSERT", "BEGIN")) for sql in statements)
+        assert not live.in_transaction and chat.in_transaction
+        chat.commit()
+        assert sync_autobiographical_events(live, "creator")["inserted"] == 1
+        live.execute("DELETE FROM autobiographical_links")
+        live.commit()
+        assert sync_autobiographical_events(live, "creator")["dialogue_links"] == 1
+    finally:
+        chat.close()
+        live.close()

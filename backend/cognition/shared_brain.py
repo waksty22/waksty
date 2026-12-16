@@ -14,6 +14,9 @@ import unicodedata
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
+from cognition.skill_evidence import assessment_status, decode_assessment_details
+from memory.autobiographical import _source_provenance_filter, episode_view
+
 SNAPSHOT_VERSION = "35.0"
 DEFAULT_LIMIT = 8
 MAX_LIMIT = 30
@@ -186,6 +189,10 @@ def _rows(
             "AND actor IN ('user', 'assistant') "
             if "actor" in autobiographical_columns else ""
         )
+        if {"actor", "source_conversation_id"} <= autobiographical_columns:
+            # Filter before ranking: an edited or foreign source must never
+            # displace a grounded episode in either Chat or Live.
+            source_conversation_filter += _source_provenance_filter(db)
         # Query-aware retrieval keeps old words AND their linked visual
         # evidence in the same bounded snapshot consumed by Chat and Live.
         query_terms = _query_terms(query) if table in {
@@ -524,7 +531,15 @@ def _rows(
             raise
     decoded_rows: list[dict[str, Any]] = []
     for raw_row in rows:
-        item = _decode_json_fields(dict(raw_row))
+        item = episode_view(raw_row) if table == "autobiographical_events" else dict(raw_row)
+        if table == "competency_tests":
+            # Never pass through permissive JSON decoding before checking the proof.
+            item["details"] = decode_assessment_details(item.get("details"))
+            item["assessment_status"] = assessment_status(
+                item["details"], item.get("passed"), item.get("score")
+            )
+        else:
+            item = _decode_json_fields(item)
         if table == "memories_v19":
             # Legacy fallback schemas may omit newer provenance columns, but
             # present fields must still have trustworthy primitive types.
@@ -870,7 +885,7 @@ def format_shared_brain_context(snapshot: dict[str, Any]) -> str:
         ("autobiographical_events", "ÉPISODES AUTOBIOGRAPHIQUES SOURCÉS"),
         ("memories", "SOUVENIRS ÉPISODIQUES — conserver source/confiance"),
         ("skills", "COMPÉTENCES ENREGISTRÉES — les XP hérités ne valident pas une maîtrise"),
-        ("competency_tests", "ÉVALUATIONS DE COMPÉTENCES — progression avec preuve supervisée"),
+        ("competency_tests", "ÉVALUATIONS DE COMPÉTENCES — seul supervised_skill_validated atteste une réussite supervisée"),
         ("decision_journal", "DÉCISIONS ET RÉSULTATS"),
         ("metacognitive_reviews", "AUTO-ÉVALUATIONS — recommandations hypothétiques, jamais des preuves de justesse"),
         ("preference_evidence", "PRÉFÉRENCES EXPLICITEMENT DOCUMENTÉES"),

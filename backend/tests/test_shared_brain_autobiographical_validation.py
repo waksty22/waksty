@@ -51,3 +51,24 @@ def test_shared_brain_autobiographical_query_filters_corruption_before_limit():
     assert [row["id"] for row in rows] == [1]
     assert all(row["user_id"] == "creator" for row in rows)
     db.close()
+
+
+def test_snapshot_verifies_original_turn_before_ranking_or_limiting():
+    db = _database()
+    db.execute("CREATE TABLE conversations(id INTEGER PRIMARY KEY, user_id, role, content, created_at)")
+    db.execute("""INSERT INTO conversations SELECT source_conversation_id, user_id, actor,
+                  char(160)||content, happened_at FROM autobiographical_events WHERE id=1""")
+    for number in range(7, 12):
+        db.execute("""INSERT INTO autobiographical_events VALUES
+            (?, 'creator', ?, 'user', 'user_statement', 'Horloge rouge falsifiée', '2026-12-01', 5)""",
+            (number, number))
+    db.executemany("INSERT INTO conversations VALUES (?, ?, ?, ?, ?)", [
+        (7, "other", "user", "Horloge rouge falsifiée", "2026-12-01"),
+        (8, "creator", "assistant", "Horloge rouge falsifiée", "2026-12-01"),
+        (9, "creator", "user", "Original", "2026-12-01"),
+        (10, "creator", "user", "Horloge rouge falsifiée", "2026-12-02"),
+    ])
+    for query in ("", "horloge rouge"):
+        rows = _rows(db, "autobiographical_events", "id DESC", "creator", 1, query)
+        assert [row["id"] for row in rows] == [1]
+    db.close()

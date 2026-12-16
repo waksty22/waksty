@@ -185,6 +185,9 @@ def test_chat_and_live_share_persisted_learning_and_interrupted_turns_are_histor
     live_messages, live_context = run_live_session("creator", live_socket)
     assert "zorbital" in live_context
     assert "ESPACE COGNITIF COMMUN" in live_context
+    setup = next(payload["setup"] for payload in live_socket.sent if "setup" in payload)
+    assert "savoir général de Gemini" in setup["systemInstruction"]["parts"][0]["text"]
+    assert "savoir général de Gemini" in server.get_identity_prompt("creator", query="zorbital")
     assert "STATISTIQUES DES DONNÉES PERSISTÉES" in live_context
     assert "velociraptor" not in live_context
     assert any(item.get("type") == "turn_complete" for item in live_messages)

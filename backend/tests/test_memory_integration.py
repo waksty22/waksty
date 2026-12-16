@@ -535,3 +535,42 @@ def test_conflicting_memory_statements_remain_separate_and_retrievable():
         "SELECT COUNT(*) FROM memories_v19 WHERE user_id='creator'"
     ).fetchone()[0] == 2
     db.close()
+
+
+def test_episodic_phrase_with_only_stop_words_and_batched_access_counts():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    init_memory_tables(db)
+    db.executemany(
+        """INSERT INTO memories_v19
+           (user_id, category, content, importance, created_at, updated_at)
+           VALUES (?, 'general', ?, ?, '2026-01-01', '2026-01-01')""",
+        [("creator", "avec moi souvenir ancien", 1), ("other", "avec moi privé", 5)]
+        + [("creator", f"souvenir {i}", 5) for i in range(2100)],
+    )
+    hits = search_episodic_memories(db, "creator", "avec moi", limit=1)
+    assert [item["id"] for item in hits] == [1]
+    statements = []
+    db.set_trace_callback(statements.append)
+    hits = search_episodic_memories(db, "creator", "souvenir", limit=30)
+    db.set_trace_callback(None)
+    assert len(hits) == 30
+    assert len([s for s in statements if "SELECT" in s]) <= 3
+    assert len([s for s in statements if "UPDATE memories_v19" in s]) == 1
+    assert db.execute("SELECT SUM(access_count) FROM memories_v19").fetchone()[0] == 31
+    assert db.execute("SELECT access_count FROM memories_v19 WHERE id=2").fetchone()[0] == 0
+    db.close()
+
+
+def test_recent_episodic_recall_skips_invalid_rows_before_limit():
+    db = sqlite3.connect(":memory:")
+    init_memory_tables(db)
+    db.execute("PRAGMA ignore_check_constraints=ON")
+    db.executemany(
+        """INSERT INTO memories_v19
+           (user_id, category, content, importance, created_at, updated_at)
+           VALUES ('creator', 'general', ?, ?, '2026-01-01', '2026-01-01')""",
+        [("valide", 2), ("invalide", 99)],
+    )
+    assert [row["content"] for row in search_episodic_memories(db, "creator", limit=1)] == ["valide"]
+    db.close()

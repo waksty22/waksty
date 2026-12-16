@@ -58,7 +58,7 @@ def goals_api_db(monkeypatch):
     db.close()
 
 
-@pytest.mark.parametrize("bad_id", [True, False, 1.5, "1"])
+@pytest.mark.parametrize("bad_id", [True, False, 1.5, "1", 2**63])
 @pytest.mark.parametrize("field", ["goal_id", "step_id"])
 def test_goal_step_route_rejects_coerced_ids_without_mutation(
     goals_api_db, bad_id, field

@@ -335,3 +335,128 @@ def test_personal_goal_step_and_progress_update_are_atomic():
     # The caller retains control of its outer transaction after the rollback.
     db.commit()
     db.close()
+
+
+def test_successful_goal_step_does_not_commit_unrelated_caller_writes():
+    db = make_db()
+    db.execute("INSERT INTO goals(user_id,title) VALUES('creator','Objectif')")
+    db.execute("INSERT INTO goal_steps(goal_id,description) VALUES(1,'Étape')")
+    record_personal_goal_step(db, "creator", 1, 1, "Preuve vérifiée")
+    assert db.in_transaction
+    db.rollback()
+    assert db.execute("SELECT COUNT(*) FROM goals").fetchone()[0] == 0
+    db.close()
+
+
+def test_ignored_goal_write_never_leaves_completed_step():
+    import pytest
+    db = make_db()
+    db.execute("INSERT INTO goals(user_id,title) VALUES('creator','Objectif')")
+    db.execute("INSERT INTO goal_steps(goal_id,description) VALUES(1,'Étape')")
+    db.execute("CREATE TRIGGER skip_goal BEFORE UPDATE ON goals BEGIN SELECT RAISE(IGNORE); END")
+    db.commit()
+    with pytest.raises(ValueError):
+        record_personal_goal_step(db, "creator", 1, 1, "Preuve vérifiée")
+    assert db.execute("SELECT status FROM goal_steps").fetchone()[0] == "pending"
+    db.close()
+
+
+def test_native_libsql_goal_step_interruption_and_reopen(tmp_path):
+    from contextlib import closing
+    import libsql
+    import pytest
+    from storage.libsql_adapter import adapt_libsql_connection
+
+    path = str(tmp_path / "goal.db")
+    with closing(adapt_libsql_connection(libsql.connect(path))) as db:
+        db.executescript("""
+            CREATE TABLE goals(id INTEGER PRIMARY KEY,user_id,title,status,progress,created_at,updated_at);
+            CREATE TABLE goal_steps(id INTEGER PRIMARY KEY,goal_id,status,evidence,updated_at,description);
+            INSERT INTO goals VALUES(1,'creator','Objectif','active',0,'2026-01-01','2026-01-01');
+            INSERT INTO goal_steps VALUES(1,1,'pending','','2026-01-01','Décrire');
+            CREATE TRIGGER interrupt_goal BEFORE UPDATE ON goals
+                BEGIN SELECT RAISE(ABORT, 'interruption'); END;
+        """)
+        db.commit()
+        with pytest.raises(Exception, match="interruption"):
+            record_personal_goal_step(db, "creator", 1, 1, "Preuve vérifiée")
+        assert not db.in_transaction
+    with closing(adapt_libsql_connection(libsql.connect(path))) as db:
+        assert db.execute("SELECT status FROM goal_steps").fetchone()[0] == "pending"
+        db.execute("DROP TRIGGER interrupt_goal")
+        db.commit()
+        record_personal_goal_step(db, "creator", 1, 1, "Preuve vérifiée")
+    with closing(adapt_libsql_connection(libsql.connect(path))) as db:
+        goal, = list_personal_learning_goals(db, "creator")["goals"]
+        assert goal["progress"] == 100
+        assert goal["steps"][0]["evidence"] == "Preuve vérifiée"
+
+
+def test_suggestion_budget_counts_unique_available_topics_after_active_filtering():
+    db = make_db()
+    try:
+        record_observation(db, "creator", "Sujet encore libre", "Résultat distinct")
+        for _ in range(2):
+            record_observation(db, "creator", "Sujet répété", "Résultat similaire")
+        first = suggest_personal_learning_goals(db, "creator", limit=2)["proposals"]
+        assert [item["topic"] for item in first] == ["Sujet répété", "Sujet encore libre"]
+        db.execute("INSERT INTO goals(user_id,title) VALUES('creator',?)", (first[0]["title"],))
+        db.execute("INSERT INTO goals(user_id,title) VALUES('other',?)", (first[1]["title"],))
+        before = db.total_changes
+        remaining = suggest_personal_learning_goals(db, "creator", limit=1)
+        assert [item["topic"] for item in remaining["proposals"]] == ["Sujet encore libre"]
+        assert db.total_changes == before
+    finally:
+        db.close()
+
+
+def test_four_weeks_of_supervised_goals_restarts_and_interrupted_corrections(tmp_path):
+    from datetime import date, timedelta
+
+    path = tmp_path / "longitudinal.sqlite"
+    seed = make_db()
+    add_contradicted_hypothesis(seed)
+    proposal = suggest_personal_learning_goals(seed, "creator", limit=1)["proposals"][0]
+    # The supervisor accepts the proposal with an equivalent spelling.
+    title = proposal["title"].upper().replace(" ", "   ")
+    seed.execute("INSERT INTO goals(user_id,title) VALUES('creator',?)", (title,))
+    seed.execute("INSERT INTO goal_steps(goal_id,description) VALUES(1,'Vérifier la correction')")
+    seed.commit()
+    disk = sqlite3.connect(path)
+    seed.backup(disk)
+    disk.close()
+    seed.close()
+
+    for day in range(28):
+        db = sqlite3.connect(path)
+        db.row_factory = sqlite3.Row
+        try:
+            today = (date(2026, 1, 1) + timedelta(days=day)).isoformat()
+            if day:
+                step = db.execute("SELECT status,evidence FROM goal_steps WHERE id=1").fetchone()
+                assert step["evidence"] == f"Révision supervisée du jour {day - 1}"
+                assert step["status"] == ("completed" if day % 7 == 0 else "pending")
+            db.executemany(
+                "INSERT INTO goals(user_id,title,created_at) VALUES('creator',?,?)",
+                [(f"Exercice {day}-{index}", today) for index in range(8)],
+            )
+            db.commit()
+            if day % 7 == 0:
+                db.execute("BEGIN")
+                record_personal_goal_step(db, "creator", 1, 1, "Interruption sans validation")
+                db.close()
+                db = sqlite3.connect(path)
+                db.row_factory = sqlite3.Row
+                assert db.execute("SELECT evidence FROM goal_steps WHERE id=1").fetchone()[0] != "Interruption sans validation"
+            done = day % 7 == 6
+            result = record_personal_goal_step(
+                db, "creator", 1, 1, f"Révision supervisée du jour {day}", completed=done
+            )
+            assert result["progress"] == (100.0 if done else 0.0)
+            before = db.total_changes
+            agenda = suggest_personal_learning_goals(db, "creator", limit=1)
+            assert agenda["approval_required"] and agenda["goals_created"] == 0
+            assert len(agenda["proposals"]) == int(done)
+            assert db.total_changes == before
+        finally:
+            db.close()

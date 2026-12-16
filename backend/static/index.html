@@ -1041,19 +1041,19 @@
     </div>
 
     <nav class="nav-menu" aria-label="Navigation principale">
-      <button class="nav-item active" onclick="switchTab('accueil',this)">
+      <button class="nav-item active" aria-controls="section-accueil" aria-current="page" onclick="switchTab('accueil',this)">
         <span class="nav-icon">🏠</span> Accueil
       </button>
 
-      <button class="nav-item" onclick="switchTab('skills',this)">
+      <button class="nav-item" aria-controls="section-skills" onclick="switchTab('skills',this)">
         <span class="nav-icon">🎓</span> Arbre de compétences
       </button>
 
-      <button class="nav-item" onclick="switchTab('world',this)">
+      <button class="nav-item" aria-controls="section-world" onclick="switchTab('world',this)">
         <span class="nav-icon">🌍</span> Monde
       </button>
 
-      <button class="nav-item" onclick="switchTab('memory',this)">
+      <button class="nav-item" aria-controls="section-memory" onclick="switchTab('memory',this)">
         <span class="nav-icon">🌙</span> Rêves &amp; Pensées
       </button>
     </nav>
@@ -1077,27 +1077,27 @@
   ========================= -->
 
   <nav class="mobile-bottom-nav" aria-label="Navigation mobile">
-    <button class="mobile-nav-btn active" onclick="switchTab('accueil',this)">
+    <button class="mobile-nav-btn active" aria-controls="section-accueil" aria-current="page" onclick="switchTab('accueil',this)">
       <span class="icon">🏠</span>
       Accueil
     </button>
 
-    <button class="mobile-nav-btn" onclick="switchTab('skills',this)">
+    <button class="mobile-nav-btn" aria-controls="section-skills" onclick="switchTab('skills',this)">
       <span class="icon">🧠</span>
       Cerveau
     </button>
 
-    <button class="mobile-mic-btn" onclick="switchTab('media',this)"
+    <button class="mobile-mic-btn" aria-controls="section-media" onclick="switchTab('media',this)"
             title="Voix et vision" aria-label="Voix et vision">
       🎙️
     </button>
 
-    <button class="mobile-nav-btn" onclick="switchTab('world',this)">
+    <button class="mobile-nav-btn" aria-controls="section-world" onclick="switchTab('world',this)">
       <span class="icon">🌍</span>
       Monde
     </button>
 
-    <button class="mobile-nav-btn" onclick="switchTab('memory',this)">
+    <button class="mobile-nav-btn" aria-controls="section-memory" onclick="switchTab('memory',this)">
       <span class="icon">🌙</span>
       Mémoire
     </button>
@@ -1113,7 +1113,7 @@
 
       <header class="topbar">
         <div class="topbar-title">
-          <h1 id="pageTitle">Accueil</h1>
+          <h1 id="pageTitle" tabindex="-1">Accueil</h1>
           <p>Interface cognitive et environnement de Chappie</p>
         </div>
 
@@ -1384,13 +1384,13 @@
             </button>
           </div>
 
-          <div id="liveStatus" class="status">
+          <div id="liveStatus" role="status" class="status">
             Non connecté.
           </div>
 
           <h4 style="margin-top:18px">📝 Conversation en direct</h4>
 
-          <div id="liveTranscript" class="output" style="min-height:160px">
+          <div id="liveTranscript" role="region" aria-label="Transcription vocale" tabindex="0" class="output" style="min-height:160px">
             Les échanges vocaux apparaîtront ici.
           </div>
 
@@ -1443,7 +1443,7 @@
             </button>
           </div>
 
-          <pre id="visionOut" class="output">Caméra inactive.</pre>
+          <pre id="visionOut" role="status" class="output">Caméra inactive.</pre>
 
           <input id="visionObservationId" type="hidden" value="">
           <div class="panel" style="margin-top:12px">
@@ -1454,7 +1454,7 @@
             <label for="visionEvidence">Preuve visuelle observée (1 à 500 caractères)</label>
             <textarea id="visionEvidence" rows="2" maxlength="500" placeholder="Décris ce qui te permet de confirmer que le mot correspond à l'élément visible."></textarea>
             <button type="button" onclick="associateVisionWord()">Valider l'association mot-image</button>
-            <div id="visionObservationStatus" class="status">Aucune observation visuelle sélectionnée.</div>
+            <div id="visionObservationStatus" role="status" class="status">Aucune observation visuelle sélectionnée.</div>
           </div>
           <div class="panel" style="margin-top:12px">
             <h4>🧠 Historique sensoriel</h4>
@@ -1465,7 +1465,7 @@
             <h4>🔎 Rapprochements audio/vision</h4>
             <p class="muted">Une coïncidence temporelle n'est pas une identité. Chaque rapprochement doit être confirmé ou rejeté avec une preuve explicite avant toute utilisation comme connaissance.</p>
             <button type="button" class="secondary" onclick="loadPerceptionFusions()">Actualiser les rapprochements</button>
-            <div id="perceptionFusionStatus" class="status">Aucun rapprochement chargé.</div>
+            <div id="perceptionFusionStatus" role="status" class="status">Aucun rapprochement chargé.</div>
             <div id="perceptionFusionList" class="world-grid">Aucun rapprochement à examiner.</div>
           </div>
         </div>
@@ -1493,7 +1493,7 @@
             </button>
           </div>
 
-          <div id="voiceStatus" class="status">
+          <div id="voiceStatus" role="status" class="status">
             Aucun enregistrement en cours.
           </div>
         </div>
@@ -1514,19 +1514,22 @@
             de ses interactions seront affichés dans cette fenêtre.
           </p>
 
-          <div id="chatHistory" class="chat-container">
+          <div id="chatHistory" role="log" aria-label="Conversation écrite" tabindex="0" class="chat-container">
             <div class="msg-bubble msg-chappie">
               Bonjour ! Je suis prêt à discuter et à apprendre.
             </div>
           </div>
 
+          <label for="msg" class="small-label">Message à Chappie</label>
           <textarea
             id="msg"
+            aria-describedby="chatShortcut"
             rows="3"
             placeholder="Écris ton message à Chappie..."></textarea>
+          <p id="chatShortcut" class="muted">Ctrl ou ⌘ + Entrée pour envoyer. Entrée ajoute une ligne.</p>
 
           <div class="row-btns">
-            <button type="button" id="sendBtn" onclick="sendMessage()">
+            <button type="button" id="sendBtn" aria-keyshortcuts="Control+Enter Meta+Enter" onclick="sendMessage()">
               Envoyer
             </button>
 
@@ -1539,7 +1542,8 @@
             </button>
           </div>
 
-          <div id="out" class="output">
+          <div id="dictationStatus" class="status" role="status"></div>
+          <div id="out" role="status" class="output">
             En attente de dialogue...
           </div>
         </div>
@@ -1614,7 +1618,7 @@
           <textarea id="assessmentEvidence" rows="3" maxlength="2000" placeholder="Décris la tâche, la réponse produite et comment tu as vérifié le résultat."></textarea>
           <label class="inline-check"><input id="assessmentApproval" type="checkbox"> Je confirme avoir supervisé et vérifié cette évaluation.</label>
           <button type="button" onclick="recordSkillAssessment()">Valider cette évaluation</button>
-          <div id="assessmentStatus" class="status">Aucune évaluation en attente.</div>
+          <div id="assessmentStatus" role="status" class="status">Aucune évaluation en attente.</div>
         </div>
 
         <div class="panel">
@@ -1652,7 +1656,7 @@ En attente de synchronisation du cerveau...
             <button type="button" class="secondary" onclick="stopLocationTracking()">■ Arrêter le suivi</button>
             <button type="button" class="secondary" onclick="loadWorldMap()">Actualiser la carte</button>
           </div>
-          <div id="locationStatus" class="status">Localisation inactive. Aucune position n'est collectée avant ton activation.</div>
+          <div id="locationStatus" role="status" class="status">Localisation inactive. Aucune position n'est collectée avant ton activation.</div>
           <p class="muted small">La géolocalisation nécessite l'autorisation du navigateur et une connexion HTTPS. Le suivi s'arrête lorsque tu le demandes ou lorsque la page perd sa session. Les lieux visuels restent des observations non confirmées.</p>
           <h4>Souvenirs visuels des lieux</h4>
           <div id="worldPlacesList" class="world-grid">Aucun lieu observé pour le moment.</div>
@@ -1751,7 +1755,7 @@ En attente de synchronisation du cerveau...
           <label for="objectEvidence">Contexte / preuve (facultatif)</label>
           <textarea id="objectEvidence" rows="2" maxlength="1000" placeholder="Ex. Tu lui montres la pomme et lui dis : elle est rouge."></textarea>
           <button type="button" onclick="teachObjectProperty()">Enseigner cette propriété</button>
-          <div id="objectLearningStatus" class="status">En attente d'un enseignement.</div>
+          <div id="objectLearningStatus" role="status" class="status">En attente d'un enseignement.</div>
         </div>
 
         <div class="panel">
@@ -1835,7 +1839,7 @@ En attente de synchronisation du cerveau...
             <option value="inconclusive">Résultat non concluant</option>
           </select>
           <button type="button" onclick="evaluateCausalExperiment()">Évaluer et apprendre</button>
-          <div id="causalLearningStatus" class="status">Aucune expérience causale enregistrée.</div>
+          <div id="causalLearningStatus" role="status" class="status">Aucune expérience causale enregistrée.</div>
           <button type="button" class="secondary" onclick="loadCausalLearning()">Actualiser le journal causal</button>
           <pre id="causalLearningOutput" class="output">Journal causal en attente de synchronisation.</pre>
         </div>
@@ -2077,37 +2081,24 @@ Sélectionne une catégorie pour consulter les données.
       memory: "Mémoire"
     };
 
-    function switchTab(tabId, btnElement) {
-      document.querySelectorAll(".tab-section").forEach(section => {
-        section.classList.remove("active");
-      });
-
-      document.querySelectorAll(
-        ".nav-item,.mobile-nav-btn,.mobile-mic-btn"
-      ).forEach(button => {
-        button.classList.remove("active");
-      });
-
+    function switchTab(tabId) {
       const target = document.getElementById("section-" + tabId);
+      if (!target) return;
+      document.querySelectorAll(".tab-section").forEach(section => {
+        section.classList.toggle("active", section === target);
+      });
 
-      if (target) {
-        target.classList.add("active");
-      }
-
-      if (btnElement) {
-        btnElement.classList.add("active");
-      } else {
-        document.querySelectorAll(
-          `[onclick*="'${tabId}'"]`
-        ).forEach(button => {
-          button.classList.add("active");
-        });
-      }
+      document.querySelectorAll("nav button[aria-controls]").forEach(button => {
+        const selected = button.getAttribute("aria-controls") === target.id;
+        button.classList.toggle("active", selected);
+        if (selected) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
+      });
 
       const title = document.getElementById("pageTitle");
-
       if (title) {
         title.textContent = pageTitles[tabId] || "Chappie";
+        title.focus({ preventScroll: true });
       }
 
       if (tabId === "world" && window.loadWorldMap) {
@@ -2122,7 +2113,7 @@ Sélectionne une catégorie pour consulter les données.
       if (main) {
         main.scrollTo({
           top:0,
-          behavior:"smooth"
+          behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
         });
       }
     }

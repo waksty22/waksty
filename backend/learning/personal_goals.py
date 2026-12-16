@@ -372,3 +372,71 @@ def _assessments_by_goal(
             if not remaining:
                 break
     return linked
+
+
+def compare_learning_priorities(db, user_id: str, goal_ids: list[int]) -> dict[str, Any]:
+    """Compare adopted goals without accepting a plan or applying any change.
+
+    A documented preference refers to an exact goal title in the reserved
+    learning_goal domain. Never infer a priority from arbitrary profile text.
+    """
+    from cognition.development import valid_preference
+
+    owner = _user_id(user_id)
+    if not isinstance(goal_ids, list) or not 2 <= len(goal_ids) <= MAX_GOALS:
+        raise ValueError("Comparez entre deux et dix objectifs.")
+    ids = {_positive_id(value, "Objectif") for value in goal_ids}
+    if len(ids) != len(goal_ids):
+        raise ValueError("Chaque objectif doit être distinct.")
+    slots = ",".join("?" for _ in ids)
+    # Steps and preferences must belong to the same snapshot. A detail
+    # overflow must never silently discard a contradictory preference.
+    rows = db.execute(
+        f"""WITH chosen AS (
+               SELECT id, title, user_id FROM goals
+               WHERE user_id=? AND status='active' AND id IN ({slots})
+           )
+           SELECT g.id AS goal_id,g.title,'step' AS kind,s.id,s.status,s.evidence,
+                  NULL AS domain,NULL AS preference,NULL AS basis,NULL AS confidence
+           FROM chosen g LEFT JOIN goal_steps s ON s.goal_id=g.id
+           UNION ALL
+           SELECT g.id,g.title,'preference',p.id,NULL,p.evidence,
+                  p.domain,p.preference,p.basis,p.confidence
+           FROM chosen g JOIN preference_evidence p
+             ON p.user_id=g.user_id AND p.domain='learning_goal' AND p.preference=g.title
+           LIMIT 501""", (owner, *sorted(ids)),
+    ).fetchall()
+    if len(rows) > 500:
+        raise ValueError("Trop de preuves pour une comparaison complète.")
+    grouped = {}
+    for row in rows:
+        goal = grouped.setdefault(row["goal_id"], {
+            "id": row["goal_id"], "title": _clean_text(row["title"], "Titre", 300),
+            "completed_step_ids": [], "pending_step_ids": [], "preference_ids": [],
+        })
+        if row["kind"] == "preference":
+            if valid_preference(dict(row)) and row["confidence"] > 0:
+                goal["preference_ids"].append(row["id"])
+        elif row["id"] is not None:
+            if _completed_with_evidence(row):
+                goal["completed_step_ids"].append(row["id"])
+            elif row["status"] == "pending":
+                goal["pending_step_ids"].append(row["id"])
+            else:
+                raise ValueError("État ou preuve d’étape incohérent.")
+    if ids != grouped.keys() or any(not g["pending_step_ids"] for g in grouped.values()):
+        raise ValueError("Chaque objectif doit être actif et avoir une étape en attente.")
+    goals = [grouped[key] for key in sorted(ids)]
+    for goal in goals:
+        for field in ("completed_step_ids", "pending_step_ids", "preference_ids"):
+            goal[field].sort()
+    preferred = [g for g in goals if g["preference_ids"]]
+    started = [g for g in goals if g["completed_step_ids"]]
+    candidates = preferred or started
+    selected = candidates[0]["id"] if len(candidates) == 1 else None
+    if preferred:
+        reason = "documented_preference" if selected else "conflicting_preferences"
+    else:
+        reason = "resume_evidenced_work" if selected else "supervisor_choice_needed"
+    return {"recommended_goal_id": selected, "reason": reason, "goals": goals,
+            "read_only": True, "requires_supervisor_approval": True}

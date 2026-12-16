@@ -212,7 +212,7 @@ _boot_import_mark("done:learning.causal_learning")
 _boot_import_mark("begin:learning.personal_goals")
 from learning.personal_goals import (
     suggest_personal_learning_goals, list_personal_learning_goals,
-    record_personal_goal_step, update_goal_progress,
+    record_personal_goal_step, update_goal_progress, compare_learning_priorities,
 )
 _boot_import_mark("done:learning.personal_goals")
 _boot_import_mark("begin:learning.supervised_learning")
@@ -5945,6 +5945,21 @@ async def api_update_skill(auth=Depends(require_auth)):
         status_code=410,
         detail="La progression par XP libre est désactivée. Utilise une évaluation de sous-compétence avec preuve et validation du superviseur.",
     )
+
+class PriorityComparison(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    goal_ids: list[StrictInt] = Field(min_length=2, max_length=10)
+
+
+@app.post("/api/cognition/priorities")
+def api_compare_priorities(payload: PriorityComparison, auth=Depends(require_auth)):
+    owner = _authenticated_user(auth)
+    try:
+        with db_connection() as db:
+            return compare_learning_priorities(db, owner, payload.goal_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
 
 @app.get("/api/cognition/initiative")
 def api_initiative(auth=Depends(require_auth)):

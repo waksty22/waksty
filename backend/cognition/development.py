@@ -86,25 +86,64 @@ def init_development_tables(db) -> None:
     """)
 
 
+_AFFECT_FIELDS = frozenset({"joy", "fear", "curiosity", "frustration", "sadness", "energy"})
+
+
+def _valid_affect(state: Any) -> bool:
+    return (
+        isinstance(state, dict) and bool(state) and state.keys() <= _AFFECT_FIELDS
+        and all(type(value) in (int, float) and 0 <= value <= 100 for value in state.values())
+    )
+
+
+def decode_affective_state(raw: Any) -> dict[str, Any] | None:
+    """Preserve partial legacy observations without inventing missing measurements."""
+    if not isinstance(raw, str) or len(raw) > 4096:
+        return None
+
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("Mesure affective ambiguë")
+        return fields
+
+    try:
+        state = json.loads(raw, object_pairs_hook=unique_fields)
+    except (ValueError, RecursionError):
+        return None
+    return state if _valid_affect(state) else None
+
+
+def _evidence_text(value: Any, limit: int) -> bool:
+    if not isinstance(value, str) or not value.strip() or len(value) > limit or "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
+
+
 def record_affective_snapshot(
     db, user_id: str, emotions: dict[str, Any],
     source: str = "conversation", event_label: str = "interaction",
 ) -> dict[str, Any]:
-    allowed = ("joy", "fear", "curiosity", "frustration", "sadness", "energy")
-    state = {}
-    for key in allowed:
-        try:
-            value = float(emotions.get(key, 0))
-            state[key] = round(max(0.0, min(100.0, value)), 2) if math.isfinite(value) else 0.0
-        except (TypeError, ValueError, OverflowError):
-            state[key] = 0.0
+    if not _evidence_text(user_id, 256) or not isinstance(emotions, dict):
+        raise ValueError("Utilisateur ou état affectif invalide.")
+    if emotions.get("user_id", user_id) != user_id:
+        raise ValueError("L'état affectif appartient à un autre utilisateur.")
+    if not _evidence_text(source, 40) or not _evidence_text(event_label, 120):
+        raise ValueError("Source ou événement affectif invalide.")
+    observed = {key: value for key, value in emotions.items() if key in _AFFECT_FIELDS}
+    if not _valid_affect(observed):
+        raise ValueError("Mesures affectives invalides.")
+    state = {key: round(value, 2) for key, value in observed.items()}
     now = _now()
     cursor = db.execute(
         """INSERT INTO affective_history
         (user_id, source, event_label, state_json, created_at)
         VALUES (?, ?, ?, ?, ?)""",
-        (user_id, _text(source, 40) or "unknown",
-         _text(event_label, 120) or "interaction", _json(state), now),
+        (user_id, source.strip(), event_label.strip(), _json(state), now),
     )
     return {"id": cursor.lastrowid, "state": state, "created_at": now}
 
@@ -119,14 +158,8 @@ def list_affective_history(db, user_id: str, limit: int = 30) -> list[dict[str, 
     result = []
     for row in rows:
         item = dict(row)
-        raw_state = item.pop("state_json")
-        try:
-            parsed_state = json.loads(raw_state)
-        except (ValueError, TypeError):
-            parsed_state = None
-        state_valid = isinstance(parsed_state, dict)
-        item["state"] = parsed_state if state_valid else None
-        item["state_valid"] = state_valid
+        item["state"] = decode_affective_state(item.pop("state_json"))
+        item["state_valid"] = item["state"] is not None
         result.append(item)
     return result
 
@@ -268,6 +301,20 @@ def decision_view(row: Any) -> dict[str, Any]:
         if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
             item["confidence"] = None
     return item
+
+
+    return result
+
+
+def valid_preference(item: dict[str, Any]) -> bool:
+    confidence = item.get("confidence")
+    return (
+        _evidence_text(item.get("domain"), 100)
+        and _evidence_text(item.get("preference"), 500)
+        and _evidence_text(item.get("evidence"), 2000)
+        and item.get("basis") in ("explicit_statement", "documented_choice")
+        and type(confidence) in (float, int) and 0 <= confidence <= 1
+    )
 
 
 def record_preference(

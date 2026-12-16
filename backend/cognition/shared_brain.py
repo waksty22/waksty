@@ -396,18 +396,26 @@ def _rows(
                 ).fetchall()
             elif table in _SEARCH_COLUMNS:
                 searchable_columns = _SEARCH_COLUMNS[table]
-                match = " OR ".join(
+                matches = [
                     "(" + " OR ".join(
                         f"LOWER(CAST({column} AS TEXT)) GLOB ?" for column in searchable_columns
                     ) + ")"
                     for _ in query_terms
-                )
+                ]
+                if table == "decision_journal":
+                    # Count each term once, even if repeated across fields.
+                    # Recent decisions about the same broad topic must not
+                    # crowd out a more specific outcome from an older turn.
+                    rank = " + ".join(f"CASE WHEN {term} THEN 1 ELSE 0 END" for term in matches)
+                    ranking = f"({rank}) DESC"
+                else:
+                    ranking = "CASE WHEN (" + " OR ".join(matches) + ") THEN 0 ELSE 1 END"
                 parameters = tuple(
                     pattern for pattern in contains_patterns for _column in searchable_columns
                 )
                 rows = db.execute(
                     f"SELECT * FROM {table} WHERE user_id=? "
-                    f"ORDER BY CASE WHEN ({match}) THEN 0 ELSE 1 END, "
+                    f"ORDER BY {ranking}, "
                     f"{order_by} LIMIT ?",
                     (user_id, *parameters, limit),
                 ).fetchall()
@@ -522,6 +530,10 @@ def _rows(
             return []
         else:
             raise
+    if table == "decision_journal":
+        from cognition.development import decision_view
+
+        return [decision_view(row) for row in rows]
     decoded_rows: list[dict[str, Any]] = []
     for raw_row in rows:
         item = _decode_json_fields(dict(raw_row))

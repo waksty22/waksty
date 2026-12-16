@@ -7823,18 +7823,26 @@ async def websocket_endpoint(
                 "Pour imiter un mot entendu, prononce uniquement ce mot, sans "
                 "introduction ni explication. Si aucun mot ne convient, reste silencieux."
             )
-            with live_database_phase():
-                identity_context_message, initial_brain_snapshot = build_untrusted_identity_context_message(
-                    user_id, include_shared_snapshot=True
-                )
-                live_identity_ready_at = time.monotonic()
-                log.info(
-                    "[GEMINI LIVE TIMING] preparation_identite_seconds=%.2f",
-                    live_identity_ready_at - live_connection_ready_at,
-                )
-                with db_connection() as language_db:
-                    repeatable_words = sorted(get_repeatable_words(language_db, user_id))
+            def prepare_initial_context():
+                # Keep the database phase entirely inside one worker thread.
+                with live_database_phase():
+                    identity_message, brain_snapshot = build_untrusted_identity_context_message(
+                        user_id, include_shared_snapshot=True
+                    )
+                    identity_ready_at = time.monotonic()
+                    with db_connection() as language_db:
+                        words = sorted(get_repeatable_words(language_db, user_id))
+                return identity_message, brain_snapshot, words, identity_ready_at
+
+            preparation_task = asyncio.create_task(asyncio.to_thread(prepare_initial_context))
+            identity_context_message, initial_brain_snapshot, repeatable_words, live_identity_ready_at = (
+                await supervise_live_initialization(preparation_task, websocket)
+            )
             live_context_ready_at = time.monotonic()
+            log.info(
+                "[GEMINI LIVE TIMING] preparation_identite_seconds=%.2f",
+                live_identity_ready_at - live_connection_ready_at,
+            )
             log.info(
                 "[GEMINI LIVE TIMING] vocabulaire_et_cerveau_seconds=%.2f",
                 live_context_ready_at - live_identity_ready_at,
@@ -7980,6 +7988,51 @@ async def websocket_endpoint(
                     wait_for_brain=wait_for_brain,
                 )
 
+            context_generation = 0
+
+            def persist_visual_observation(observation, *, analyzed):
+                with db_connection() as db:
+                    saved = record_observation(
+                        db, user_id, observation["modality"], observation["content"],
+                        observation["source"], confidence=observation["confidence"],
+                        metadata=observation["metadata"],
+                    )
+                    if analyzed:
+                        link_temporally_cooccurring_observation(
+                            db, user_id, saved["observation_id"]
+                        )
+                    db.commit()
+
+            def read_query_context(query, version):
+                with db_connection() as db:
+                    return build_live_query_brain_refresh_message(db, user_id, query, version)
+
+            async def prepare_live_input(text, message=None):
+                # Query without holding the send lock. A completed turn makes
+                # any in-flight read obsolete, even if its fingerprint is unchanged.
+                while True:
+                    await brain_context_ready.wait()
+                    generation = context_generation
+                    previous = live_turn_state["user"]
+                    query = text if message is None else _merge_bounded_live_transcript(previous, text)
+                    if query is None:
+                        return
+                    version = live_turn_state["brain_refresh_version"] + 1
+                    refresh = await asyncio.to_thread(read_query_context, query, version)
+                    async with gemini_send_lock:
+                        if (not brain_context_ready.is_set() or generation != context_generation
+                                or (message is not None and previous != live_turn_state["user"])):
+                            continue
+                        if refresh is not None:
+                            await gemini_ws.send(json.dumps(refresh, ensure_ascii=False))
+                            live_turn_state["brain_refresh_version"] = version
+                        if message is not None:
+                            if live_turn_state["response_started_at"] is None:
+                                live_turn_state["response_started_at"] = time.monotonic()
+                            await gemini_ws.send(json.dumps(message, ensure_ascii=False))
+                            live_turn_state["user"] = query
+                        return
+
             async def client_to_gemini():
                 nonlocal audio_pending, last_audio_end
                 while True:
@@ -7987,7 +8040,6 @@ async def websocket_endpoint(
                     if not isinstance(payload, dict):
                         continue
                     action = payload.get("action")
-                    pending_merged_user_text = None
                     if action == "audio_transcript_ready":
                         # Browser-side speech recognition is used only as a
                         # retrieval hint. The original PCM remains the sole
@@ -8000,19 +8052,8 @@ async def websocket_endpoint(
                             or len(raw_hint) > MAX_LIVE_TEXT_CHUNK_CHARS
                         ):
                             continue
-                        transcript_hint = raw_hint.strip()
-                        await brain_context_ready.wait()
                         try:
-                            with db_connection() as query_brain_db:
-                                query_refresh = build_live_query_brain_refresh_message(
-                                    query_brain_db,
-                                    user_id,
-                                    transcript_hint,
-                                    live_turn_state["brain_refresh_version"] + 1,
-                                )
-                            if query_refresh is not None:
-                                await send_to_gemini(query_refresh)
-                                live_turn_state["brain_refresh_version"] += 1
+                            await prepare_live_input(raw_hint.strip())
                         except Exception:
                             log.exception(
                                 "[GEMINI LIVE] Échec du rappel mémoire avant le flux audio"
@@ -8099,17 +8140,9 @@ async def websocket_endpoint(
                                 # failure so a high-rate camera cannot flood logs.
                                 live_turn_state["last_visual_observation_at"] = visual_now
                                 try:
-                                    with db_connection() as visual_db:
-                                        record_observation(
-                                            visual_db,
-                                            user_id,
-                                            visual_observation["modality"],
-                                            visual_observation["content"],
-                                            visual_observation["source"],
-                                            confidence=visual_observation["confidence"],
-                                            metadata=visual_observation["metadata"],
-                                        )
-                                        visual_db.commit()
+                                    await asyncio.to_thread(
+                                        persist_visual_observation, visual_observation, analyzed=False
+                                    )
                                 except Exception:
                                     log.exception(
                                         "[GEMINI LIVE] Échec mémorisation réception image"
@@ -8123,39 +8156,13 @@ async def websocket_endpoint(
                         text_value = raw_text_value.strip()
                         if not text_value:
                             continue
-                        merged_user_text = _merge_bounded_live_transcript(
-                            live_turn_state["user"], text_value
-                        )
-                        if merged_user_text is None:
-                            continue
-                        previous_user_text = live_turn_state["user"]
-                        pending_merged_user_text = merged_user_text
                         message = _build_live_text_input_message(text_value)
-                        if message is None:
-                            continue
+                        if message is not None:
+                            await prepare_live_input(text_value, message)
+                        continue
                     else:
                         # Never relay arbitrary client JSON into the provider protocol.
                         continue
-                    if pending_merged_user_text is not None:
-                        # Retrieve query-relevant long-term knowledge before
-                        # Gemini receives the user's text, not after its answer.
-                        await brain_context_ready.wait()
-                        try:
-                            with db_connection() as query_brain_db:
-                                query_refresh = build_live_query_brain_refresh_message(
-                                    query_brain_db,
-                                    user_id,
-                                    pending_merged_user_text,
-                                    live_turn_state["brain_refresh_version"] + 1,
-                                )
-                            if query_refresh is not None:
-                                await send_to_gemini(query_refresh)
-                                live_turn_state["brain_refresh_version"] += 1
-                        except Exception:
-                            log.exception(
-                                "[GEMINI LIVE] Échec du rappel contextuel avant le message utilisateur"
-                            )
-                            raise
                     # Don't start timing a new input while the previous turn
                     # still owns the context. Silence markers never open turns.
                     await brain_context_ready.wait()
@@ -8165,10 +8172,159 @@ async def websocket_endpoint(
                     if live_turn_state["response_started_at"] is None:
                         live_turn_state["response_started_at"] = time.monotonic()
                     await send_to_gemini(message)
-                    if pending_merged_user_text is not None:
-                        live_turn_state["user"] = pending_merged_user_text
+
+            def persist_live_turn(user_text, confirmed_user_text, assistant_text,
+                                  session_id, audio_count, repeatable_words, maturity,
+                                  live_response_started_at):
+                """Run the entire ordered storage phase on one worker and one Turso lease."""
+                live_turn_processing_started_at = time.monotonic()
+                live_learning = {"heard": [], "taught": []}
+                live_turn_id: int | None = None
+                with live_database_phase():
+                    if confirmed_user_text:
+                        try:
+                            live_emotions = update_emotions_once(
+                                user_id, confirmed_user_text
+                            )
+                            with db_connection() as sensory_db:
+                                record_affective_snapshot(
+                                    sensory_db, user_id, live_emotions,
+                                    source="gemini_live",
+                                    event_label="transcription utilisateur confirmée",
+                                )
+                                audio_observation = record_observation(
+                                    sensory_db, user_id, "audio",
+                                    confirmed_user_text,
+                                    "gemini_live_transcription",
+                                    confidence=0.8,
+                                    metadata={
+                                        "language": "fr",
+                                        "session_id": session_id,
+                                    },
+                                )
+                                link_temporally_cooccurring_observation(
+                                    sensory_db, user_id,
+                                    audio_observation["observation_id"],
+                                )
+                                sensory_db.commit()
+                        except Exception:
+                            log.exception(
+                                "[GEMINI LIVE] Échec mémorisation du transcript confirmé"
+                            )
+                            raise
+
+                    if live_response_started_at is not None:
+                        log.info(
+                            "[GEMINI LIVE TURN PHASE] phase=transcript_et_sensory_persistence_seconds=%.2f",
+                            time.monotonic() - live_turn_processing_started_at,
+                        )
+
+                    lexical_gate_passed = False
+                    speech_reason = "missing_transcript"
+                    if user_text or assistant_text:
+                        live_learning_started_at = time.monotonic()
+                        try:
+                            with db_connection() as teaching_db:
+                                live_learning = record_confirmed_turn_learning(
+                                    teaching_db, user_id, user_text
+                                )
+                                heard = live_learning["heard"]
+                                taught = live_learning["taught"]
+                                if heard or taught:
+                                    teaching_db.commit()
+                                if heard:
+                                    log.info(
+                                        "[APPRENTISSAGE PARTAGÉ] Exposition Live enregistrée après fusion : %s mot(s)",
+                                        len(heard),
+                                    )
+                                if taught:
+                                    log.info(
+                                        "[APPRENTISSAGE PARTAGÉ] %s mot(s) enseigné(s) depuis le tour Live confirmé",
+                                        len(taught),
+                                    )
+                        except Exception:
+                            log.exception("[APPRENTISSAGE PARTAGÉ] Échec d'enregistrement d'un enseignement Live")
+                            raise
+                        if live_response_started_at is not None:
+                            log.info(
+                                "[GEMINI LIVE TURN PHASE] phase=apprentissage_confirme_seconds=%.2f",
+                                time.monotonic() - live_learning_started_at,
+                            )
+                        # Learn from the confirmed user transcript before evaluating speech.
+                        # This allows same-turn imitation without promoting comprehension.
+                        live_gate_started_at = time.monotonic()
+                        # The session snapshot is refreshed after each
+                        # released turn. Merge only words whose persisted
+                        # state is already repeatable, preserving same-turn
+                        # imitation without an extra Turso vocabulary read.
+                        for learned_word in (
+                            *live_learning.get("heard", []),
+                            *live_learning.get("taught", []),
+                        ):
+                            if (
+                                isinstance(learned_word, dict)
+                                and learned_word.get("state") in {
+                                    "heard", "imitated", "recognized",
+                                    "understood", "usable",
+                                }
+                                and isinstance(learned_word.get("word"), str)
+                                and learned_word["word"].strip()
+                            ):
+                                repeatable_words.add(learned_word["word"])
+                        # Compute supervised maturity lazily on the first
+                        # completed turn, then reuse it for this session.
+                        if maturity is None:
+                            maturity = float(
+                                (get_skills_summary(user_id, include_legacy=False)
+                                 if StorageSettings.from_env().backend == "turso"
+                                 else get_skills_summary(user_id)).get("average_level", 0.0)
+                            )
+                        speech_reason = _live_speech_reason(
+                            assistant_text, repeatable_words, maturity
+                        )
+                        lexical_gate_passed = speech_reason == "allowed"
+                        if live_response_started_at is not None:
+                            log.info(
+                                "[GEMINI LIVE TURN PHASE] phase=controle_vocabulaire_seconds=%.2f",
+                                time.monotonic() - live_gate_started_at,
+                            )
+
+                        live_save_started_at = time.monotonic()
+                        try:
+                            live_turn_id = save_conversation_turn(
+                                user_id,
+                                user_text,
+                                assistant_text if lexical_gate_passed else "",
+                                source="gemini_live",
+                                defer_finalization=True,
+                            )
+                            if live_response_started_at is not None:
+                                log.info(
+                                    "[GEMINI LIVE TURN PHASE] phase=sauvegarde_conversation_seconds=%.2f",
+                                    time.monotonic() - live_save_started_at,
+                                )
+                            log.info(
+                                "[V34] Tour Live enregistré dans le cerveau commun "
+                                "(utilisateur=%s, user_chars=%s, assistant_chars=%s, audio_chunks=%s)",
+                                user_id, len(user_text),
+                                len(assistant_text) if lexical_gate_passed else 0,
+                                audio_count if lexical_gate_passed else 0,
+                            )
+                        except Exception:
+                            log.exception("[V34] Échec d'enregistrement du tour Live")
+                            raise
+
+                return live_turn_id, live_learning, lexical_gate_passed, speech_reason, maturity
+
+            def read_committed_context(query):
+                with db_connection() as db:
+                    snapshot = get_shared_brain_snapshot(db, user_id, limit=8, query=query)
+                    words = set(get_repeatable_words(db, user_id))
+                fingerprint = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, default=str)
+                return snapshot, words, fingerprint
+
             async def gemini_to_client():
-                nonlocal audio_pending, last_audio_end, provider_go_away
+                nonlocal audio_pending, last_audio_end, provider_go_away, context_generation
                 async for raw_message in gemini_ws:
                     response = json.loads(raw_message)
                     if not isinstance(response, dict):
@@ -8363,7 +8519,9 @@ async def websocket_endpoint(
                                 ),
                             )
                         # Do not accept another user frame until the committed brain state is refreshed.
-                        brain_context_ready.clear()
+                        async with gemini_send_lock:
+                            context_generation += 1
+                            brain_context_ready.clear()
                         assistant_text = live_turn_state["assistant"].strip()
                         confirmed_user_text = live_turn_state["user"].strip()
                         current_frame_sequence = live_turn_state["visual_frame_sequence"]
@@ -8389,22 +8547,9 @@ async def websocket_endpoint(
                             )
                             if visual_analysis is not None:
                                 try:
-                                    with db_connection() as visual_db:
-                                        saved_visual_analysis = record_observation(
-                                            visual_db,
-                                            user_id,
-                                            visual_analysis["modality"],
-                                            visual_analysis["content"],
-                                            visual_analysis["source"],
-                                            confidence=visual_analysis["confidence"],
-                                            metadata=visual_analysis["metadata"],
-                                        )
-                                        link_temporally_cooccurring_observation(
-                                            visual_db,
-                                            user_id,
-                                            saved_visual_analysis["observation_id"],
-                                        )
-                                        visual_db.commit()
+                                    await asyncio.to_thread(
+                                        persist_visual_observation, visual_analysis, analyzed=True
+                                    )
                                     live_turn_state[
                                         "last_visual_analysis_frame_sequence"
                                     ] = current_frame_sequence
@@ -8423,146 +8568,29 @@ async def websocket_endpoint(
                                     )
                                     raise
 
-                        live_turn_processing_started_at = time.monotonic()
-                        live_learning = {"heard": [], "taught": []}
-                        live_turn_persisted = False
-                        live_turn_id: int | None = None
-                        with live_database_phase():
-                            if confirmed_user_text:
-                                try:
-                                    live_emotions = update_emotions_once(
-                                        user_id, confirmed_user_text
-                                    )
-                                    with db_connection() as sensory_db:
-                                        record_affective_snapshot(
-                                            sensory_db, user_id, live_emotions,
-                                            source="gemini_live",
-                                            event_label="transcription utilisateur confirmée",
-                                        )
-                                        audio_observation = record_observation(
-                                            sensory_db, user_id, "audio",
-                                            confirmed_user_text,
-                                            "gemini_live_transcription",
-                                            confidence=0.8,
-                                            metadata={
-                                                "language": "fr",
-                                                "session_id": live_turn_state["live_session_id"],
-                                            },
-                                        )
-                                        link_temporally_cooccurring_observation(
-                                            sensory_db, user_id,
-                                            audio_observation["observation_id"],
-                                        )
-                                        sensory_db.commit()
-                                except Exception:
-                                    log.exception(
-                                        "[GEMINI LIVE] Échec mémorisation du transcript confirmé"
-                                    )
-                                    raise
-
-                            if live_response_started_at is not None:
-                                log.info(
-                                    "[GEMINI LIVE TURN PHASE] phase=transcript_et_sensory_persistence_seconds=%.2f",
-                                    time.monotonic() - live_turn_processing_started_at,
-                                )
-
-                            lexical_gate_passed = False
-                            speech_reason = "missing_transcript"
-                            if live_turn_state["user"] or assistant_text:
-                                live_learning_started_at = time.monotonic()
-                                try:
-                                    with db_connection() as teaching_db:
-                                        live_learning = record_confirmed_turn_learning(
-                                            teaching_db, user_id, live_turn_state["user"]
-                                        )
-                                        heard = live_learning["heard"]
-                                        taught = live_learning["taught"]
-                                        if heard or taught:
-                                            teaching_db.commit()
-                                        if heard:
-                                            log.info(
-                                                "[APPRENTISSAGE PARTAGÉ] Exposition Live enregistrée après fusion : %s mot(s)",
-                                                len(heard),
-                                            )
-                                        if taught:
-                                            log.info(
-                                                "[APPRENTISSAGE PARTAGÉ] %s mot(s) enseigné(s) depuis le tour Live confirmé",
-                                                len(taught),
-                                            )
-                                except Exception:
-                                    log.exception("[APPRENTISSAGE PARTAGÉ] Échec d'enregistrement d'un enseignement Live")
-                                    raise
-                                if live_response_started_at is not None:
-                                    log.info(
-                                        "[GEMINI LIVE TURN PHASE] phase=apprentissage_confirme_seconds=%.2f",
-                                        time.monotonic() - live_learning_started_at,
-                                    )
-                                # Learn from the confirmed user transcript before evaluating speech.
-                                # This allows same-turn imitation without promoting comprehension.
-                                live_gate_started_at = time.monotonic()
-                                # The session snapshot is refreshed after each
-                                # released turn. Merge only words whose persisted
-                                # state is already repeatable, preserving same-turn
-                                # imitation without an extra Turso vocabulary read.
-                                repeatable_words = live_turn_state["repeatable_words"]
-                                for learned_word in (
-                                    *live_learning.get("heard", []),
-                                    *live_learning.get("taught", []),
-                                ):
-                                    if (
-                                        isinstance(learned_word, dict)
-                                        and learned_word.get("state") in {
-                                            "heard", "imitated", "recognized",
-                                            "understood", "usable",
-                                        }
-                                        and isinstance(learned_word.get("word"), str)
-                                        and learned_word["word"].strip()
-                                    ):
-                                        repeatable_words.add(learned_word["word"])
-                                # Compute supervised maturity lazily on the first
-                                # completed turn, then reuse it for this session.
-                                if live_turn_state["maturity"] is None:
-                                    live_turn_state["maturity"] = float(
-                                        (get_skills_summary(user_id, include_legacy=False)
-                                         if StorageSettings.from_env().backend == "turso"
-                                         else get_skills_summary(user_id)).get("average_level", 0.0)
-                                    )
-                                maturity = live_turn_state["maturity"]
-                                speech_reason = _live_speech_reason(
-                                    assistant_text, repeatable_words, maturity
-                                )
-                                lexical_gate_passed = speech_reason == "allowed"
-                                if live_response_started_at is not None:
-                                    log.info(
-                                        "[GEMINI LIVE TURN PHASE] phase=controle_vocabulaire_seconds=%.2f",
-                                        time.monotonic() - live_gate_started_at,
-                                    )
-
-                                live_save_started_at = time.monotonic()
-                                try:
-                                    live_turn_id = save_conversation_turn(
-                                        user_id,
-                                        live_turn_state["user"],
-                                        assistant_text if lexical_gate_passed else "",
-                                        source="gemini_live",
-                                        defer_finalization=True,
-                                    )
-                                    live_turn_persisted = live_turn_id is not None
-                                    if live_response_started_at is not None:
-                                        log.info(
-                                            "[GEMINI LIVE TURN PHASE] phase=sauvegarde_conversation_seconds=%.2f",
-                                            time.monotonic() - live_save_started_at,
-                                        )
-                                    log.info(
-                                        "[V34] Tour Live enregistré dans le cerveau commun "
-                                        "(utilisateur=%s, user_chars=%s, assistant_chars=%s, audio_chunks=%s)",
-                                        user_id, len(live_turn_state["user"]),
-                                        len(assistant_text) if lexical_gate_passed else 0,
-                                        len(live_turn_state["audio"]) if lexical_gate_passed else 0,
-                                    )
-                                except Exception:
-                                    log.exception("[V34] Échec d'enregistrement du tour Live")
-                                    raise
+                        # A cancelled bridge must learn whether the commit succeeded
+                        # before its finalizer decides to save a partial transcript.
+                        turn_write = asyncio.create_task(asyncio.to_thread(
+                            persist_live_turn,
+                            live_turn_state["user"], confirmed_user_text, assistant_text,
+                            live_turn_state["live_session_id"], len(live_turn_state["audio"]),
+                            set(live_turn_state["repeatable_words"]), live_turn_state["maturity"],
+                            live_response_started_at,
+                        ))
+                        try:
+                            result = await asyncio.shield(turn_write)
+                        except asyncio.CancelledError:
+                            result = await turn_write
+                            if result[0] is not None:
+                                live_turn_state["user"] = ""
+                            raise
+                        (live_turn_id, live_learning, lexical_gate_passed,
+                         speech_reason, live_turn_state["maturity"]) = result
+                        live_turn_persisted = live_turn_id is not None
+                        if live_turn_persisted:
+                            # A disconnect while sending the reply must not store
+                            # the already committed transcript a second time.
+                            live_turn_state["user"] = ""
 
                         log.info(
                             "[GEMINI LIVE SPEECH] decision=%s buffered_audio_chunks=%d "
@@ -8619,8 +8647,8 @@ async def websocket_endpoint(
                         if confirmed_user_text:
                             memory_doubt_started_at = time.monotonic()
                             try:
-                                record_memory_relevance_doubt_trace(
-                                    user_id,
+                                await asyncio.to_thread(
+                                    record_memory_relevance_doubt_trace, user_id,
                                     confirmed_user_text,
                                     channel="gemini_live",
                                 )
@@ -8644,20 +8672,8 @@ async def websocket_endpoint(
 
                         refresh_succeeded = False
                         try:
-                            with db_connection() as refresh_db:
-                                # Keep the just-completed Live topic salient for
-                                # the next turn, including audio turns whose
-                                # transcript was unavailable before provider input.
-                                refreshed_snapshot = get_shared_brain_snapshot(
-                                    refresh_db, user_id, limit=8,
-                                    query=confirmed_user_text,
-                                )
-                                refreshed_words = set(
-                                    get_repeatable_words(refresh_db, user_id)
-                                )
-                            snapshot_fingerprint = json.dumps(
-                                refreshed_snapshot, ensure_ascii=False,
-                                sort_keys=True, default=str
+                            refreshed_snapshot, refreshed_words, snapshot_fingerprint = (
+                                await asyncio.to_thread(read_committed_context, confirmed_user_text)
                             )
                             previous_fingerprint = live_turn_state["brain_snapshot_fingerprint"]
                             previous_words = live_turn_state["repeatable_words"]
@@ -8825,7 +8841,7 @@ async def websocket_endpoint(
         try:
             partial_user_chars = len(live_turn_state.get("user", ""))
             partial_assistant_chars = len(live_turn_state.get("assistant", ""))
-            if persist_interrupted_live_turn(user_id, live_turn_state):
+            if await asyncio.to_thread(persist_interrupted_live_turn, user_id, live_turn_state):
                 log.warning(
                     "[GEMINI LIVE] Tour partiel conservé après interruption "
                     "(user_chars=%s, assistant_chars=%s).",

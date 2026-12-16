@@ -2173,6 +2173,13 @@ def update_emotions_once(
                 return True
         return False
 
+    # Text evidence is immutable across optimistic concurrency retries.
+    has_positive = matched(positive)
+    has_negative = matched(negative)
+    has_threat = matched(threat)
+    has_curious = matched(curious)
+    has_correction = matched(correction)
+
     # Read/modify/write is guarded by compare-and-swap on updated_at. Chat
     # and Live can complete turns concurrently; an unconditional UPDATE after
     # a stale read would silently discard one turn's emotional contribution.
@@ -2213,30 +2220,30 @@ def update_emotions_once(
         valence = 0.0
         arousal = 0.0
         event = "neutre"
-        if matched(positive):
+        if has_positive:
             joy += 3.5
             sadness -= 1.5
             fear -= 1.0
             valence += 0.6
             arousal += 0.2
             event = "signal positif"
-        if matched(negative):
+        if has_negative:
             sadness += 3.0
             joy -= 1.5
             valence -= 0.5
             arousal += 0.15
             event = "signal de difficulté"
-        if matched(threat):
+        if has_threat:
             fear += 3.0
             sadness += 1.0
             joy -= 1.0
             valence -= 0.4
             arousal += 0.5
             event = "signal de menace"
-        if matched(curious):
+        if has_curious:
             curiosity += 4.0
             event = "signal de curiosité"
-        if matched(correction):
+        if has_correction:
             curiosity += 2.0
             frustration += 0.5
             event = "correction à examiner"

@@ -8344,7 +8344,8 @@ async def websocket_endpoint(
                             if not isinstance(function_args, dict):
                                 function_args = {}
                             live_turn_state["executed_tool_calls"] += 1
-                            function_result = execute_tool(
+                            function_result = await asyncio.to_thread(
+                                execute_tool,
                                 function_name,
                                 function_args,
                                 user_id,

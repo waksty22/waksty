@@ -8,10 +8,10 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
-import uuid
 from typing import Any
 
 from learning.causal_learning import suggest_supervised_learning_agenda
+from storage.learning_transaction import learning_transaction
 
 MAX_GOALS = 10
 MAX_EVIDENCE = 2000
@@ -21,6 +21,15 @@ MAX_ASSESSMENT_DETAILS_CHARS = 32_000
 
 def _reject_non_json_constant(value: str) -> None:
     raise ValueError(f"Constante JSON non standard : {value}")
+
+
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Clé JSON dupliquée.")
+        result[key] = value
+    return result
 
 
 def _clean_text(value: Any, field: str, limit: int) -> str:
@@ -42,7 +51,7 @@ def _user_id(value: Any) -> str:
 
 
 def _positive_id(value: Any, field: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value < 2**63:
         raise ValueError(f"{field} invalide.")
     return value
 
@@ -61,13 +70,10 @@ def suggest_personal_learning_goals(
     """Derive measurable goal proposals without writing any database row."""
     user_id = _user_id(user_id)
     limit = _limit(limit, MAX_GOALS)
-    agenda = suggest_supervised_learning_agenda(db, user_id, limit=limit)
-    existing = db.execute(
-        "SELECT title FROM goals WHERE user_id=? AND status='active' ORDER BY id DESC LIMIT 100",
-        (user_id,),
-    ).fetchall()
-    active_titles = {_normalize(str(row["title"])) for row in existing}
-    proposals: list[dict[str, Any]] = []
+    # Apply the requested budget to distinct suggestions, not the first raw
+    # agenda entries. The agenda has its own bounded ten-topic window.
+    agenda = suggest_supervised_learning_agenda(db, user_id, limit=MAX_GOALS)
+    proposals: dict[str, dict[str, Any]] = {}
 
     for item in agenda.get("agenda", []):
         topic = str(item.get("topic") or "").strip()
@@ -92,9 +98,10 @@ def suggest_personal_learning_goals(
             criterion = "L'observation, ses inconnues et la décision du Créateur sont documentées."
         else:
             continue
-        if _normalize(title) in active_titles:
+        key = _normalize(title)
+        if key in proposals:
             continue
-        proposals.append({
+        proposals[key] = {
             "source_kind": str(kind),
             "source_id": int(item.get("source_id", 0)),
             "topic": topic[:240],
@@ -105,10 +112,27 @@ def suggest_personal_learning_goals(
             "steps": steps,
             "requires_supervisor_approval": True,
             "persisted": False,
-        })
+        }
+
+    # Older active goals must remain visible after weeks of activity. Keyset
+    # pagination bounds each transfer, and only candidate keys stay in memory.
+    cursor = None
+    while proposals:
+        page = db.execute(
+            "SELECT id, title FROM goals WHERE user_id=? AND status='active' "
+            + ("AND id < ? " if cursor is not None else "")
+            + "ORDER BY id DESC LIMIT 200",
+            (user_id, cursor) if cursor is not None else (user_id,),
+        ).fetchall()
+        for row in page:
+            if isinstance(row["title"], str):
+                proposals.pop(_normalize(row["title"]), None)
+        if len(page) < 200:
+            break
+        cursor = page[-1]["id"]
 
     return {
-        "proposals": proposals[:limit],
+        "proposals": list(proposals.values())[:limit],
         "read_only": True,
         "goals_created": 0,
         "user_scoped": True,
@@ -126,20 +150,29 @@ def list_personal_learning_goals(
            FROM goals WHERE user_id=? ORDER BY id DESC LIMIT ?""",
         (user_id, limit),
     ).fetchall()
-    goals: list[dict[str, Any]] = []
-    for row in rows:
-        goal = dict(row)
+    goals = [dict(row) for row in rows]
+    if goals:
+        by_id = {goal["id"]: goal for goal in goals}
+        for goal in goals:
+            goal["steps"] = []
+            goal["progress"] = float(goal.get("progress") or 0.0)
+        placeholders = ",".join("?" for _ in goals)
         steps = db.execute(
-            """SELECT id, description, status, evidence, updated_at
-               FROM goal_steps WHERE goal_id=? ORDER BY id ASC""",
-            (goal["id"],),
+            f"""SELECT s.goal_id, s.id, s.description, s.status, s.evidence, s.updated_at
+                FROM goal_steps s JOIN goals g ON g.id=s.goal_id
+                WHERE g.user_id=? AND s.goal_id IN ({placeholders}) ORDER BY s.id""",
+            (user_id, *by_id),
         ).fetchall()
-        goal["steps"] = [dict(step) for step in steps]
-        goal["progress"] = float(goal.get("progress") or 0.0)
-        goal["skill_assessments"] = list_goal_skill_assessments(
-            db, user_id, int(goal["id"])
-        )
-        goals.append(goal)
+        completed = set()
+        for row in steps:
+            step = dict(row)
+            goal_id = step.pop("goal_id")
+            by_id[goal_id]["steps"].append(step)
+            if _completed_with_evidence(step):
+                completed.add((goal_id, step["id"]))
+        linked = _assessments_by_goal(db, user_id, completed)
+        for goal in goals:
+            goal["skill_assessments"] = linked.get(goal["id"], [])
     return {"goals": goals, "user_scoped": True, "read_only": True}
 
 
@@ -158,53 +191,52 @@ def record_personal_goal_step(
     if not isinstance(completed, bool):
         raise ValueError("completed doit être un booléen.")
     evidence = _clean_text(evidence, "Preuve", MAX_EVIDENCE)
-    row = db.execute(
-        """SELECT s.id, s.goal_id FROM goal_steps s
-           JOIN goals g ON g.id=s.goal_id
-           WHERE s.id=? AND s.goal_id=? AND g.user_id=?""",
-        (step_id, goal_id, user_id),
-    ).fetchone()
-    if row is None:
-        raise ValueError("Étape introuvable pour cet utilisateur.")
     status = "completed" if completed else "pending"
-    savepoint = f"personal_goal_step_{uuid.uuid4().hex}"
-    db.execute(f"SAVEPOINT {savepoint}")
-    try:
-        db.execute(
+    with learning_transaction(db):
+        changed = db.execute(
             """UPDATE goal_steps SET status=?, evidence=?, updated_at=CURRENT_TIMESTAMP
-               WHERE id=? AND goal_id=?""",
-            (status, evidence, step_id, goal_id),
+               WHERE id=? AND goal_id=?
+                 AND EXISTS (SELECT 1 FROM goals WHERE id=? AND user_id=?)""",
+            (status, evidence, step_id, goal_id, goal_id, user_id),
         )
-        stats = db.execute(
-            """SELECT COUNT(*) AS total,
-                      SUM(CASE WHEN status='completed' AND length(trim(evidence))>0
-                               THEN 1 ELSE 0 END) AS done
-               FROM goal_steps WHERE goal_id=?""",
-            (goal_id,),
-        ).fetchone()
-        total = int(stats["total"] or 0)
-        done = int(stats["done"] or 0)
-        progress = 100.0 * done / total if total else 0.0
-        goal_status = "completed" if total > 0 and done == total else "active"
-        db.execute(
-            """UPDATE goals SET progress=?, status=?, updated_at=CURRENT_TIMESTAMP
-               WHERE id=? AND user_id=?""",
-            (progress, goal_status, goal_id, user_id),
-        )
-        db.execute(f"RELEASE SAVEPOINT {savepoint}")
-    except Exception:
-        db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
-        db.execute(f"RELEASE SAVEPOINT {savepoint}")
-        raise
-    db.commit()
+        if changed.rowcount != 1:
+            raise ValueError("Étape introuvable pour cet utilisateur.")
+        result = _refresh_goal_progress(db, user_id, goal_id)
     return {
         "goal_id": goal_id,
         "step_id": step_id,
         "step_status": status,
-        "progress": progress,
-        "goal_status": goal_status,
+        "progress": result["progress"],
+        "goal_status": result["status"],
         "evidence_recorded": True,
     }
+
+
+def update_goal_progress(db: sqlite3.Connection, user_id: str, goal_id: int) -> dict[str, Any]:
+    user_id = _user_id(user_id)
+    goal_id = _positive_id(goal_id, "Identifiant d’objectif")
+    with learning_transaction(db):
+        return _refresh_goal_progress(db, user_id, goal_id)
+
+
+def _refresh_goal_progress(db: sqlite3.Connection, user_id: str, goal_id: int) -> dict[str, Any]:
+    """Both progress routes use the same evidence rules as assessment retrieval."""
+    steps = db.execute(
+        """SELECT s.status, s.evidence FROM goal_steps s
+           JOIN goals g ON g.id=s.goal_id WHERE g.user_id=? AND s.goal_id=?""",
+        (user_id, goal_id),
+    ).fetchall()
+    done = sum(_completed_with_evidence(step) for step in steps)
+    progress = 100.0 * done / len(steps) if steps else 0.0
+    status = "completed" if steps and done == len(steps) else "active"
+    changed = db.execute(
+        """UPDATE goals SET progress=?, status=?, updated_at=CURRENT_TIMESTAMP
+           WHERE id=? AND user_id=?""",
+        (progress, status, goal_id, user_id),
+    )
+    if changed.rowcount != 1:
+        raise ValueError("Objectif introuvable ou non modifiable pour cet utilisateur.")
+    return {"goal_id": goal_id, "progress": progress, "status": status}
 
 
 def list_goal_skill_assessments(
@@ -219,18 +251,56 @@ def list_goal_skill_assessments(
     ).fetchone()
     if owner is None:
         raise ValueError("Objectif introuvable pour cet utilisateur.")
+    steps = db.execute(
+        """SELECT s.id, s.status, s.evidence FROM goal_steps s
+           JOIN goals g ON g.id=s.goal_id WHERE g.user_id=? AND s.goal_id=?""",
+        (user_id, goal_id),
+    ).fetchall()
+    completed = {(goal_id, row["id"]) for row in steps if _completed_with_evidence(row)}
+    return _assessments_by_goal(db, user_id, completed).get(goal_id, [])
+
+
+def _completed_with_evidence(step: Any) -> bool:
+    return (
+        step["status"] == "completed" and isinstance(step["evidence"], str)
+        and bool(step["evidence"].strip())
+    )
+
+
+def _assessment_rows(db: sqlite3.Connection, user_id: str):
+    """Scan once in absolute date order, including ties across page boundaries."""
+    before = None
+    while True:
+        bound = " AND (julianday(tested_at), id) < (?, ?)" if before else ""
+        rows = db.execute(
+            """SELECT id, test_name, passed, score, tested_at, details, julianday(tested_at) AS instant
+               FROM competency_tests
+               WHERE user_id=? AND passed=1 AND score BETWEEN 70 AND 100
+                 AND typeof(tested_at)='text' AND julianday(tested_at) IS NOT NULL
+                 AND typeof(details)='text' AND length(details) BETWEEN 1 AND ?"""
+            + bound + " ORDER BY julianday(tested_at) DESC, id DESC LIMIT 256",
+            (user_id, MAX_ASSESSMENT_DETAILS_CHARS, *(before or ())),
+        ).fetchall()
+        yield from rows
+        if len(rows) < 256:
+            return
+        before = (rows[-1]["instant"], rows[-1]["id"])
+
+
+def _assessments_by_goal(
+    db: sqlite3.Connection, user_id: str, completed: set[tuple[int, int]]
+) -> dict[int, list[dict[str, Any]]]:
+    """Apply the 100-result bound per goal after verifying the linked evidence."""
+    if not completed:
+        return {}
     exists = db.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='competency_tests'"
     ).fetchone()
     if exists is None:
-        return []
-    rows = db.execute(
-        """SELECT test_name, passed, score, tested_at, details
-           FROM competency_tests WHERE user_id=? ORDER BY COALESCE(julianday(tested_at), -1.0) DESC, id DESC LIMIT 100""",
-        (user_id,),
-    ).fetchall()
-    linked: list[dict[str, Any]] = []
-    for row in rows:
+        return {}
+    remaining = {goal_id for goal_id, _ in completed}
+    linked = {goal_id: [] for goal_id in remaining}
+    for row in _assessment_rows(db, user_id):
         raw_details = row["details"]
         if (
             not isinstance(raw_details, str)
@@ -241,20 +311,20 @@ def list_goal_skill_assessments(
         try:
             details = json.loads(
                 raw_details,
-                parse_constant=_reject_non_json_constant,
+                parse_constant=_reject_non_json_constant, object_pairs_hook=_unique_fields,
             )
             if not isinstance(details, dict):
                 continue
             # Validate nested values as strict JSON as well, including
             # already-decoded non-finite constants and excessive nesting.
-            json.dumps(details, ensure_ascii=False, allow_nan=False)
+            json.dumps(details, ensure_ascii=False, allow_nan=False).encode("utf-8")
         except (TypeError, ValueError, OverflowError, RecursionError):
             continue
         linked_goal_id = details.get("goal_id")
         if (
             isinstance(linked_goal_id, bool)
             or not isinstance(linked_goal_id, int)
-            or linked_goal_id != goal_id
+            or linked_goal_id not in remaining
         ):
             continue
         if details.get("source") != "supervised_assessment" or details.get("supervisor_approved") is not True:
@@ -284,18 +354,12 @@ def list_goal_skill_assessments(
             or goal_step_id < 1
         ):
             continue
-        step = db.execute(
-            """SELECT 1 FROM goal_steps
-               WHERE id=? AND goal_id=? AND status='completed'
-                 AND length(trim(evidence))>0""",
-            (goal_step_id, goal_id),
-        ).fetchone()
-        if step is None:
+        if (linked_goal_id, goal_step_id) not in completed:
             continue
         tested_at = row["tested_at"]
         if not isinstance(tested_at, str) or not tested_at.strip():
             continue
-        linked.append({
+        linked[linked_goal_id].append({
             "test_name": test_name.strip(),
             "passed": True,
             "score": score,
@@ -303,4 +367,8 @@ def list_goal_skill_assessments(
             "goal_step_id": goal_step_id,
             "evidence": raw_evidence.strip()[:500],
         })
+        if len(linked[linked_goal_id]) == 100:
+            remaining.remove(linked_goal_id)
+            if not remaining:
+                break
     return linked

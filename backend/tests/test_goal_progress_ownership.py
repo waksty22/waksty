@@ -114,3 +114,9 @@ def test_memory_request_rejects_coerced_or_invalid_importance(bad_importance):
 def test_memory_request_rejects_coerced_or_invalid_confidence(bad_confidence):
     with pytest.raises(ValidationError):
         server.MemoryRequest(content="Souvenir", confidence=bad_confidence)
+
+
+@pytest.mark.parametrize("evidence", ["\t\n", "\u00a0", b"proof"])
+def test_progress_does_not_count_invalid_step_evidence(goals_db, evidence):
+    goals_db.execute("UPDATE goal_steps SET evidence=? WHERE goal_id=2", (evidence,))
+    assert server.update_goal_progress(goals_db, "creator", 2)["progress"] == 0

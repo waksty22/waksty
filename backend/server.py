@@ -8791,6 +8791,20 @@ async def websocket_endpoint(
         # Neither raw provider diagnostics nor the transcript belong in logs.
         code = exc.rcvd.code if exc.rcvd is not None else 1006
         policy = code == 1008
+        # Classify only known provider diagnostics; never log raw close text.
+        close_reason = str(exc.rcvd.reason if exc.rcvd is not None else "").lower()
+        provider_category = "unknown"
+        for markers, category in (
+            (("resource has been exhausted", "quota", "rate limit"), "quota"),
+            (("denied access", "permission", "not authorized"), "access"),
+            (("not found", "not supported", "unsupported", "invalid argument"), "configuration"),
+            (("unavailable", "overloaded"), "unavailable"),
+            (("internal error",), "internal"),
+        ):
+            if any(marker in close_reason for marker in markers):
+                provider_category = category
+                break
+        log.warning("[GEMINI LIVE] provider_category=%s", provider_category)
         log.warning(
             "[GEMINI LIVE] provider_close=%d elapsed_seconds=%.2f "
             "go_away=%s audio_pending=%s turn_in_progress=%s",

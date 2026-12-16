@@ -1,0 +1,28 @@
+name: Live browser integration regression
+
+on:
+  pull_request:
+    paths:
+      - 'backend/static/**'
+      - 'backend/tests-js/**'
+      - '.github/workflows/live-browser-integration.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser-lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check browser JavaScript syntax
+        run: |
+          node --check backend/static/js/app.js
+          node --check backend/static/js/audio.js
+      - name: Run complete browser regression suite
+        run: node --test backend/tests-js/*.test.mjs

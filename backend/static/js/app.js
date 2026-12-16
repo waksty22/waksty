@@ -18,7 +18,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Synchronisation globale des champs de token (appelée par oninput dans le HTML)
     window.syncTokens = function(source) {
-        const tokenVal = getToken();
+        const ids = { desktop: "token", mobile: "tokenMobile", memory: "tokenMemory" };
+        const tokenVal = document.getElementById(ids[source])?.value?.trim() ?? getToken();
+        // Editing or clearing credentials ends any session started under the old identity.
+        if (liveStarting || liveRecorder || liveSocket) window.stopLive();
+        if (locationStarting || locationSessionId) window.stopLocationTracking(true);
+        if (cameraStarting || mediaStream) window.stopCamera();
         ["token", "tokenMobile", "tokenMemory"].forEach(id => {
             const el = document.getElementById(id);
             if (el && el.value !== tokenVal) {
@@ -862,6 +867,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // ==========================================
     let liveSocket = null;
     let liveRecorder = null;
+    let liveSetup = null;
     let liveSessionRejected = false;
     let liveStartGeneration = 0;
     let liveStarting = false;
@@ -875,9 +881,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const liveStatus = document.getElementById("liveStatus");
 
     window.toggleLive = async function() {
-        if (liveStarting) { stopLive(); return; }
-        if (liveSocket && liveSocket.readyState === WebSocket.OPEN) {
-            stopLive();
+        if (liveStarting || liveRecorder || liveSocket) {
+            window.stopLive();
             return;
         }
 
@@ -955,20 +960,19 @@ document.addEventListener("DOMContentLoaded", () => {
         }, (state, detail) => {
             if (sessionGeneration !== liveStartGeneration) return;
             if (state === "close" || state === "open") sessionReady = false;
+            if (state === "close") interruptAudioPlayback();
             liveRecorder?.handleSocketState?.(state);
             if (state === "open" && liveStatus) liveStatus.textContent = "Chargement de la mémoire de Chappie…";
             if (state === "error") {
                 if (liveStatus) liveStatus.textContent = "Connexion Live impossible : " + (detail?.message || "ticket indisponible");
                 const status = Number(detail?.status);
                 if (status >= 400 && status < 500 && ![408, 425, 429].includes(status)) {
-                    liveSessionRejected = true;
-                    releaseLiveMicrophone();
+                    window.stopLive();
+                    if (liveStatus) liveStatus.textContent = "Accès Live refusé. Vérifie ton jeton.";
                 }
             }
             if (state === "close" && detail?.code === 1008) {
-                liveSessionRejected = true;
-                releaseLiveMicrophone();
-                liveSocket = null;
+                window.stopLive();
                 if (liveStatus) liveStatus.textContent = detail.reason === "gemini_policy"
                     ? "Gemini a interrompu la session (1008). Micro arrêté. Tu peux relancer le mode Live."
                     : "Session refusée ou expirée. Relance le mode Live.";
@@ -976,7 +980,11 @@ document.addEventListener("DOMContentLoaded", () => {
         });
 
         try {
-            const recorder = await initLiveAudioStream(liveSocket, () => sessionReady && sessionGeneration === liveStartGeneration);
+            liveSetup = new AbortController();
+            const recorder = await initLiveAudioStream(
+                liveSocket, () => sessionReady && sessionGeneration === liveStartGeneration, liveSetup.signal
+            );
+            if (sessionGeneration === liveStartGeneration) liveSetup = null;
             if (sessionGeneration !== liveStartGeneration || liveSessionRejected) {
                 if (recorder && typeof recorder.stop === "function") recorder.stop();
                 if (sessionGeneration === liveStartGeneration) liveStarting = false;
@@ -990,18 +998,20 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         } catch (e) {
             if (sessionGeneration !== liveStartGeneration) return;
-            liveStarting = false;
+            window.stopLive();
             console.error("Erreur initialisation micro live :", e);
             if (liveStatus) liveStatus.textContent = "Erreur d'accès au microphone.";
-            if (liveSocket) liveSocket.close();
         }
     };
 
     window.stopLive = function() {
         liveStartGeneration += 1;
+        liveSetup?.abort();
+        liveSetup = null;
         liveStarting = false;
         liveSessionRejected = true;
         releaseLiveMicrophone();
+        interruptAudioPlayback();
 
         if (liveSocket) {
             liveSocket.close();
@@ -1020,24 +1030,42 @@ document.addEventListener("DOMContentLoaded", () => {
     // CAMÉRA / ANALYSE VISION (CORRIGÉ & AJOUTÉ)
     // ==========================================
     let mediaStream = null;
+    let cameraGeneration = 0;
+    let cameraStarting = false;
+    let visionRequest = 0;
 
     window.startCamera = async function() {
+        if (cameraStarting || mediaStream) return;
+        cameraStarting = true;
+        const generation = ++cameraGeneration;
         const videoElement = document.getElementById("camera");
         const visionOut = document.getElementById("visionOut");
         try {
-            mediaStream = await navigator.mediaDevices.getUserMedia({ 
-                video: { facingMode: "user" }, 
-                audio: false 
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: "user" },
+                audio: false
             });
+            if (generation !== cameraGeneration || !videoElement) {
+                stream.getTracks().forEach(track => track.stop());
+                return;
+            }
+            mediaStream = stream;
             videoElement.srcObject = mediaStream;
             if (visionOut) visionOut.textContent = "Caméra active. Prêt pour l'analyse.";
         } catch (err) {
+            if (generation !== cameraGeneration) return;
+            window.stopCamera();
             console.error("Erreur d'accès à la caméra :", err);
             if (visionOut) visionOut.textContent = "Erreur : Permissions refusées ou caméra indisponible.";
+        } finally {
+            if (generation === cameraGeneration) cameraStarting = false;
         }
     };
 
     window.stopCamera = function() {
+        cameraGeneration++;
+        cameraStarting = false;
+        visionRequest++;
         if (mediaStream) {
             mediaStream.getTracks().forEach(track => track.stop());
             mediaStream = null;
@@ -1071,6 +1099,7 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
+        const request = ++visionRequest;
         try {
             const response = await apiCall('/api/vision/analyze', {
                 method: 'POST',
@@ -1085,6 +1114,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     } : {})
                 }
             });
+            if (request !== visionRequest) return;
             if (visionOut) {
                 visionOut.textContent = response.analysis
                     + "\n\nObservation sensorielle enregistrée. "
@@ -1103,6 +1133,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             if (window.loadWorldMap) await window.loadWorldMap();
         } catch (error) {
+            if (request !== visionRequest) return;
             console.error("Erreur analyse vision :", error);
             if (visionOut) visionOut.textContent = "Erreur lors de l'analyse visuelle : " + error.message;
         }
@@ -1749,6 +1780,9 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     // V34 — consent-based location tracking and spatial memory
+    let locationGeneration = 0;
+    let locationStarting = false;
+    let locationHeaders = null;
     let locationWatchId = null;
     let locationSessionId = null;
     let latestLocation = null;
@@ -1872,31 +1906,49 @@ document.addEventListener("DOMContentLoaded", () => {
         } catch (error) { setLocationStatus("Impossible de charger la carte : " + error.message); }
     };
 
+    function endLocationSession(sessionId, headers) {
+        return apiCall("/api/world/location/session/stop", {
+            method: "POST", headers, keepalive: true, body: { session_id: sessionId }
+        });
+    }
+
     window.startLocationTracking = async function() {
         if (!navigator.geolocation) {
             setLocationStatus("La géolocalisation n'est pas disponible sur ce navigateur.");
             return;
         }
-        if (locationWatchId !== null) return;
+        if (locationStarting || locationWatchId !== null) return;
+        const generation = ++locationGeneration;
+        const headers = { Authorization: "Bearer " + getToken() };
+        locationStarting = true;
         try {
             const session = await apiCall("/api/world/location/session", {
-                method: "POST", body: { consented: true, device_label: "Navigateur Chappie" }
+                method: "POST", headers, body: { consented: true, device_label: "Navigateur Chappie" }
             });
-            locationSessionId = session.session.session_id;
+            const sessionId = session.session.session_id;
+            if (generation !== locationGeneration) {
+                await endLocationSession(sessionId, headers);
+                return;
+            }
+            locationHeaders = headers;
+            locationSessionId = sessionId;
+            samplesSinceRefresh = 0;
             setLocationStatus("Session autorisée. Demande de position au navigateur…");
             locationWatchId = navigator.geolocation.watchPosition(async position => {
+                if (generation !== locationGeneration) return;
                 latestLocation = position.coords.accuracy <= 250 ? position.coords : null;
                 try {
                     await apiCall("/api/world/location", {
-                        method: "POST",
+                        method: "POST", headers,
                         body: {
-                            session_id: locationSessionId,
+                            session_id: sessionId,
                             latitude: position.coords.latitude, longitude: position.coords.longitude,
                             accuracy_m: position.coords.accuracy, altitude_m: position.coords.altitude,
                             heading_deg: position.coords.heading, speed_mps: position.coords.speed,
                             recorded_at: new Date(position.timestamp).toISOString()
                         }
                     });
+                    if (generation !== locationGeneration) return;
                     samplesSinceRefresh += 1;
                     setLocationStatus("Localisation active · précision " +
                         Math.round(position.coords.accuracy) + " m. Arrête le suivi à tout moment.");
@@ -1904,35 +1956,45 @@ document.addEventListener("DOMContentLoaded", () => {
                         samplesSinceRefresh = 0;
                         await window.loadWorldMap();
                     }
-                } catch (error) { setLocationStatus("Position non enregistrée : " + error.message); }
+                } catch (error) {
+                    if (generation === locationGeneration) setLocationStatus("Position non enregistrée : " + error.message);
+                }
             }, error => {
+                if (generation !== locationGeneration) return;
                 setLocationStatus("Erreur de localisation : " + error.message + " — fermeture de la session.");
                 window.stopLocationTracking();
             }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
         } catch (error) {
-            locationSessionId = null;
+            if (generation !== locationGeneration) return;
+            if (locationSessionId) window.stopLocationTracking();
             setLocationStatus("Impossible de démarrer la session : " + error.message);
+        } finally {
+            if (generation === locationGeneration) locationStarting = false;
         }
     };
 
-    window.stopLocationTracking = async function() {
+    window.stopLocationTracking = async function(leaving = false) {
+        const generation = ++locationGeneration;
+        locationStarting = false;
         if (locationWatchId !== null) navigator.geolocation.clearWatch(locationWatchId);
         locationWatchId = null;
         const sessionId = locationSessionId;
+        const headers = locationHeaders;
         locationSessionId = null;
+        locationHeaders = null;
         latestLocation = null;
+        setLocationStatus("Suivi arrêté. Aucune position n'est collectée en dehors d'une session active.");
         if (sessionId) {
             try {
-                await apiCall("/api/world/location/session/stop", {
-                    method: "POST", body: { session_id: sessionId }
-                });
+                await endLocationSession(sessionId, headers);
             } catch (error) {
-                setLocationStatus("Suivi arrêté localement. Fermeture serveur à vérifier : " + error.message);
+                if (generation === locationGeneration) {
+                    setLocationStatus("Suivi arrêté localement. Fermeture serveur à vérifier : " + error.message);
+                }
                 return;
             }
         }
-        setLocationStatus("Suivi arrêté. Aucune position n'est collectée en dehors d'une session active.");
-        await window.loadWorldMap();
+        if (!leaving && generation === locationGeneration) await window.loadWorldMap();
     };
 
     window.stopSpeech = function() {
@@ -1945,20 +2007,9 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     window.addEventListener("pagehide", () => {
-        if (locationWatchId !== null && navigator.geolocation) {
-            navigator.geolocation.clearWatch(locationWatchId);
-        }
-        if (locationSessionId) {
-            fetch("/api/world/location/session/stop", {
-                method: "POST",
-                headers: {
-                    "Authorization": "Bearer " + getToken(),
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify({ session_id: locationSessionId }),
-                keepalive: true
-            }).catch(() => {});
-        }
+        window.stopLive();
+        window.stopCamera();
+        window.stopLocationTracking(true);
     });
 
     // Charger automatiquement les états si un token est déjà enregistré au démarrage

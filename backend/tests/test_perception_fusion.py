@@ -474,3 +474,63 @@ def test_temporal_fusion_uses_user_modality_and_time_expression_index(db):
     assert "idx_sensory_user_modality_time" in details
     assert "julianday(created_at)" not in details
     assert "USE TEMP B-TREE FOR ORDER BY" not in details
+
+
+def test_recent_technical_receipts_do_not_hide_same_session_semantic_frame(db):
+    metadata = {"session_id": "session-a"}
+    vision = record_observation(db, "creator", "vision", "Une pomme", "camera", metadata=metadata)
+    for i in range(42):
+        record_observation(db, "creator", "vision", f"Trame {i}",
+                           "live_camera_frame_received_by_server", metadata=metadata)
+    audio = record_observation(db, "creator", "audio", "Pomme", "micro", metadata=metadata)
+    db.execute("UPDATE sensory_observations SET created_at='2026-01-01T10:00:00Z'")
+    db.execute("UPDATE sensory_observations SET created_at='2026-01-01T09:59:59Z' WHERE observation_id=?",
+               (vision["observation_id"],))
+    hits = link_temporally_cooccurring_observation(db, "creator", audio["observation_id"])
+    assert [item["vision_observation_id"] for item in hits] == [vision["observation_id"]]
+
+
+@pytest.mark.parametrize("raw", [
+    '{"session_id":"a","session_id":"b"}',
+    '{"semantic_analysis_performed":0}',
+    '{"semantic_analysis_performed":"false"}',
+    '{"semantic_analysis_performed":false,"semantic_analysis_performed":true}',
+])
+def test_ambiguous_provenance_never_forms_a_candidate(db, raw):
+    audio, _ = make_audio_and_vision(db)
+    db.execute("UPDATE sensory_observations SET metadata_json=?", (raw,))
+    assert link_temporally_cooccurring_observation(db, "creator", audio["observation_id"]) == []
+
+
+def test_native_libsql_pages_past_tied_other_sessions_after_restart(tmp_path):
+    from contextlib import closing
+
+    import libsql
+    from storage.libsql_adapter import adapt_libsql_connection
+
+    path = str(tmp_path / "perception.db")
+    with closing(adapt_libsql_connection(libsql.connect(path))) as connection:
+        init_sensory_tables(connection)
+        init_perception_fusion_tables(connection)
+        vision = record_observation(connection, "creator", "vision", "tasse", "camera",
+                                    metadata={"session_id": "A"})
+        for _ in range(42):
+            record_observation(connection, "creator", "vision", "bol", "camera",
+                               metadata={"session_id": "B"})
+        audio_a, audio_b = [
+            record_observation(connection, "creator", "audio", "mot", "micro",
+                               metadata={"session_id": session})
+            for session in ("A", "B")
+        ]
+        connection.execute("UPDATE sensory_observations SET created_at='2026-01-01T10:00:00Z'")
+        connection.commit()
+
+    with closing(adapt_libsql_connection(libsql.connect(path))) as connection:
+        pair, = link_temporally_cooccurring_observation(
+            connection, "creator", audio_a["observation_id"]
+        )
+        assert pair["vision_observation_id"] == vision["observation_id"]
+        matches = link_temporally_cooccurring_observation(
+            connection, "creator", audio_b["observation_id"]
+        )
+        assert len({match["vision_observation_id"] for match in matches}) == 20

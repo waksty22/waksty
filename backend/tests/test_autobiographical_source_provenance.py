@@ -299,3 +299,35 @@ def test_unicode_whitespace_only_legacy_events_do_not_starve_valid_recall():
     assert [item["source_conversation_id"] for item in listed] == [1]
     assert stats["total_events"] == 1
     db.close()
+
+
+def test_original_actor_wins_over_inverted_event_labels_on_all_recall_paths():
+    from cognition.shared_brain import get_shared_brain_snapshot
+
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.execute("CREATE TABLE conversations(id INTEGER PRIMARY KEY,user_id,role,content,created_at)")
+    init_autobiographical_tables(db)
+    for index, actor, wrong_label in ((1, "user", "chappie_response"), (2, "assistant", "user_statement")):
+        db.execute(
+            "INSERT INTO conversations VALUES (?, 'u', ?, 'Horloge rouge salon', '2026-12-01')",
+            (index, actor),
+        )
+        db.execute(
+            """INSERT INTO autobiographical_events
+               (user_id,source_conversation_id,actor,event_type,content,happened_at,importance,created_at)
+               VALUES ('u', ?, ?, ?, 'Horloge rouge salon', '2026-12-01', 3, '2026-12-01')""",
+            (index, actor, wrong_label),
+        )
+    before = db.total_changes
+    for rows in (
+        list_autobiographical_events(db, "u"),
+        search_autobiographical_events(db, "u", "horloge rouge"),
+        get_shared_brain_snapshot(db, "u", query="horloge rouge")["autobiographical_events"],
+    ):
+        assert {item["actor"]: item["event_type"] for item in rows} == {
+            "user": "user_statement", "assistant": "chappie_response",
+        }
+    assert find_related_autobiographical_events(db, "u", 1)[0]["event_type"] == "chappie_response"
+    assert db.total_changes == before
+    db.close()

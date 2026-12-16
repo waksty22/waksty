@@ -14,6 +14,9 @@ import unicodedata
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
+from cognition.skill_evidence import assessment_status, decode_assessment_details
+from memory.autobiographical import _source_provenance_filter, episode_view
+
 SNAPSHOT_VERSION = "35.0"
 DEFAULT_LIMIT = 8
 MAX_LIMIT = 30
@@ -79,8 +82,13 @@ _RANK_COLUMNS = {
 
 
 def _decode_json_fields(item: dict[str, Any]) -> dict[str, Any]:
+    if "state_json" in item:
+        from cognition.development import decode_affective_state
+
+        item["state"] = decode_affective_state(item.pop("state_json"))
+        item["state_valid"] = item["state"] is not None
     for key in ("metadata_json", "properties_json", "options_json",
-                "evidence_json", "state_json", "tags", "details", "findings",
+                "evidence_json", "tags", "details", "findings",
                 "recommendations"):
         if key not in item or not isinstance(item[key], str):
             continue
@@ -165,6 +173,14 @@ def _accent_glob_patterns(
     )
 
 
+def _place_filter(db: sqlite3.Connection, columns: set[str] | None = None) -> str:
+    from world.spatial_memory import visible_place_sql
+
+    if columns is None:
+        columns = {row[1].lower() for row in db.execute("PRAGMA table_info(place_memories)").fetchall()}
+    return visible_place_sql(columns)
+
+
 def _rows(
     db: sqlite3.Connection,
     table: str,
@@ -172,6 +188,8 @@ def _rows(
     user_id: str,
     limit: int,
     query: str = "",
+    *,
+    place_columns: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     try:
         autobiographical_columns = (
@@ -186,6 +204,10 @@ def _rows(
             "AND actor IN ('user', 'assistant') "
             if "actor" in autobiographical_columns else ""
         )
+        if {"actor", "source_conversation_id"} <= autobiographical_columns:
+            # Filter before ranking: an edited or foreign source must never
+            # displace a grounded episode in either Chat or Live.
+            source_conversation_filter += _source_provenance_filter(db)
         # Query-aware retrieval keeps old words AND their linked visual
         # evidence in the same bounded snapshot consumed by Chat and Live.
         query_terms = _query_terms(query) if table in {
@@ -339,11 +361,7 @@ def _rows(
                 )
                 rows = db.execute(
                     f"SELECT * FROM {table} WHERE user_id=? "
-                    "AND (place_memories.session_id IS NULL OR EXISTS ("
-                    "SELECT 1 FROM spatial_sessions AS consent_session "
-                    "WHERE consent_session.session_id=place_memories.session_id "
-                    "AND consent_session.user_id=place_memories.user_id "
-                    "AND consent_session.consented=1)) "
+                    f"AND {_place_filter(db, place_columns)} "
                     f"ORDER BY CASE WHEN ({match}) THEN 0 ELSE 1 END, "
                     f"{order_by} LIMIT ?",
                     (user_id, *parameters, limit),
@@ -396,18 +414,26 @@ def _rows(
                 ).fetchall()
             elif table in _SEARCH_COLUMNS:
                 searchable_columns = _SEARCH_COLUMNS[table]
-                match = " OR ".join(
+                matches = [
                     "(" + " OR ".join(
                         f"LOWER(CAST({column} AS TEXT)) GLOB ?" for column in searchable_columns
                     ) + ")"
                     for _ in query_terms
-                )
+                ]
+                if table == "decision_journal":
+                    # Count each term once, even if repeated across fields.
+                    # Recent decisions about the same broad topic must not
+                    # crowd out a more specific outcome from an older turn.
+                    rank = " + ".join(f"CASE WHEN {term} THEN 1 ELSE 0 END" for term in matches)
+                    ranking = f"({rank}) DESC"
+                else:
+                    ranking = "CASE WHEN (" + " OR ".join(matches) + ") THEN 0 ELSE 1 END"
                 parameters = tuple(
                     pattern for pattern in contains_patterns for _column in searchable_columns
                 )
                 rows = db.execute(
                     f"SELECT * FROM {table} WHERE user_id=? "
-                    f"ORDER BY CASE WHEN ({match}) THEN 0 ELSE 1 END, "
+                    f"ORDER BY {ranking}, "
                     f"{order_by} LIMIT ?",
                     (user_id, *parameters, limit),
                 ).fetchall()
@@ -433,11 +459,7 @@ def _rows(
         elif table == "place_memories":
             rows = db.execute(
                 "SELECT place_memories.* FROM place_memories "
-                "WHERE place_memories.user_id=? AND (place_memories.session_id IS NULL OR EXISTS ("
-                "SELECT 1 FROM spatial_sessions AS consent_session "
-                "WHERE consent_session.session_id=place_memories.session_id "
-                "AND consent_session.user_id=place_memories.user_id "
-                "AND consent_session.consented=1)) "
+                f"WHERE place_memories.user_id=? AND {_place_filter(db, place_columns)} "
                 f"ORDER BY {order_by} LIMIT ?",
                 (user_id, limit),
             ).fetchall()
@@ -522,9 +544,21 @@ def _rows(
             return []
         else:
             raise
+    if table == "decision_journal":
+        from cognition.development import decision_view
+
+        return [decision_view(row) for row in rows]
     decoded_rows: list[dict[str, Any]] = []
     for raw_row in rows:
-        item = _decode_json_fields(dict(raw_row))
+        item = episode_view(raw_row) if table == "autobiographical_events" else dict(raw_row)
+        if table == "competency_tests":
+            # Never pass through permissive JSON decoding before checking the proof.
+            item["details"] = decode_assessment_details(item.get("details"))
+            item["assessment_status"] = assessment_status(
+                item["details"], item.get("passed"), item.get("score")
+            )
+        else:
+            item = _decode_json_fields(item)
         if table == "memories_v19":
             # Legacy fallback schemas may omit newer provenance columns, but
             # present fields must still have trustworthy primitive types.
@@ -562,6 +596,12 @@ def _rows(
             )
             if not timestamps_valid:
                 continue
+        if table == "preference_evidence":
+            from cognition.development import valid_preference
+
+            if not valid_preference(item):
+                # Preserve scoped IDs for diagnostics, never surface unverified text.
+                item = {"id": item.get("id"), "user_id": user_id, "evidence_valid": False}
         decoded_rows.append(item)
     return decoded_rows
 
@@ -579,11 +619,8 @@ def _count(db: sqlite3.Connection, table: str, user_id: str) -> int:
             )
         elif table == "place_memories":
             query = (
-                "SELECT COUNT(*) FROM place_memories AS place WHERE place.user_id=? "
-                "AND (place.session_id IS NULL OR EXISTS ("
-                "SELECT 1 FROM spatial_sessions AS consent_session "
-                "WHERE consent_session.session_id=place.session_id "
-                "AND consent_session.user_id=place.user_id AND consent_session.consented=1))"
+                "SELECT COUNT(*) FROM place_memories WHERE user_id=? "
+                f"AND {_place_filter(db)}"
             )
         else:
             query = f"SELECT COUNT(*) FROM {table} WHERE user_id=?"
@@ -610,7 +647,7 @@ def _count(db: sqlite3.Connection, table: str, user_id: str) -> int:
 
 def _counts(
     db: sqlite3.Connection, user_id: str, *, empty_modules: set[str] | None = None,
-    ranked: bool = False,
+    ranked: bool = False, place_columns: set[str] | None = None,
 ) -> dict[str, int]:
     """Read all per-module totals with one schema lookup and one shallow aggregate query.
 
@@ -622,13 +659,21 @@ def _counts(
     table_names = {table for table, _order_by in TABLES.values()}
     # Include the legacy fallback table even though it is not a primary TABLES entry.
     table_names.add("memories")
-    existing = {
-        row[0] for row in db.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' "
-            "AND name IN (" + ",".join("?" for _ in table_names) + ")",
-            tuple(sorted(table_names)),
-        ).fetchall()
-    }
+    # Resolve optional GPS columns in the existing schema round trip.
+    # Visual-only databases can omit both, or carry a partial legacy schema.
+    existing = set()
+    if place_columns is None:
+        place_columns = set()
+    for name, column in db.execute(
+        "SELECT t.name, lower(p.name) FROM sqlite_master AS t "
+        "LEFT JOIN pragma_table_info('place_memories') AS p "
+        "ON t.name='place_memories' AND lower(p.name) IN ('latitude','longitude') "
+        "WHERE t.type='table' AND t.name IN (" + ",".join("?" for _ in table_names) + ")",
+        tuple(sorted(table_names)),
+    ).fetchall():
+        existing.add(name)
+        if column:
+            place_columns.add(column)
 
     aggregate_queries: list[str] = []
     ordinary_modules: set[str] = set()
@@ -653,13 +698,7 @@ def _counts(
             )
             effective_table = "spatial_visits AS visit"
         elif table == "place_memories":
-            predicate = (
-                "place.user_id=? AND (place.session_id IS NULL OR EXISTS ("
-                "SELECT 1 FROM spatial_sessions AS consent_session "
-                "WHERE consent_session.session_id=place.session_id "
-                "AND consent_session.user_id=place.user_id AND consent_session.consented=1))"
-            )
-            effective_table = "place_memories AS place"
+            predicate = f"user_id=? AND {_place_filter(db, place_columns)}"
         else:
             predicate = "user_id=?"
 
@@ -759,15 +798,17 @@ def get_shared_brain_snapshot(
     with _consistent_read_snapshot(db):
         # Only skip reads proved empty and schema-checked in this transaction.
         empty_modules: set[str] = set()
+        place_columns: set[str] = set()
         totals = _counts(
-            db, user_id, empty_modules=empty_modules, ranked=bool(_query_terms(query))
+            db, user_id, empty_modules=empty_modules, ranked=bool(_query_terms(query)),
+            place_columns=place_columns,
         )
         for key, (table, order_by) in TABLES.items():
             if key in empty_modules:
                 data[key] = []
                 continue
             data[key] = _rows(
-                db, table, order_by, user_id, limit,
+                db, table, order_by, user_id, limit, place_columns=place_columns,
                 query=query if key in {
                     "vocabulary", "word_visual_associations", "sensory_observations",
                     "perception_fusions", "world_entities", "world_relations",
@@ -870,7 +911,7 @@ def format_shared_brain_context(snapshot: dict[str, Any]) -> str:
         ("autobiographical_events", "ÉPISODES AUTOBIOGRAPHIQUES SOURCÉS"),
         ("memories", "SOUVENIRS ÉPISODIQUES — conserver source/confiance"),
         ("skills", "COMPÉTENCES ENREGISTRÉES — les XP hérités ne valident pas une maîtrise"),
-        ("competency_tests", "ÉVALUATIONS DE COMPÉTENCES — progression avec preuve supervisée"),
+        ("competency_tests", "ÉVALUATIONS DE COMPÉTENCES — seul supervised_skill_validated atteste une réussite supervisée"),
         ("decision_journal", "DÉCISIONS ET RÉSULTATS"),
         ("metacognitive_reviews", "AUTO-ÉVALUATIONS — recommandations hypothétiques, jamais des preuves de justesse"),
         ("preference_evidence", "PRÉFÉRENCES EXPLICITEMENT DOCUMENTÉES"),
@@ -895,6 +936,10 @@ def format_shared_brain_context(snapshot: dict[str, Any]) -> str:
         encoded_rows: list[str] = []
         omitted_count = 0
         for index, row in enumerate(rows):
+            if key == "preference_evidence" and row.get("evidence_valid") is False:
+                continue
+            if key == "affective_history" and row.get("state_valid") is False:
+                continue
             try:
                 encoded = json.dumps(
                     row, ensure_ascii=False, allow_nan=False, default=str

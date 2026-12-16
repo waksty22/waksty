@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import math
 from datetime import datetime, timezone
 from typing import Any
 
@@ -10,6 +9,7 @@ from cognition.catalog import COGNITIVE_CATALOG
 
 MIN_EVIDENCE_LENGTH = 20
 MAX_EVIDENCE_LENGTH = 2000
+MAX_ASSESSMENT_DETAILS_CHARS = 32_000
 
 
 def _timestamp_instant(value: str) -> datetime | None:
@@ -34,19 +34,48 @@ def _reject_non_json_constant(value: str) -> None:
     raise ValueError(f"Constante JSON non standard : {value}")
 
 
-def _assessment_details(value: Any) -> dict[str, Any] | None:
-    """Return only strict, finite, reasonably nested JSON object details."""
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("Duplicate assessment field.")
+        obj[key] = value
+    return obj
+
+
+def decode_assessment_details(value: Any) -> dict[str, Any] | None:
+    """Reject ambiguous evidence before JSON decoding can discard duplicate keys."""
     try:
         if isinstance(value, str):
-            value = json.loads(value, parse_constant=_reject_non_json_constant)
+            if len(value) > MAX_ASSESSMENT_DETAILS_CHARS:
+                return None
+            value = json.loads(value, parse_constant=_reject_non_json_constant,
+                               object_pairs_hook=_unique_fields)
         if not isinstance(value, dict):
             return None
-        # Validate already-decoded dictionaries too: Python permits NaN and
-        # Infinity even though they are not valid JSON values.
-        json.dumps(value, ensure_ascii=False, allow_nan=False)
+        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        if len(encoded) > MAX_ASSESSMENT_DETAILS_CHARS:
+            return None
+        encoded.encode("utf-8")
     except (TypeError, ValueError, OverflowError, RecursionError):
         return None
     return value
+
+
+def assessment_status(details: Any, passed: Any, score: Any) -> str:
+    """One evidence threshold for recall, Chat/Live context and skill progression."""
+    if (not isinstance(details, dict) or details.get("source") != "supervised_assessment"
+            or details.get("supervisor_approved") is not True):
+        return "assessment_provenance_unconfirmed"
+    evidence = details.get("evidence")
+    if (
+        type(passed) is int and passed == 1
+        and type(score) in (float, int) and 70 <= score <= 100
+        and isinstance(evidence, str)
+        and MIN_EVIDENCE_LENGTH <= len(evidence.strip()) <= MAX_EVIDENCE_LENGTH
+    ):
+        return "supervised_skill_validated"
+    return "supervised_assessment_not_validated"
 
 
 def build_validated_skill_data(
@@ -77,23 +106,10 @@ def build_validated_skill_data(
         if not isinstance(system_info, dict):
             continue
 
-        details = _assessment_details(row.get("details", {}))
-        if not isinstance(details, dict):
+        details = decode_assessment_details(row.get("details"))
+        if assessment_status(details, row.get("passed"), row.get("score")) != "supervised_skill_validated":
             continue
-
-        raw_score = row.get("score")
-        if isinstance(raw_score, bool) or not isinstance(raw_score, (int, float)):
-            continue
-        try:
-            score = float(raw_score)
-        except (OverflowError, TypeError, ValueError):
-            continue
-        if not math.isfinite(score) or not 70 <= score <= 100:
-            continue
-
-        passed = row.get("passed")
-        if isinstance(passed, bool) or not isinstance(passed, int) or passed != 1:
-            continue
+        score = float(row["score"])
 
         branches = system_info.get("sub_branches", {})
         if not isinstance(branches, dict) or branch_key not in branches:
@@ -102,21 +118,7 @@ def build_validated_skill_data(
         if not isinstance(branch_info, dict):
             continue
 
-        evidence_value = details.get("evidence")
-        if not isinstance(evidence_value, str):
-            continue
-        evidence = evidence_value.strip()
-        if not MIN_EVIDENCE_LENGTH <= len(evidence) <= MAX_EVIDENCE_LENGTH:
-            continue
-        # Ignore superficial case/whitespace differences when identifying
-        # a repeated proof; retain the original text only for validation.
-        evidence_key = normalize_evidence_text(evidence)
-        if (
-            details.get("supervisor_approved") is not True
-            or details.get("source") != "supervised_assessment"
-        ):
-            continue
-
+        evidence_key = normalize_evidence_text(details["evidence"])
         tested_at = row.get("tested_at", "")
         if not isinstance(tested_at, str):
             continue

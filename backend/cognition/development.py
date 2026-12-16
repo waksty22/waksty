@@ -86,25 +86,64 @@ def init_development_tables(db) -> None:
     """)
 
 
+_AFFECT_FIELDS = frozenset({"joy", "fear", "curiosity", "frustration", "sadness", "energy"})
+
+
+def _valid_affect(state: Any) -> bool:
+    return (
+        isinstance(state, dict) and bool(state) and state.keys() <= _AFFECT_FIELDS
+        and all(type(value) in (int, float) and 0 <= value <= 100 for value in state.values())
+    )
+
+
+def decode_affective_state(raw: Any) -> dict[str, Any] | None:
+    """Preserve partial legacy observations without inventing missing measurements."""
+    if not isinstance(raw, str) or len(raw) > 4096:
+        return None
+
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("Mesure affective ambiguë")
+        return fields
+
+    try:
+        state = json.loads(raw, object_pairs_hook=unique_fields)
+    except (ValueError, RecursionError):
+        return None
+    return state if _valid_affect(state) else None
+
+
+def _evidence_text(value: Any, limit: int) -> bool:
+    if not isinstance(value, str) or not value.strip() or len(value) > limit or "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
+
+
 def record_affective_snapshot(
     db, user_id: str, emotions: dict[str, Any],
     source: str = "conversation", event_label: str = "interaction",
 ) -> dict[str, Any]:
-    allowed = ("joy", "fear", "curiosity", "frustration", "sadness", "energy")
-    state = {}
-    for key in allowed:
-        try:
-            value = float(emotions.get(key, 0))
-            state[key] = round(max(0.0, min(100.0, value)), 2) if math.isfinite(value) else 0.0
-        except (TypeError, ValueError, OverflowError):
-            state[key] = 0.0
+    if not _evidence_text(user_id, 256) or not isinstance(emotions, dict):
+        raise ValueError("Utilisateur ou état affectif invalide.")
+    if emotions.get("user_id", user_id) != user_id:
+        raise ValueError("L'état affectif appartient à un autre utilisateur.")
+    if not _evidence_text(source, 40) or not _evidence_text(event_label, 120):
+        raise ValueError("Source ou événement affectif invalide.")
+    observed = {key: value for key, value in emotions.items() if key in _AFFECT_FIELDS}
+    if not _valid_affect(observed):
+        raise ValueError("Mesures affectives invalides.")
+    state = {key: round(value, 2) for key, value in observed.items()}
     now = _now()
     cursor = db.execute(
         """INSERT INTO affective_history
         (user_id, source, event_label, state_json, created_at)
         VALUES (?, ?, ?, ?, ?)""",
-        (user_id, _text(source, 40) or "unknown",
-         _text(event_label, 120) or "interaction", _json(state), now),
+        (user_id, source.strip(), event_label.strip(), _json(state), now),
     )
     return {"id": cursor.lastrowid, "state": state, "created_at": now}
 
@@ -119,14 +158,8 @@ def list_affective_history(db, user_id: str, limit: int = 30) -> list[dict[str, 
     result = []
     for row in rows:
         item = dict(row)
-        raw_state = item.pop("state_json")
-        try:
-            parsed_state = json.loads(raw_state)
-        except (ValueError, TypeError):
-            parsed_state = None
-        state_valid = isinstance(parsed_state, dict)
-        item["state"] = parsed_state if state_valid else None
-        item["state_valid"] = state_valid
+        item["state"] = decode_affective_state(item.pop("state_json"))
+        item["state_valid"] = item["state"] is not None
         result.append(item)
     return result
 
@@ -136,16 +169,29 @@ def record_decision(
     chosen_option: str = "", reasons: str = "",
     evidence: list[Any] | None = None, confidence: Any = 0.5,
 ) -> dict[str, Any]:
-    question = _text(question, 2000)
-    if not question:
-        raise ValueError("La question de décision est obligatoire.")
-    if not isinstance(options, list) or not options:
-        raise ValueError("Au moins une option est nécessaire.")
-    clean_options = [_text(option, 500) for option in options[:12]]
-    clean_options = [option for option in clean_options if option]
-    if not clean_options:
-        raise ValueError("Les options ne peuvent pas être vides.")
-    chosen = _text(chosen_option, 500)
+    def text(value: Any, limit: int, *, required: bool = True) -> str:
+        if not isinstance(value, str) or len(value) > limit or (required and not value.strip()):
+            raise ValueError("Texte de décision invalide ou trop long.")
+        value.encode("utf-8")
+        return value.strip()
+
+    question = text(question, 2000)
+    if not isinstance(options, list) or not 1 <= len(options) <= 12:
+        raise ValueError("La décision doit proposer entre 1 et 12 options.")
+    clean_options = [text(option, 500) for option in options]
+    if len(set(clean_options)) != len(clean_options):
+        raise ValueError("Les options doivent être distinctes.")
+    chosen = text(chosen_option, 500, required=False)
+    reasons = text(reasons, 2000, required=False)
+    if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
+        raise ValueError("La confiance doit être un nombre entre 0 et 1.")
+    if evidence is not None and not isinstance(evidence, list):
+        raise ValueError("Les preuves doivent être fournies dans une liste.")
+    try:
+        evidence_json = json.dumps(evidence or [], ensure_ascii=False, allow_nan=False)
+        evidence_json.encode("utf-8")
+    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise ValueError("Preuve de décision JSON invalide.") from exc
     if chosen and chosen not in clean_options:
         raise ValueError("L'option choisie doit figurer parmi les options proposées.")
     now = _now()
@@ -155,14 +201,13 @@ def record_decision(
         (user_id, question, options_json, chosen_option, reasons,
          evidence_json, confidence, status, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (user_id, question, _json(clean_options), chosen, _text(reasons),
-         _json(evidence if isinstance(evidence, list) else []),
-         _confidence(confidence), status, now, now),
+        (user_id, question, _json(clean_options), chosen, reasons,
+         evidence_json, confidence, status, now, now),
     )
     return {
         "id": cursor.lastrowid, "question": question, "options": clean_options,
-        "chosen_option": chosen, "reasons": _text(reasons),
-        "confidence": _confidence(confidence), "status": status,
+        "chosen_option": chosen, "reasons": reasons,
+        "confidence": confidence, "status": status,
         "created_at": now,
     }
 
@@ -171,6 +216,10 @@ def evaluate_decision(
     db, user_id: str, decision_id: int, outcome: str,
     revised_choice: str = "",
 ) -> dict[str, Any]:
+    if type(decision_id) is not int or not 1 <= decision_id < 2**63:
+        raise ValueError("Identifiant de décision invalide.")
+    if not isinstance(outcome, str) or not isinstance(revised_choice, str):
+        raise ValueError("Le résultat et le choix révisé doivent être du texte.")
     row = db.execute(
         "SELECT * FROM decision_journal WHERE id=? AND user_id=?",
         (int(decision_id), user_id),
@@ -182,18 +231,24 @@ def evaluate_decision(
             "Cette décision possède déjà un résultat évalué ; "
             "le résultat initial ne peut pas être écrasé."
         )
-    outcome = _text(outcome, 3000)
+    if len(outcome) > 3000 or len(revised_choice) > 500:
+        raise ValueError("Résultat ou choix révisé trop long.")
+    outcome = outcome.strip()
     if not outcome:
         raise ValueError("Le résultat observé est obligatoire.")
-    choice = _text(revised_choice, 500) or row["chosen_option"]
-    if choice:
-        try:
-            options = json.loads(row["options_json"])
-        except (ValueError, TypeError):
-            options = []
-        if choice not in options:
-            raise ValueError("Le choix révisé doit figurer parmi les options.")
-    status = "revised" if revised_choice else "evaluated"
+    revised_choice = revised_choice.strip()
+    choice = revised_choice or row["chosen_option"]
+    try:
+        options = json.loads(row["options_json"])
+    except (ValueError, TypeError, RecursionError):
+        options = None
+    if not isinstance(options, list) or not options or not all(
+        isinstance(option, str) and option.strip() for option in options
+    ):
+        raise ValueError("Options de décision invalides.")
+    if choice and choice not in options:
+        raise ValueError("Le choix révisé doit figurer parmi les options.")
+    status = "revised" if revised_choice and revised_choice != row["chosen_option"] else "evaluated"
     now = _now()
     cursor = db.execute(
         """UPDATE decision_journal SET outcome=?, chosen_option=?,
@@ -216,20 +271,50 @@ def list_decisions(db, user_id: str, limit: int = 30) -> list[dict[str, Any]]:
         """SELECT * FROM decision_journal WHERE user_id=?
         ORDER BY id DESC LIMIT ?""", (user_id, limit)
     ).fetchall()
-    result = []
-    for row in rows:
-        item = dict(row)
-        for field, target in (("options_json", "options"), ("evidence_json", "evidence")):
-            raw_value = item.pop(field)
-            try:
-                parsed_value = json.loads(raw_value)
-            except (ValueError, TypeError):
-                parsed_value = None
-            value_valid = isinstance(parsed_value, list)
-            item[target] = parsed_value if value_valid else None
-            item[f"{target}_valid"] = value_valid
-        result.append(item)
+    return [decision_view(row) for row in rows]
+
+
+def decision_view(row: Any) -> dict[str, Any]:
+    """Decode decision records identically in the journal and Chat/Live."""
+    def unique_keys(pairs):
+        value = dict(pairs)
+        if len(pairs) != len(value):
+            raise ValueError("Clé JSON ambiguë.")
+        return value
+
+    item = dict(row)
+    for field in ("options", "evidence"):
+        raw = item.pop(field + "_json", None)
+        try:
+            parsed = json.loads(raw, object_pairs_hook=unique_keys)
+            if not isinstance(parsed, list):
+                raise ValueError("Liste attendue.")
+            if field == "options" and not all(isinstance(v, str) and v.strip() for v in parsed):
+                raise ValueError("Option invalide.")
+            json.dumps(parsed, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        except (ValueError, TypeError, RecursionError, OverflowError):
+            parsed = None
+        item[field] = parsed
+        item[field + "_valid"] = parsed is not None
+    if "confidence" in item:
+        confidence = item["confidence"]
+        if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
+            item["confidence"] = None
+    return item
+
+
     return result
+
+
+def valid_preference(item: dict[str, Any]) -> bool:
+    confidence = item.get("confidence")
+    return (
+        _evidence_text(item.get("domain"), 100)
+        and _evidence_text(item.get("preference"), 500)
+        and _evidence_text(item.get("evidence"), 2000)
+        and item.get("basis") in ("explicit_statement", "documented_choice")
+        and type(confidence) in (float, int) and 0 <= confidence <= 1
+    )
 
 
 def record_preference(
@@ -237,19 +322,18 @@ def record_preference(
     evidence: str, basis: str = "explicit_statement",
     confidence: Any = 0.8,
 ) -> dict[str, Any]:
-    domain = _text(domain, 100)
-    preference = _text(preference, 500)
-    evidence = _text(evidence, 2000)
-    if not domain or not preference or not evidence:
-        raise ValueError("Domaine, préférence et preuve sont obligatoires.")
-    if basis not in {"explicit_statement", "documented_choice"}:
-        raise ValueError("La préférence doit provenir d'une déclaration ou d'un choix documenté.")
+    if not _evidence_text(user_id, 256) or not valid_preference({
+        "domain": domain, "preference": preference, "evidence": evidence,
+        "basis": basis, "confidence": confidence,
+    }):
+        raise ValueError("Domaine, préférence, preuve, provenance ou confiance invalide.")
+    domain, preference, evidence = domain.strip(), preference.strip(), evidence.strip()
     now = _now()
     db.execute(
         """INSERT OR IGNORE INTO preference_evidence
         (user_id, domain, preference, evidence, basis, confidence, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (user_id, domain, preference, evidence, basis, _confidence(confidence), now),
+        (user_id, domain, preference, evidence, basis, confidence, now),
     )
     row = db.execute(
         """SELECT id, domain, preference, evidence, basis, confidence, created_at
@@ -257,18 +341,35 @@ def record_preference(
         WHERE user_id=? AND domain=? AND preference=? AND evidence=?""",
         (user_id, domain, preference, evidence),
     ).fetchone()
+    if row is None or row["basis"] != basis or row["confidence"] != confidence:
+        raise ValueError("Cette preuve possède déjà une provenance ou une confiance différente.")
     return dict(row)
 
 
 def list_preferences(db, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
     limit = max(1, min(int(limit), 100))
-    rows = db.execute(
-        """SELECT id, domain, preference, evidence, basis, confidence, created_at
-        FROM preference_evidence WHERE user_id=?
-        ORDER BY domain ASC, id DESC LIMIT ?""",
-        (user_id, limit),
-    ).fetchall()
-    return [dict(row) for row in rows]
+    result = []
+    offset = 0
+    page_size = limit
+    while len(result) < limit:
+        # Keep the normal read to one bounded request. Only page past invalid rows.
+        rows = db.execute(
+            """SELECT id, domain, preference, evidence, basis, confidence, created_at
+            FROM preference_evidence WHERE user_id=?
+            ORDER BY domain ASC, id DESC LIMIT ? OFFSET ?""",
+            (user_id, page_size, offset),
+        ).fetchall()
+        for row in rows:
+            item = dict(row)
+            if valid_preference(item):
+                result.append(item)
+                if len(result) == limit:
+                    return result
+        if len(rows) < page_size:
+            break
+        offset += len(rows)
+        page_size = 100
+    return result
 
 
 def development_statistics(db, user_id: str) -> dict[str, int]:

@@ -262,14 +262,16 @@ def test_startup_recovery_scans_all_pending_jobs_in_bounded_pages(
     monkeypatch.setattr(server, "valid_user", lambda user_id: user_id)
     calls = []
 
-    def complete_page(user_id):
-        calls.append(user_id)
-        return {"pending": 0, "completed": 500 if len(calls) == 1 else 1}
+    finalize = server.finalize_conversation_turn
+
+    def complete_page(user_id, *, pending_job_ids):
+        calls.append((user_id, len(pending_job_ids)))
+        return finalize(user_id, pending_job_ids=pending_job_ids)
 
     monkeypatch.setattr(server, "finalize_conversation_turn", complete_page)
     report = server.recover_pending_conversation_finalizations()
 
-    assert calls == ["creator", "creator"]
+    assert calls == [("creator", 500), ("creator", 1)]
     assert report == {
         "users_checked": 1,
         "jobs_completed": 501,
@@ -593,3 +595,169 @@ def test_simultaneous_conversation_save_failures_leave_no_partial_turns(
     assert conversation_count == 0
     assert journal_count == 0
     assert outbox_count == 0
+
+
+def test_consolidation_keeps_latest_correction_after_saturation_and_restart(tmp_path, monkeypatch):
+    path = tmp_path / "summary.db"
+    _isolate_database(monkeypatch, path)
+    with server.db_connection() as db:
+        db.executemany(
+            "INSERT INTO conversations VALUES (?, 'creator', 'user', ?, '2026-01-01')",
+            [(i, f"ancien {i} " + "x" * 450) for i in range(1, 81)],
+        )
+        db.commit()
+    first = server.consolidate_conversation("creator")
+    assert first["through_id"] == 80
+    assert first["summary"].splitlines()[-1].startswith("Utilisateur : ancien 80 ")
+    with server.db_connection() as db:
+        db.execute("UPDATE conversations SET content='source corrigée' WHERE id=80")
+        db.execute("INSERT INTO conversations VALUES (81, 'other', 'user', 'privé', '2026-01-02')")
+        db.commit()
+    # Four additional turns plus the correction reach the ten-message threshold.
+    for index in range(4):
+        server.save_conversation_turn(
+            "creator", f"Question {index}", f"Réponse {index}", defer_finalization=True,
+        )
+    server.save_conversation_turn(
+        "creator", "Correction : la porte est bleue.", "Je prends note.",
+        source="gemini_live", defer_finalization=True,
+    )
+    server.recover_pending_conversation_finalizations()
+    latest = server.get_latest_summary("creator")
+    assert len(latest) <= 10000 and len(latest.splitlines()) <= 30
+    assert "Utilisateur : source corrigée" in latest.splitlines()
+    assert latest.splitlines()[-2:] == [
+        "Utilisateur : Correction : la porte est bleue.",
+        "Chappie : Je prends note.",
+    ]
+    assert "ancien 80 " not in latest and "privé" not in latest
+    assert server.consolidate_conversation("creator") == {
+        "created": False, "summary": latest, "through_id": 91
+    }
+    with server.db_connection() as db:
+        assert db.execute("SELECT COUNT(*) FROM conversations").fetchone()[0] == 91
+        assert db.execute("SELECT summary FROM conversation_summaries WHERE through_conversation_id=80").fetchone()[0] == first["summary"]
+
+
+def test_recovery_failure_on_one_page_does_not_retry_it_instead_of_next_page(tmp_path, monkeypatch):
+    _isolate_database(monkeypatch, tmp_path / "paging.db")
+    with server.db_connection() as db:
+        for index in range(501):
+            enqueue_conversation_finalization(db, "creator", index + 1)
+        db.execute("""CREATE TRIGGER reject_first_page
+            BEFORE UPDATE OF status ON conversation_finalization_outbox
+            WHEN NEW.id=250 AND NEW.status='completed'
+            BEGIN SELECT RAISE(ABORT, 'first page failed'); END""")
+        db.commit()
+
+    report = server.recover_pending_conversation_finalizations()
+    assert report == {"users_checked": 1, "jobs_completed": 1, "jobs_still_pending": 500}
+    with server.db_connection() as db:
+        jobs = list_pending_conversation_finalizations(db, limit=500)
+        assert [job["id"] for job in jobs] == list(range(1, 501))
+        assert all(job["attempts"] == 1 for job in jobs)
+        db.execute("DROP TRIGGER reject_first_page")
+        db.commit()
+    assert server.recover_pending_conversation_finalizations()["jobs_completed"] == 500
+
+
+def test_consolidation_threshold_ignores_foreign_ids_and_batch_is_owner_scoped(tmp_path, monkeypatch):
+    _isolate_database(monkeypatch, tmp_path / "scoped.db")
+    with server.db_connection() as db:
+        db.execute("INSERT INTO conversations VALUES (10, 'other', 'user', 'privé', '2026-01-01')")
+        db.execute("INSERT INTO conversations VALUES (11, 'creator', 'user', 'bonjour', '2026-01-01')")
+        enqueue_conversation_finalization(db, "creator", 11)
+        enqueue_conversation_finalization(db, "other", 10)
+        db.commit()
+    assert server.finalize_conversation_turn("creator", pending_job_ids=[1, 2])["completed"] == 1
+    assert server.get_latest_summary("creator") == ""
+    with server.db_connection() as db:
+        assert [job["user_id"] for job in list_pending_conversation_finalizations(db)] == ["other"]
+
+
+def test_native_libsql_recovers_multiple_pages_in_one_acknowledgement(tmp_path, monkeypatch):
+    from contextlib import contextmanager, closing
+    import libsql
+    from storage.libsql_adapter import LibSQLConnectionAdapter
+
+    path = tmp_path / "native-outbox.db"
+    _isolate_database(monkeypatch, path)
+    writes = []
+
+    class MeteredAdapter(LibSQLConnectionAdapter):
+        def execute(self, sql, parameters=()):
+            if sql.strip().startswith("UPDATE conversation_finalization_outbox"):
+                writes.append(sql)
+            return super().execute(sql, parameters)
+
+    @contextmanager
+    def connect():
+        with closing(MeteredAdapter(libsql.connect(str(path)))) as db:
+            yield db
+
+    monkeypatch.setattr(server, "db_connection", connect)
+    with connect() as db:
+        for index in range(1, 84):
+            db.execute("INSERT INTO conversations VALUES (?, 'creator', 'user', ?, '2026-01-01')",
+                       (index, f"Note {index}"))
+            enqueue_conversation_finalization(db, "creator", index)
+        db.commit()
+    assert server.recover_pending_conversation_finalizations() == {
+        "users_checked": 1, "jobs_completed": 83, "jobs_still_pending": 0
+    }
+    assert len(writes) == 1
+    assert server.get_latest_summary("creator").splitlines() == [
+        f"Utilisateur : Note {index}" for index in range(54, 84)
+    ]
+    assert server.recover_pending_conversation_finalizations()["jobs_completed"] == 0
+
+
+def test_malformed_pending_page_does_not_block_recovery_or_live_turns(tmp_path, monkeypatch):
+    _isolate_database(monkeypatch, tmp_path / "malformed.db")
+    with server.db_connection() as db:
+        init_conversation_finalization_outbox(db)
+        db.executemany("""INSERT INTO conversation_finalization_outbox
+            (user_id, through_conversation_id, attempts, created_at)
+            VALUES ('creator', ?, 'invalid', '2026-01-01')""", [(n,) for n in range(1, 501)])
+        db.execute("""INSERT INTO conversation_finalization_outbox
+            (user_id, through_conversation_id, attempts, created_at) VALUES
+            ('creator', 'invalid', 0, '2026-01-01'),
+            ('creator', 0.5, 0, '2026-01-01'),
+            ('creator', 501, 9223372036854775807, '2026-01-01'),
+            (CAST(x'FF' AS TEXT), 502, 0, '2026-01-01'),
+            (' creator ', 503, 0, '2026-01-01')""")
+        enqueue_conversation_finalization(db, "creator", 504)
+        db.commit()
+    assert server.finalize_conversation_turn("creator")["completed"] == 1
+    with server.db_connection() as db:
+        enqueue_conversation_finalization(db, "creator", 505)
+        db.commit()
+    report = server.recover_pending_conversation_finalizations()
+    assert report == {"users_checked": 1, "jobs_completed": 1, "jobs_still_pending": 505}
+    with server.db_connection() as db:
+        assert db.execute("""SELECT count(*) FROM conversation_finalization_outbox
+                          WHERE status='pending' AND last_attempt_at=''""").fetchone()[0] == 505
+
+
+def test_recovery_checks_accented_owner_without_accepting_other_users(tmp_path, monkeypatch):
+    _isolate_database(monkeypatch, tmp_path / "owner.db")
+    monkeypatch.setattr(server, "CHAPPIE_OWNER_ID", "créateur")
+    with server.db_connection() as db:
+        enqueue_conversation_finalization(db, "createur", 1)
+        enqueue_conversation_finalization(db, "créateur", 2)
+        db.commit()
+    assert server.recover_pending_conversation_finalizations() == {
+        "users_checked": 2, "jobs_completed": 1, "jobs_still_pending": 1
+    }
+    with server.db_connection() as db:
+        pending, = list_pending_conversation_finalizations(db)
+        assert pending["user_id"] == "createur"
+
+
+def test_reject_out_of_range_cursors_before_binding():
+    with sqlite3.connect(":memory:") as db:
+        for operation in (lambda: enqueue_conversation_finalization(db, "creator", 2**63),
+                          lambda: list_pending_conversation_finalizations(db, after_id=2**63)):
+            with pytest.raises(ValueError):
+                operation()
+        assert db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0

@@ -15,6 +15,7 @@ Fonctionnalités :
 
 from __future__ import annotations
 
+import heapq
 import json
 import logging
 import math
@@ -22,7 +23,7 @@ import re
 import sqlite3
 import unicodedata
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Iterator
 
 
 log = logging.getLogger(__name__)
@@ -548,15 +549,14 @@ def save_episodic_memory(
     }
 
 
+def _memory_tokens(text: str) -> list[str]:
+    folded = unicodedata.normalize("NFKD", text.casefold())
+    folded = "".join(char for char in folded if not unicodedata.combining(char))
+    return re.findall(r"[a-z0-9]{2,}", folded)
+
+
 def _memory_search_terms(query: str) -> list[str]:
     """Return distinct, accent-insensitive terms useful for French memory search."""
-    import re
-    import unicodedata
-
-    normalized = unicodedata.normalize("NFKD", query.casefold())
-    normalized = "".join(
-        char for char in normalized if not unicodedata.combining(char)
-    )
     stop_words = {
         "a", "au", "aux", "avec", "ce", "ces", "dans", "de", "des",
         "du", "elle", "en", "et", "eux", "il", "je", "la", "le",
@@ -567,7 +567,7 @@ def _memory_search_terms(query: str) -> list[str]:
         "vos", "votre", "vous", "the", "and", "for", "with",
     }
     terms: list[str] = []
-    for term in re.findall(r"[a-z0-9]{2,}", normalized):
+    for term in _memory_tokens(query):
         if term not in stop_words and term not in terms:
             terms.append(term)
     return terms[:12]
@@ -596,251 +596,93 @@ def search_episodic_memories(
     query = query.strip()[:MAX_SEARCH_LENGTH]
     limit = _normalize_limit(limit, 1, 30)
 
-    terms = _memory_search_terms(query) if query else []
+    terms = set(_memory_search_terms(query))
+    phrase = _memory_tokens(query)
+    if query and not phrase:
+        return []
     columns = """
         SELECT id, user_id, category, content, importance, source_type,
                confidence, tags, access_count, created_at, updated_at
         FROM memories_v19
-        WHERE user_id = ?
+        WHERE user_id = ? AND typeof(id)='integer' AND id > 0
     """
-    if not terms:
+    if not query:
+        # Apply validity checks before LIMIT so corrupt high-ranked rows
+        # cannot hide the user's intact memories.
         cursor = db.execute(
-            columns + " ORDER BY importance DESC, access_count DESC, COALESCE(julianday(updated_at), -1.0) DESC, id DESC LIMIT ?",
+            columns + """
+            AND typeof(content)='text' AND length(trim(content)) > 0
+            AND typeof(category)='text' AND length(trim(category)) > 0
+            AND source_type IN ('observed', 'taught', 'inferred', 'confirmed')
+            AND typeof(importance)='integer' AND importance BETWEEN 1 AND 5
+            AND typeof(confidence) IN ('integer','real') AND confidence BETWEEN 0 AND 1
+            AND typeof(access_count)='integer' AND access_count >= 0
+            ORDER BY importance DESC, access_count DESC,
+                     COALESCE(julianday(updated_at), -1.0) DESC, id DESC LIMIT ?
+            """,
             (user_id, limit),
         )
-        rows = cursor.fetchall()
+        results = []
+        for raw in cursor.fetchall():
+            item = _row_to_dict(raw, cursor)
+            if _is_valid_search_candidate(item):
+                item["tags"] = _parse_tags(item.get("tags"))
+                item["relevance_score"] = 0.0
+                results.append(item)
     else:
-        # Keep a recent candidate pool for fallback, but scan the user's
-        # complete history in small pages for query matches. Python performs
-        # Unicode accent folding; a deeply nested SQL REPLACE expression is
-        # not portable to libSQL and can overflow its parser.
-        recent_cursor = db.execute(
-            columns + " ORDER BY importance DESC, COALESCE(julianday(updated_at), -1.0) DESC, id DESC LIMIT 2000",
-            (user_id,),
-        )
-        recent_rows = [
-            item
-            for item in (
-                _row_to_dict(row, recent_cursor)
-                for row in recent_cursor.fetchall()
-            )
-            if _is_valid_search_candidate(item)
-        ]
-
-        # Only the best `limit` matching memories can appear in the
-        # final answer. Keep that top-k while paging instead of accumulating
-        # every historical match in RAM.
-        matching_rows: list[dict[str, Any]] = []
-
-        def matching_rank(item: dict[str, Any]) -> tuple[float, int, float, int, float]:
-            try:
-                importance = int(item.get("importance") or 0)
-            except (TypeError, ValueError, OverflowError):
-                importance = 0
-            try:
-                confidence = float(item.get("confidence") or 0.0)
-            except (TypeError, ValueError, OverflowError):
-                confidence = 0.0
-            try:
-                access_count = int(item.get("access_count") or 0)
-            except (TypeError, ValueError, OverflowError):
-                access_count = 0
-            if not math.isfinite(confidence):
-                confidence = 0.0
-            return (
-                float(item.get("relevance_score") or 0.0),
-                importance,
-                confidence,
-                access_count,
-                _timestamp_sort_key(item.get("updated_at")),
-            )
-
-        last_seen_id: int | None = None
-        page_size = 500
-        while True:
-            if last_seen_id is None:
-                page_cursor = db.execute(
-                    columns + " ORDER BY id DESC LIMIT ?",
-                    (user_id, page_size),
-                )
-            else:
-                page_cursor = db.execute(
-                    columns + " AND id < ? ORDER BY id DESC LIMIT ?",
-                    (user_id, last_seen_id, page_size),
-                )
-            page = page_cursor.fetchall()
-            if not page:
-                break
-            for raw_row in page:
-                item = _row_to_dict(raw_row, page_cursor)
-                if not _is_valid_search_candidate(item):
-                    continue
-                content = item["content"]
-                category = item["category"]
-                tags = _parse_tags(item.get("tags"))
-                searchable = " ".join(
-                    [content, category, " ".join(tags)]
-                ).casefold()
-                folded = unicodedata.normalize("NFKD", searchable)
-                folded = "".join(
-                    char for char in folded if not unicodedata.combining(char)
-                )
-                tokens = set(re.findall(r"[a-z0-9]{2,}", folded))
-                matched_terms = set(terms) & tokens
-                if matched_terms:
-                    item["relevance_score"] = round(
-                        len(matched_terms) / max(1, len(terms)) * 10,
-                        3,
+        def matches() -> Iterator[dict[str, Any]]:
+            # A stop-word-only phrase still needs a complete search. Read each
+            # page once and keep only the best matches across the entire scan.
+            page_size = 1000
+            before = None
+            while True:
+                bound = " AND id < ?" if before is not None else ""
+                params = (user_id, before, page_size) if bound else (user_id, page_size)
+                cursor = db.execute(columns + bound + " ORDER BY id DESC LIMIT ?", params)
+                page = cursor.fetchall()
+                for raw in page:
+                    item = _row_to_dict(raw, cursor)
+                    if not _is_valid_search_candidate(item):
+                        continue
+                    item["tags"] = _parse_tags(item.get("tags"))
+                    tokens = _memory_tokens(" ".join([
+                        item["content"], item["category"], *item["tags"],
+                    ]))
+                    matched = len(terms.intersection(tokens))
+                    phrase_match = any(
+                        token == phrase[0] and tokens[i:i + len(phrase)] == phrase
+                        for i, token in enumerate(tokens)
                     )
-                    # A full phrase match receives the same bonus used by
-                    # the final ranking pass.
-                    normalized_phrase = unicodedata.normalize(
-                        "NFKD", query.casefold()
-                    )
-                    normalized_phrase = "".join(
-                        char for char in normalized_phrase
-                        if not unicodedata.combining(char)
-                    )
-                    phrase_tokens = re.findall(r"[a-z0-9]{2,}", normalized_phrase)
-                    token_list = re.findall(r"[a-z0-9]{2,}", folded)
-                    phrase_match = bool(
-                        phrase_tokens
-                        and any(
-                            token_list[index:index + len(phrase_tokens)] == phrase_tokens
-                            for index in range(len(token_list) - len(phrase_tokens) + 1)
-                        )
-                    )
-                    if phrase_match:
+                    if matched or phrase_match:
                         item["relevance_score"] = round(
-                            item["relevance_score"] + 3, 3
+                            matched / max(1, len(terms)) * 10 + (3 if phrase_match else 0), 3
                         )
-                    matching_rows.append(item)
-                    matching_rows.sort(key=matching_rank, reverse=True)
-                    del matching_rows[limit:]
-                    continue
-                # Preserve the existing exact-phrase fallback for queries
-                # whose terms were filtered as stop words.
-                normalized_phrase = unicodedata.normalize(
-                    "NFKD", query.casefold()
-                )
-                normalized_phrase = "".join(
-                    char for char in normalized_phrase
-                    if not unicodedata.combining(char)
-                )
-                phrase_tokens = re.findall(r"[a-z0-9]{2,}", normalized_phrase)
-                token_list = re.findall(r"[a-z0-9]{2,}", folded)
-                if phrase_tokens and any(
-                    token_list[index:index + len(phrase_tokens)] == phrase_tokens
-                    for index in range(len(token_list) - len(phrase_tokens) + 1)
-                ):
-                    matching_rows.append(item)
-            # Keyset pagination avoids increasingly expensive OFFSET scans
-            # and remains stable if newer memories are inserted mid-search.
-            last_seen_id = int(_row_to_dict(page[-1], page_cursor)["id"])
+                        yield item
+                if len(page) < page_size:
+                    return
+                before = _row_to_dict(page[-1], cursor)["id"]
 
-        # Historical matches take priority, then recent memories are retained
-        # as fallback. IDs ensure a record is never ranked twice.
-        merged_rows: dict[int, dict[str, Any]] = {}
-        for item in matching_rows:
-            row_id = item.get("id")
-            if isinstance(row_id, int) and not isinstance(row_id, bool):
-                merged_rows[row_id] = item
-        for item in recent_rows:
-            row_id = item.get("id")
-            if isinstance(row_id, int) and not isinstance(row_id, bool):
-                merged_rows.setdefault(row_id, item)
-        rows = list(merged_rows.values())
-        cursor = recent_cursor
-
-    results: list[dict[str, Any]] = []
-    normalized_query = query.casefold()
-    for row in rows:
-        item = _row_to_dict(row, cursor)
-        # Defensive read boundary: damaged rows must not crash ranking or
-        # leak coerced values into the shared cognitive context.
-        if not isinstance(item.get("id"), int) or isinstance(item.get("id"), bool):
-            continue
-        if not isinstance(item.get("content"), str) or not isinstance(item.get("category"), str):
-            continue
-        source_type = item.get("source_type")
-        if not isinstance(source_type, str) or source_type not in VALID_SOURCE_TYPES:
-            continue
-        if not isinstance(item.get("importance"), int) or isinstance(item.get("importance"), bool):
-            continue
-        raw_confidence = item.get("confidence")
-        if isinstance(raw_confidence, bool) or not isinstance(raw_confidence, (int, float)):
-            continue
-        try:
-            confidence_value = float(raw_confidence)
-        except (OverflowError, TypeError, ValueError):
-            continue
-        if not math.isfinite(confidence_value) or not 0.0 <= confidence_value <= 1.0:
-            continue
-        if not isinstance(item.get("access_count"), int) or isinstance(item.get("access_count"), bool):
-            continue
-        item["tags"] = _parse_tags(item.get("tags"))
-
-        searchable = " ".join([
-            str(item.get("content") or ""),
-            str(item.get("category") or ""),
-            " ".join(str(tag) for tag in item["tags"]),
-        ]).casefold()
-        searchable_folded = unicodedata.normalize("NFKD", searchable)
-        searchable_folded = "".join(
-            char for char in searchable_folded
-            if not unicodedata.combining(char)
-        )
-        searchable_tokens = re.findall(r"[a-z0-9]{2,}", searchable_folded)
-        searchable_token_set = set(searchable_tokens)
-        matched = sum(1 for term in terms if term in searchable_token_set)
-
-        normalized_query_folded = unicodedata.normalize("NFKD", normalized_query)
-        normalized_query_folded = "".join(
-            char for char in normalized_query_folded
-            if not unicodedata.combining(char)
-        )
-        query_tokens = re.findall(r"[a-z0-9]{2,}", normalized_query_folded)
-        phrase_match = bool(
-            query_tokens
-            and any(
-                searchable_tokens[index:index + len(query_tokens)] == query_tokens
-                for index in range(len(searchable_tokens) - len(query_tokens) + 1)
-            )
-        )
-        if query and matched == 0 and not phrase_match:
-            continue
-        # Relevance is lexical evidence, not a claim that the memory is true.
-        item["relevance_score"] = round(
-            (matched / max(1, len(terms))) * 10
-            + (3 if phrase_match else 0),
-            3,
-        )
-        results.append(item)
-
-    if query:
-        results.sort(
-            key=lambda item: (
-                item["relevance_score"],
-                int(item.get("importance") or 0),
-                float(item.get("confidence") or 0),
-                int(item.get("access_count") or 0),
-                _timestamp_sort_key(item.get("updated_at")),
+        results = heapq.nlargest(
+            limit, matches(), key=lambda item: (
+                item["relevance_score"], item["importance"], item["confidence"],
+                item["access_count"], _timestamp_sort_key(item.get("updated_at")),
+                item["id"],
             ),
-            reverse=True,
         )
-    results = results[:limit]
 
     if results:
-        db.executemany(
-            """
+        # One statement for the entire bounded page, only after all reads succeed.
+        placeholders = ",".join("?" for _ in results)
+        db.execute(
+            f"""
             UPDATE memories_v19
             SET access_count = access_count + 1
-            WHERE user_id = ? AND id = ?
+            WHERE user_id = ? AND id IN ({placeholders})
               AND typeof(access_count) = 'integer'
               AND access_count >= 0
               AND access_count < 9223372036854775807
             """,
-            [(user_id, int(item["id"])) for item in results],
+            (user_id, *(item["id"] for item in results)),
         )
 
     return results

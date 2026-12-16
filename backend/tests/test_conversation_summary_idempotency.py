@@ -110,17 +110,12 @@ class _StaleConsolidationSnapshotConnection(_StaleSummaryReadConnection):
     """Simulate a worker holding an older conversation and summary snapshot."""
 
     def execute(self, sql, params=()):
-        if "SELECT COALESCE(MAX(id),0) AS max_id" in sql:
-            return _StaleSummaryCursorWithValue(10)
+        if "WITH pending AS" in sql:
+            # The stale snapshot only sees source IDs 1–10. A concurrent
+            # writer has already persisted the summary through ID 12.
+            assert "LIMIT 80" in sql
+            sql = sql.replace("LIMIT 80", "LIMIT 10")
         return super().execute(sql, params)
-
-
-class _StaleSummaryCursorWithValue:
-    def __init__(self, value):
-        self.value = value
-
-    def fetchone(self):
-        return {"max_id": self.value}
 
 
 def test_stale_worker_cannot_insert_summary_behind_newer_cursor(monkeypatch):

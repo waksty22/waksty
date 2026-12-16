@@ -15,6 +15,30 @@ from datetime import datetime, timezone
 from typing import Any
 
 
+def visible_place_sql(columns: set[str] | None = None) -> str:
+    """Require the original owner's consent for any session or GPS data.
+
+    Older visual-only schemas may omit one or both coordinate columns.
+    Only fixed column names enter SQL, never user-provided identifiers.
+    """
+    visual = "place_memories.session_id IS NULL"
+    for column in ("latitude", "longitude"):
+        if columns is None or column in columns:
+            visual += f" AND place_memories.{column} IS NULL"
+    return f"""(({visual}) OR EXISTS (
+        SELECT 1 FROM spatial_sessions AS consent_session
+        WHERE consent_session.session_id=place_memories.session_id
+          AND consent_session.user_id=place_memories.user_id
+          AND consent_session.consented=1
+    ))"""
+
+
+_ACTIVE_SESSION = """EXISTS (
+    SELECT 1 FROM spatial_sessions
+    WHERE session_id=? AND user_id=? AND consented=1 AND ended_at IS NULL
+)"""
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -182,18 +206,21 @@ def record_location(
     # Avoid duplicate browser samples caused by repeated callbacks.
     previous = db.execute(
         """SELECT latitude,longitude,recorded_at FROM spatial_visits
-           WHERE session_id=? ORDER BY id DESC LIMIT 1""",
-        (session_id,),
+           WHERE session_id=? AND user_id=? ORDER BY id DESC LIMIT 1""",
+        (session_id, user_id),
     ).fetchone()
     if previous and previous["recorded_at"] == stamp:
         return {"stored": False, "reason": "duplicate_timestamp"}
     cursor = db.execute(
-        """INSERT INTO spatial_visits
+        f"""INSERT INTO spatial_visits
            (user_id,session_id,latitude,longitude,accuracy_m,altitude_m,
             heading_deg,speed_mps,recorded_at,source,created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,'browser_geolocation',?)""",
-        (user_id, session_id, lat, lon, accuracy, altitude, heading, speed, stamp, _now()),
+           SELECT ?,?,?,?,?,?,?,?,?,'browser_geolocation',? WHERE {_ACTIVE_SESSION}""",
+        (user_id, session_id, lat, lon, accuracy, altitude, heading, speed, stamp, _now(),
+         session_id, user_id),
     )
+    if cursor.rowcount != 1:
+        raise ValueError("Aucune session de localisation active et autorisée.")
     db.commit()
     return {"stored": True, "id": cursor.lastrowid, "latitude": lat, "longitude": lon,
             "accuracy_m": accuracy, "recorded_at": stamp}
@@ -259,9 +286,10 @@ def record_place_observation(
         )
     best_match = None
     for candidate in db.execute(
-        """SELECT place_id,visual_signature,latitude,longitude,description,
+        f"""SELECT place_id,session_id,visual_signature,latitude,longitude,description,
                   identity_status,observations_count,confidence,label
-           FROM place_memories WHERE user_id=? ORDER BY COALESCE(julianday(last_seen_at), -1.0) DESC, place_id DESC LIMIT 250""",
+           FROM place_memories WHERE user_id=? AND {visible_place_sql()}
+           ORDER BY COALESCE(julianday(last_seen_at), -1.0) DESC, place_id DESC LIMIT 250""",
         (user_id,),
     ).fetchall():
         similarity = _signature_similarity(signature, str(candidate["visual_signature"] or ""))
@@ -269,7 +297,12 @@ def record_place_observation(
             candidate["latitude"] is not None and candidate["longitude"] is not None
         )
         incoming_has_location = lat is not None
-        spatially_comparable = candidate_has_location == incoming_has_location
+        # Never move an observation to another consent ledger entry. A
+        # cross-session match can suggest a candidate, but cannot merge it.
+        spatially_comparable = (
+            candidate_has_location == incoming_has_location
+            and candidate["session_id"] == (session_id or None)
+        )
         if incoming_has_location and candidate_has_location:
             distance = _distance_meters(
                 lat, lon, float(candidate["latitude"]), float(candidate["longitude"])
@@ -290,6 +323,9 @@ def record_place_observation(
                 "longitude": candidate["longitude"],
             }
 
+    # Recheck at write time: the session can close during similarity ranking.
+    guard = _ACTIVE_SESSION if session_id else "1"
+    guard_args = (session_id, user_id) if session_id else ()
     now = _now()
     if best_match and best_match["identity_status"] != "confirmed" and best_match["spatially_comparable"]:
         # Consolidate repeated observations into one unconfirmed candidate.
@@ -302,18 +338,20 @@ def record_place_observation(
         else:
             merged_description = existing_description
         existing_id = best_match["place_id"]
-        db.execute(
-            """UPDATE place_memories
+        cursor = db.execute(
+            f"""UPDATE place_memories
                SET description=?,confidence=MAX(confidence,?),
-                   session_id=COALESCE(?,session_id),
                    latitude=COALESCE(latitude,?),longitude=COALESCE(longitude,?),
                    identity_status='candidate',candidate_place_id=place_id,
                    similarity_score=?,observations_count=observations_count+1,
                    last_seen_at=?,updated_at=?
-               WHERE place_id=? AND user_id=?""",
-            (merged_description, conf, session_id or None, lat, lon,
-             best_match["similarity"], now, now, existing_id, user_id),
+               WHERE place_id=? AND user_id=? AND session_id IS ?
+                 AND identity_status!='confirmed' AND {guard}""",
+            (merged_description, conf, lat, lon, best_match["similarity"], now, now,
+             existing_id, user_id, session_id or None, *guard_args),
         )
+        if cursor.rowcount != 1:
+            raise ValueError("Le lieu ou la session a changé pendant l’observation.")
         db.commit()
         return {
             "place_id": existing_id,
@@ -334,16 +372,18 @@ def record_place_observation(
     similarity_score = best_match["similarity"] if best_match else 0.0
     place_id = "place-" + str(uuid.uuid4())
     # Text similarity proposes a candidate only; a person must confirm identity.
-    db.execute(
-        """INSERT INTO place_memories
+    cursor = db.execute(
+        f"""INSERT INTO place_memories
            (place_id,user_id,label,description,visual_signature,session_id,latitude,longitude,
             confidence,identity_status,candidate_place_id,similarity_score,
             first_seen_at,last_seen_at,observations_count,created_at,updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)""",
+           SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,? WHERE {guard}""",
         (place_id, user_id, label, description, signature, session_id or None,
          lat, lon, conf, identity_status, candidate_place_id, similarity_score,
-         now, now, now, now),
+         now, now, now, now, *guard_args),
     )
+    if cursor.rowcount != 1:
+        raise ValueError("Aucune session de localisation active et autorisée.")
     db.commit()
     return {"place_id": place_id, "label": label, "description": description,
             "latitude": lat, "longitude": lon, "confidence": conf,
@@ -358,20 +398,16 @@ def confirm_place_identity(
     place_id = _text(place_id, "Identifiant du lieu", 100, True)
     label = _text(label, "Nom confirmé", 120, True)
     evidence = _text(evidence, "Preuve de confirmation", 1000, True)
-    row = db.execute(
-        "SELECT place_id FROM place_memories WHERE place_id=? AND user_id=?",
-        (place_id, user_id),
-    ).fetchone()
-    if row is None:
-        raise ValueError("Observation de lieu introuvable.")
     now = _now()
-    db.execute(
-        """UPDATE place_memories
+    cursor = db.execute(
+        f"""UPDATE place_memories
            SET label=?,identity_status='confirmed',confidence=1.0,
                confirmation_evidence=?,confirmed_at=?,updated_at=?,last_seen_at=?
-           WHERE place_id=? AND user_id=?""",
+           WHERE place_id=? AND user_id=? AND {visible_place_sql()}""",
         (label, evidence, now, now, now, place_id, user_id),
     )
+    if cursor.rowcount != 1:
+        raise ValueError("Observation de lieu introuvable.")
     db.commit()
     return {
         "place_id": place_id, "label": label,
@@ -389,36 +425,40 @@ def get_map_state(
         """SELECT v.id,v.session_id,v.latitude,v.longitude,v.accuracy_m,
                   v.recorded_at,v.source,s.device_label
            FROM spatial_visits v
-           JOIN spatial_sessions s ON s.session_id=v.session_id
+           JOIN spatial_sessions s ON s.session_id=v.session_id AND s.user_id=v.user_id AND s.consented=1
            WHERE v.user_id=? ORDER BY COALESCE(julianday(v.recorded_at), -1.0) DESC, v.id DESC LIMIT ?""",
         (user_id, limit),
     ).fetchall()))
     sessions = db.execute(
         """SELECT session_id,device_label,started_at,ended_at
-           FROM spatial_sessions WHERE user_id=? ORDER BY COALESCE(julianday(started_at), -1.0) DESC, session_id DESC LIMIT 100""",
+           FROM spatial_sessions WHERE user_id=? AND consented=1 ORDER BY COALESCE(julianday(started_at), -1.0) DESC, session_id DESC LIMIT 100""",
         (user_id,),
     ).fetchall()
     places = db.execute(
-        """SELECT place_id,label,description,session_id,latitude,longitude,confidence,
+        f"""SELECT place_id,label,description,session_id,latitude,longitude,confidence,
                   identity_status,candidate_place_id,similarity_score,confirmation_evidence,
                   confirmed_at,first_seen_at,last_seen_at,observations_count
-           FROM place_memories WHERE user_id=? ORDER BY COALESCE(julianday(last_seen_at), -1.0) DESC, place_id DESC LIMIT 200""",
+           FROM place_memories WHERE user_id=? AND {visible_place_sql()}
+           ORDER BY COALESCE(julianday(last_seen_at), -1.0) DESC, place_id DESC LIMIT 200""",
         (user_id,),
     ).fetchall()
+    counts = db.execute(
+        f"""SELECT
+            (SELECT COUNT(*) FROM spatial_sessions WHERE user_id=? AND consented=1),
+            (SELECT COUNT(*) FROM spatial_visits v JOIN spatial_sessions s
+             ON s.session_id=v.session_id AND s.user_id=v.user_id AND s.consented=1
+             WHERE v.user_id=?),
+            (SELECT COUNT(*) FROM place_memories WHERE user_id=? AND {visible_place_sql()})""",
+        (user_id, user_id, user_id),
+    ).fetchone()
     return {
         "sessions": [dict(row) for row in sessions],
         "visits": [dict(row) for row in visits],
         "places": [dict(row) for row in places],
         "statistics": {
-            "sessions": db.execute(
-                "SELECT COUNT(*) FROM spatial_sessions WHERE user_id=?", (user_id,)
-            ).fetchone()[0],
-            "location_samples": db.execute(
-                "SELECT COUNT(*) FROM spatial_visits WHERE user_id=?", (user_id,)
-            ).fetchone()[0],
-            "known_place_observations": db.execute(
-                "SELECT COUNT(*) FROM place_memories WHERE user_id=?", (user_id,)
-            ).fetchone()[0],
+            "sessions": counts[0],
+            "location_samples": counts[1],
+            "known_place_observations": counts[2],
         },
         "tracking_requires_active_consent": True,
         "visual_identity_is_not_automatically_confirmed": True,

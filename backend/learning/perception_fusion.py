@@ -6,10 +6,13 @@ Only explicit teaching/validation may promote a candidate into learned knowledge
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Iterator
+
+from .sensory import _load_strict_metadata
 
 MAX_WINDOW_SECONDS = 300
 DEFAULT_WINDOW_SECONDS = 120
@@ -28,21 +31,65 @@ def _require_user_id(user_id: str) -> str:
     return user_id
 
 
-def _reject_nonstandard_json_constant(value: str) -> None:
-    raise ValueError(f"Constante JSON non standard : {value}")
-
-
 def _load_strict_object(raw: Any) -> dict[str, Any]:
-    """Decode persisted fusion metadata/evidence without permissive JSON values."""
+    """Apply the same byte, Unicode and duplicate-key checks to all evidence."""
     try:
-        value = json.loads(raw, parse_constant=_reject_nonstandard_json_constant)
-        if not isinstance(value, dict):
-            raise ValueError("Un objet JSON est attendu.")
-        # Also validate decoded nested values and reject excessive nesting.
-        json.dumps(value, ensure_ascii=False, allow_nan=False)
-    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+        return _load_strict_metadata(raw)
+    except ValueError as exc:
         raise ValueError("Objet JSON invalide.") from exc
-    return value
+
+
+def observation_session(row: Any) -> str | None:
+    """Return a validated optional session, rejecting non-semantic receipts."""
+    if row["source"] == "live_camera_frame_received_by_server":
+        raise ValueError("Une réception technique de caméra ne peut pas devenir un fait appris.")
+    for key in ("observation_id", "content", "source", "created_at"):
+        if not isinstance(row[key], str) or not row[key].strip():
+            raise ValueError("Observation sensorielle invalide.")
+    try:
+        metadata = _load_strict_metadata(row["metadata_json"])
+    except ValueError as exc:
+        raise ValueError("Les métadonnées sensorielles sont invalides.") from exc
+    if metadata.get("semantic_analysis_performed", True) is not True:
+        raise ValueError("Une observation non analysée ne peut pas devenir un fait appris.")
+    if "session_id" not in metadata:
+        return None
+    session = metadata["session_id"]
+    if not isinstance(session, str) or not session.strip() or len(session) > 128:
+        raise ValueError("Session sensorielle invalide.")
+    return session
+
+
+def observation_digest(row: Any) -> str:
+    """Bind the full immutable source, including text beyond the UI excerpt."""
+    fields = ("observation_id", "modality", "content", "source", "confidence", "created_at", "metadata_json")
+    encoded = json.dumps([row[field] for field in fields], separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _nearby_observations(
+    db: sqlite3.Connection, user_id: str, modality: str, lower: str, upper: str,
+) -> Iterator[Any]:
+    # The time index is ordered by (instant, rowid) within this modality.
+    # Advance past rejected rows too, including a burst at the same instant.
+    before = None
+    while True:
+        bound = " AND (julianday(created_at), rowid) < (?, ?)" if before else ""
+        rows = db.execute(
+            """SELECT observation_id, modality, content, source, confidence, created_at, metadata_json,
+                      julianday(created_at) AS instant, rowid AS position
+               FROM sensory_observations
+               WHERE user_id=? AND modality=?
+                 AND julianday(created_at) BETWEEN julianday(?) - (1.0 / 86400.0)
+                                               AND julianday(?) + (1.0 / 86400.0)
+                 AND source <> 'live_camera_frame_received_by_server'"""
+            + bound + " ORDER BY julianday(created_at) DESC, rowid DESC LIMIT 20",
+            (user_id, modality, lower, upper, *(before or ())),
+        ).fetchall()
+        yield from rows
+        if len(rows) < 20:
+            return
+        before = (rows[-1]["instant"], rows[-1]["position"])
 
 
 def init_perception_fusion_tables(db: sqlite3.Connection) -> None:
@@ -84,7 +131,7 @@ def link_temporally_cooccurring_observation(
         raise ValueError("La fenêtre temporelle doit être au moins égale à une seconde.")
     window = min(window_seconds, MAX_WINDOW_SECONDS)
     current = db.execute(
-        """SELECT observation_id, modality, content, source, created_at,
+        """SELECT observation_id, modality, content, source, confidence, created_at,
                   metadata_json
            FROM sensory_observations
            WHERE observation_id=? AND user_id=?""",
@@ -94,76 +141,27 @@ def link_temporally_cooccurring_observation(
         raise ValueError("Observation sensorielle introuvable.")
     if current["modality"] not in {"audio", "vision"}:
         return []
-    # A server-side camera receipt proves only that bytes reached this backend.
-    # It is not visual content and must never become an audio/vision match.
-    if current["source"] == "live_camera_frame_received_by_server":
-        return []
     try:
-        current_metadata = _load_strict_object(current["metadata_json"])
-    except ValueError:
-        return []
-    if current_metadata.get("semantic_analysis_performed") is False:
-        return []
-
-    def session_id(row: Any) -> str | None:
-        try:
-            metadata = _load_strict_object(row["metadata_json"])
-        except ValueError:
-            return ""
-        if "session_id" not in metadata:
-            return None
-        value = metadata["session_id"]
-        if not isinstance(value, str) or not value.strip() or len(value) > 128:
-            return ""
-        return value
-
-    current_session_id = session_id(current)
-    # Invalid or incomplete session provenance is not enough to associate
-    # observations from separate Live sessions.
-    if current_session_id == "":
-        return []
-
-    try:
+        current_session_id = observation_session(current)
         current_time = datetime.fromisoformat(current["created_at"])
         if current_time.tzinfo is None:
             current_time = current_time.replace(tzinfo=timezone.utc)
     except (TypeError, ValueError):
         return []
 
-    lower = (current_time - timedelta(seconds=window)).isoformat()
-    upper = (current_time + timedelta(seconds=window)).isoformat()
+    try:
+        lower = (current_time - timedelta(seconds=window)).isoformat()
+        upper = (current_time + timedelta(seconds=window)).isoformat()
+    except OverflowError:
+        return []
     other_modality = "vision" if current["modality"] == "audio" else "audio"
-    rows = db.execute(
-        """SELECT observation_id, modality, content, source, created_at,
-                  metadata_json
-           FROM sensory_observations
-           WHERE user_id=? AND modality=?
-             AND julianday(created_at) BETWEEN julianday(?) - (1.0 / 86400.0)
-                                           AND julianday(?) + (1.0 / 86400.0)
-             AND observation_id<>?
-           ORDER BY julianday(created_at) DESC LIMIT 20""",
-        (user_id, other_modality, lower, upper, observation_id),
-    ).fetchall()
-
+    current_digest = observation_digest(current)
     created = []
-    for other in rows:
-        if other["source"] == "live_camera_frame_received_by_server":
-            continue
+    for other in _nearby_observations(db, user_id, other_modality, lower, upper):
         try:
-            other_metadata = _load_strict_object(other["metadata_json"])
+            if observation_session(other) != current_session_id:
+                continue
         except ValueError:
-            continue
-        if other_metadata.get("semantic_analysis_performed") is False:
-            continue
-        other_session_id = session_id(other)
-        if other_session_id == "":
-            continue
-        # If either side belongs to a Live session, both observations must
-        # carry the same session ID. Temporal proximity alone cannot bridge
-        # separate sessions or attach an unscoped observation to a Live turn.
-        if (current_session_id is None) != (other_session_id is None):
-            continue
-        if current_session_id is not None and current_session_id != other_session_id:
             continue
         try:
             other_time = datetime.fromisoformat(other["created_at"])
@@ -178,6 +176,10 @@ def link_temporally_cooccurring_observation(
         vision_id = observation_id if current["modality"] == "vision" else other["observation_id"]
         evidence = {
             "rule": "temporal_cooccurrence_only",
+            "source_sha256": {
+                current["modality"]: current_digest,
+                other["modality"]: observation_digest(other),
+            },
             "warning": "Temporal proximity does not prove semantic identity.",
             "audio_excerpt": (current["content"] if current["modality"] == "audio" else other["content"])[:500],
             "vision_excerpt": (current["content"] if current["modality"] == "vision" else other["content"])[:500],
@@ -212,6 +214,8 @@ def link_temporally_cooccurring_observation(
             "created": cursor.rowcount == 1,
             "requires_validation": persisted["status"] == "candidate",
         })
+        if len(created) == 20:
+            break
     return created
 
 
@@ -259,7 +263,7 @@ def review_perception_fusion(
     if (
         isinstance(candidate_id, bool)
         or not isinstance(candidate_id, int)
-        or candidate_id < 1
+        or not 1 <= candidate_id <= 2**63 - 1
     ):
         raise ValueError("Identifiant de rapprochement invalide.")
 
@@ -302,12 +306,13 @@ def review_perception_fusion(
     cursor = db.execute(
         """UPDATE perception_fusion_candidates
            SET status=?, evidence_json=?
-           WHERE id=? AND user_id=? AND status='candidate'""",
+           WHERE id=? AND user_id=? AND status='candidate' AND evidence_json=?""",
         (
             status,
             json.dumps(stored_evidence, ensure_ascii=False, allow_nan=False),
             candidate_id,
             user_id,
+            row["evidence_json"],
         ),
     )
     if cursor.rowcount != 1:

@@ -104,3 +104,53 @@ def test_shared_brain_reloads_evaluated_decisions_in_a_fresh_process(
     assert restored["status"] == "evaluated"
     assert restored["options"] == ["prototype A", "prototype B"]
     assert all(row.get("question") != "Question privée" for row in decisions)
+
+
+def test_old_outcome_reaches_chat_and_live_history_despite_recent_partial_matches(tmp_path):
+    backend = Path(__file__).resolve().parents[1]
+    environment = os.environ.copy()
+    environment.update(
+        CHAPPIE_STORAGE_BACKEND="sqlite",
+        CHAPPIE_DATA_DIR=str(tmp_path),
+        CHAPPIE_SQLITE_PATH=str(tmp_path / "decisions.db"),
+        GEMINI_API_KEY="",
+        TURSO_DATABASE_URL="",
+        TURSO_AUTH_TOKEN="",
+    )
+    writer = """
+import server
+from cognition.development import record_decision, evaluate_decision
+server.init_db()
+with server.db_connection() as db:
+    for owner, result in [('creator', 'Échec en simulation'), ('other', 'Résultat privé')]:
+        decision = record_decision(db, owner, 'Prototype boréal', ['A', 'B'], chosen_option='A')
+        evaluate_decision(db, owner, decision['id'], result)
+    for index in range(10):
+        record_decision(db, 'creator', f'Prototype récent {index}', ['C'])
+    db.execute("UPDATE decision_journal SET options_json='[null]' WHERE id=12")
+    db.commit()
+"""
+    reader = """
+import server
+server.init_db()
+for live in (False, True):
+    result = server.build_untrusted_identity_context_message(
+        'creator', 'prototype boreal', include_shared_snapshot=live,
+    )
+    message = result[0] if live else result
+    assert message['role'] == 'user'
+    text = message['parts'][0]['text']
+    assert 'Résultat privé' not in text
+    decisions = text.split('Décisions documentées :', 1)[1].split('Préférences documentées', 1)[0]
+    assert 'Prototype boréal' in decisions
+    assert 'Échec en simulation' in decisions
+    assert 'evaluated' in decisions
+    if live:
+        assert result[1]['decision_journal'][0]['outcome'] == 'Échec en simulation'
+"""
+    for script in (writer, reader):
+        result = subprocess.run(
+            [sys.executable, "-c", script], cwd=backend, env=environment,
+            capture_output=True, text=True, timeout=30,
+        )
+        assert result.returncode == 0, result.stderr

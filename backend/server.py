@@ -210,7 +210,7 @@ _boot_import_mark("done:learning.causal_learning")
 _boot_import_mark("begin:learning.personal_goals")
 from learning.personal_goals import (
     suggest_personal_learning_goals, list_personal_learning_goals,
-    record_personal_goal_step,
+    record_personal_goal_step, update_goal_progress,
 )
 _boot_import_mark("done:learning.personal_goals")
 _boot_import_mark("begin:learning.supervised_learning")
@@ -5060,54 +5060,6 @@ def create_goal(
         "status": "active",  
     }
 
-def update_goal_progress(
-    db: sqlite3.Connection,
-    user_id: str,
-    goal_id: int,
-) -> dict[str, Any]:
-    if isinstance(goal_id, bool) or not isinstance(goal_id, int) or goal_id < 1:
-        raise ValueError("Identifiant d'objectif invalide.")
-
-    owned_goal = db.execute(
-        "SELECT id FROM goals WHERE id=? AND user_id=?",
-        (goal_id, user_id),
-    ).fetchone()
-    if owned_goal is None:
-        raise ValueError("Objectif introuvable pour cet utilisateur.")
-
-    row = db.execute(
-        """
-        SELECT COUNT(*) AS total,
-               SUM(CASE WHEN status='completed'
-                         AND length(trim(evidence))>0
-                        THEN 1 ELSE 0 END) AS done
-        FROM goal_steps WHERE goal_id=?
-        """,
-        (goal_id,),
-    ).fetchone()
-
-    total = row["total"] or 0  
-    done = row["done"] or 0  
-
-    progress = 100.0 * done / total if total else 0.0  
-
-    status = (  
-        "completed"  
-        if total > 0 and done == total  
-        else "active"  
-    )  
-
-    db.execute(  
-        """  
-        UPDATE goals  
-        SET progress=?, status=?, updated_at=?  
-        WHERE id=? AND user_id=?
-        """,
-        (progress, status, utc_now(), goal_id, user_id),
-    )
-    return {"goal_id": goal_id, "progress": progress, "status": status}
-
-
 def _memory_reflection_label(memory: Optional[dict[str, Any]]) -> str:
     """Describe retrieved memory by provenance; retrieval is not proof of truth."""
     if not isinstance(memory, dict):
@@ -5869,19 +5821,20 @@ async def api_record_skill_assessment(request: Request, auth=Depends(require_aut
         raise HTTPException(status_code=422, detail="Pour relier une évaluation à un objectif, indique aussi l'étape concernée.")
     if goal_id is not None:
         if (
-            isinstance(goal_id, bool) or not isinstance(goal_id, int) or goal_id < 1
-            or isinstance(goal_step_id, bool) or not isinstance(goal_step_id, int) or goal_step_id < 1
+            isinstance(goal_id, bool) or not isinstance(goal_id, int) or not 1 <= goal_id < 2**63
+            or isinstance(goal_step_id, bool) or not isinstance(goal_step_id, int) or not 1 <= goal_step_id < 2**63
         ):
             raise HTTPException(status_code=422, detail="Identifiants d'objectif ou d'étape invalides.")
         with db_connection() as db:
             linked_step = db.execute(
-                """SELECT s.id FROM goals g
+                """SELECT s.id, s.evidence FROM goals g
                    JOIN goal_steps s ON s.goal_id=g.id
                    WHERE g.id=? AND g.user_id=? AND s.id=?
                      AND s.status='completed' AND length(trim(s.evidence))>0""",
                 (goal_id, user_id, goal_step_id),
             ).fetchone()
-        if linked_step is None:
+        if (linked_step is None or not isinstance(linked_step["evidence"], str)
+                or not linked_step["evidence"].strip()):
             raise HTTPException(status_code=403, detail="L'étape doit appartenir à ton objectif et comporter une preuve déjà enregistrée.")
     ensure_user_state_initialized(user_id)
     details = {

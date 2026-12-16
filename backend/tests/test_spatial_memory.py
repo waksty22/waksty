@@ -241,3 +241,58 @@ def test_map_places_are_ordered_by_absolute_last_seen_time(db):
     assert [item["place_id"] for item in places] == [
         first["place_id"], second["place_id"]
     ]
+
+
+def test_revoked_place_cannot_be_confirmed_or_reused_under_new_consent(db):
+    sid = start_location_session(db, "creator", True)["session_id"]
+    description = "Une fontaine en pierre sur la place"
+    first = record_place_observation(db, "creator", description, 48, 2, session_id=sid)
+    db.execute("UPDATE spatial_sessions SET consented=0 WHERE session_id=?", (sid,))
+    db.commit()
+    with pytest.raises(ValueError):
+        confirm_place_identity(db, "creator", first["place_id"], "Place", "Validation")
+    other = start_location_session(db, "creator", True)["session_id"]
+    second = record_place_observation(db, "creator", description, 48, 2, session_id=other)
+    assert second["place_id"] != first["place_id"]
+    assert second["candidate_place_id"] is None
+    original = db.execute("SELECT session_id, observations_count FROM place_memories WHERE place_id=?",
+                          (first["place_id"],)).fetchone()
+    assert tuple(original) == (sid, 1)
+
+
+def test_two_consented_sessions_do_not_overwrite_place_provenance(db):
+    sid = start_location_session(db, "creator", True)["session_id"]
+    description = "Une fontaine en pierre sur la place"
+    first = record_place_observation(db, "creator", description, 48, 2, session_id=sid)
+    stop_location_session(db, "creator", sid)
+    other = start_location_session(db, "creator", True)["session_id"]
+    second = record_place_observation(db, "creator", description, 48, 2, session_id=other)
+    assert second["place_id"] != first["place_id"]
+    assert second["candidate_place_id"] == first["place_id"]
+    assert {p["session_id"] for p in get_map_state(db, "creator")["places"]} == {sid, other}
+
+
+@pytest.mark.parametrize("operation", ["sample", "insert", "merge"])
+def test_session_ending_between_read_and_write_blocks_location_data(db, operation):
+    sid = start_location_session(db, "creator", True)["session_id"]
+    description = "Un clocher sur une grande place"
+    if operation == "merge":
+        record_place_observation(db, "creator", description, 48, 2, session_id=sid)
+
+    class ClosingSession:
+        def execute(self, sql, params=()):
+            if sql.lstrip().startswith(("INSERT INTO spatial_visits", "INSERT INTO place_memories",
+                                        "UPDATE place_memories")):
+                stop_location_session(db, "creator", sid)
+            return db.execute(sql, params)
+
+        def commit(self):
+            db.commit()
+
+    with pytest.raises(ValueError):
+        if operation == "sample":
+            record_location(ClosingSession(), "creator", sid, 48, 2)
+        else:
+            record_place_observation(ClosingSession(), "creator", description, 48, 2, session_id=sid)
+    assert db.execute("SELECT COUNT(*) FROM spatial_visits").fetchone()[0] == 0
+    assert db.execute("SELECT COALESCE(SUM(observations_count), 0) FROM place_memories").fetchone()[0] == int(operation == "merge")

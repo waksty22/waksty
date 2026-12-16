@@ -322,19 +322,18 @@ def record_preference(
     evidence: str, basis: str = "explicit_statement",
     confidence: Any = 0.8,
 ) -> dict[str, Any]:
-    domain = _text(domain, 100)
-    preference = _text(preference, 500)
-    evidence = _text(evidence, 2000)
-    if not domain or not preference or not evidence:
-        raise ValueError("Domaine, préférence et preuve sont obligatoires.")
-    if basis not in {"explicit_statement", "documented_choice"}:
-        raise ValueError("La préférence doit provenir d'une déclaration ou d'un choix documenté.")
+    if not _evidence_text(user_id, 256) or not valid_preference({
+        "domain": domain, "preference": preference, "evidence": evidence,
+        "basis": basis, "confidence": confidence,
+    }):
+        raise ValueError("Domaine, préférence, preuve, provenance ou confiance invalide.")
+    domain, preference, evidence = domain.strip(), preference.strip(), evidence.strip()
     now = _now()
     db.execute(
         """INSERT OR IGNORE INTO preference_evidence
         (user_id, domain, preference, evidence, basis, confidence, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (user_id, domain, preference, evidence, basis, _confidence(confidence), now),
+        (user_id, domain, preference, evidence, basis, confidence, now),
     )
     row = db.execute(
         """SELECT id, domain, preference, evidence, basis, confidence, created_at
@@ -342,18 +341,35 @@ def record_preference(
         WHERE user_id=? AND domain=? AND preference=? AND evidence=?""",
         (user_id, domain, preference, evidence),
     ).fetchone()
+    if row is None or row["basis"] != basis or row["confidence"] != confidence:
+        raise ValueError("Cette preuve possède déjà une provenance ou une confiance différente.")
     return dict(row)
 
 
 def list_preferences(db, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
     limit = max(1, min(int(limit), 100))
-    rows = db.execute(
-        """SELECT id, domain, preference, evidence, basis, confidence, created_at
-        FROM preference_evidence WHERE user_id=?
-        ORDER BY domain ASC, id DESC LIMIT ?""",
-        (user_id, limit),
-    ).fetchall()
-    return [dict(row) for row in rows]
+    result = []
+    offset = 0
+    page_size = limit
+    while len(result) < limit:
+        # Keep the normal read to one bounded request. Only page past invalid rows.
+        rows = db.execute(
+            """SELECT id, domain, preference, evidence, basis, confidence, created_at
+            FROM preference_evidence WHERE user_id=?
+            ORDER BY domain ASC, id DESC LIMIT ? OFFSET ?""",
+            (user_id, page_size, offset),
+        ).fetchall()
+        for row in rows:
+            item = dict(row)
+            if valid_preference(item):
+                result.append(item)
+                if len(result) == limit:
+                    return result
+        if len(rows) < page_size:
+            break
+        offset += len(rows)
+        page_size = 100
+    return result
 
 
 def development_statistics(db, user_id: str) -> dict[str, int]:

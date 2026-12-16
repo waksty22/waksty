@@ -21,10 +21,27 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
   fermées après comparaison de leur arbre de fusion à celui de main
   `c35bd842a5a981a1c0c8534723c09cf3bc05160f`. Aucune différence.
 - [Lot #617](https://github.com/waksty22/waksty/pull/617) sur cette base.
-  Archive `392112d51e7feb1bf52e000842267edda3794f1f`, compilation réussie,
-  2 185 tests Python, 46 sous-tests et 33 tests JS réussis. L’avertissement ZIP
+  Les contrôles [quality](https://github.com/waksty22/waksty/actions/runs/49926934689)
+  et [storage-tests](https://github.com/waksty22/waksty/actions/runs/49926934728)
+  sont verts sur 392112d5. Ils ne valident pas les ajouts ultérieurs.
+  Archive `27c2e4db3c7c631f421c8094473f81153ef78494`, compilation réussie,
+  2 196 tests Python, 46 sous-tests et 35 tests JS réussis. L’avertissement ZIP
   est produit par le test de rejet d’une entrée dupliquée. Contrôler la tête
   actuelle et les revues GitHub avant toute fusion.
+- C4 utilise des relations enseignées ou confirmées et des mots utilisables.
+  Les groupes nominaux sont limités à cinq mots, les relations à trois.
+  `POST /api/language/sentence` prend un champ `text`, par exemple « Le train bleu passe devant ? ».
+  `GET /api/cognition/initiative` renvoie au plus une suggestion, sans exécuter d’action.
+- E3 couvre les tonalités stables de 100 à 3 000 Hz. Les routes authentifiées
+  `POST /api/perception/tones/teach` et `/api/perception/tones/recognize` prennent
+  `sample_rate` et `pcm16_base64` (mono, petit-boutiste, 0,1 à 1 seconde).
+  L’enseignement exige aussi `label`, `evidence` et `supervisor_approved` vrai.
+  Seule la fréquence est mémorisée avec sa preuve. Un son complexe, inconnu ou
+  ambigu ne reçoit aucun nom. La reconnaissance générale de sons reste ouverte.
+- I3 sur bd66965d, Chromium local à 390 et 1 440 pixels. Ressources externes bloquées,
+  événements de chargement simulés, portrait local réellement décodé, activation et
+  désactivation des contrôles vérifiées. Vérification du clavier, du brouillon et
+  du démarrage puis de l’arrêt de la caméra synthétique. Aucun essai de matériel réel.
 - Sur la base jetable, deux échecs initiaux ont mis en évidence des traces résiduelles et
   une référence incohérente entre comptes. La transaction locale vérifie les propriétaires,
   nettoie les historiques et les traitements en attente, puis accepte un nouvel apprentissage.
@@ -46,14 +63,14 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 |---|---:|---:|---:|
 | Architecture cognitive | 4/5 | 80,0 % | +2 |
 | Mémoire autobiographique | 6/6 | 100,0 % | +2 |
-| Apprentissage et langage | 4/6 | 66,7 % | +1 |
+| Apprentissage et langage | 5/6 | 83,3 % | +2 |
 | Communication et fluidité (pause) | 3/7 | 42,9 % | 0 |
-| Vision et audition | 2/5 | 40,0 % | +1 |
+| Vision et audition | 3/5 | 60,0 % | +2 |
 | Environnement et raisonnement | 5/5 | 100,0 % | +2 |
 | Personnalité et émotions | 3/5 | 60,0 % | +1 |
 | Autonomie cognitive | 5/5 | 100,0 % | +1 |
 | Interface et préparation robotique | 2/6 | 33,3 % | +1 |
-| **GLOBAL CHECKLIST** | **34/50** | **68,0 %** | **+11** |
+| **GLOBAL CHECKLIST** | **36/50** | **72,0 %** | **+13** |
 
 ## Référentiel officiel avant robot
 
@@ -93,9 +110,9 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | C1 | Apprentissage progressif depuis zéro | auto | [language.py](../tests/test_language.py) · [language_api.py](../tests/test_language_api.py) | — |
 | C2 | Mots et significations | auto | [language.py](../tests/test_language.py) · [language_corrections.py](../tests/test_language_corrections.py) | — |
 | C3 | Objets et concepts par expérience | simulation | [object_learning.py](../tests/test_object_learning.py) · [multimodal_object_memory_retrieval.py](../tests/test_multimodal_object_memory_retrieval.py) · [perception_promotion.py](../tests/test_perception_promotion.py) | — |
-| C4 | Comprendre et construire des phrases | partiel | [sentence_practice.py](../tests/test_sentence_practice.py) | Exercice limité à trois mots et aux identifiants lexicaux. Étendre aux groupes nominaux et aux libellés validés. |
+| C4 | Comprendre et construire des phrases | simulation | [sentence_practice.py](../tests/test_sentence_practice.py) | — |
 | C5 | Savoir personnel et savoir externe | auto | [v50_12_knowledge_acquisition.py](../tests/test_v50_12_knowledge_acquisition.py) · [knowledge_evidence_strict_validation.py](../tests/test_knowledge_evidence_strict_validation.py) · [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) | — |
-| C6 | Persistance, correction et généralisation | partiel | [language_corrections.py](../tests/test_language_corrections.py) · [shared_brain_vocabulary_restart.py](../tests/test_shared_brain_vocabulary_restart.py) · [sentence_practice.py](../tests/test_sentence_practice.py) | Vérifier le transfert sur un jeu indépendant avec mots ambigus et contre-exemples. |
+| C6 | Persistance, correction et généralisation | partiel | [language_corrections.py](../tests/test_language_corrections.py) · [shared_brain_vocabulary_restart.py](../tests/test_shared_brain_vocabulary_restart.py) · [sentence_practice.py](../tests/test_sentence_practice.py) | Transfert entre deux phrases vérifié. Évaluer les homonymes et la généralisation sur un corpus indépendant. |
 | D1 | Mesurer les latences | simulation | [benchmark_live_recall.py](../scripts/benchmark_live_recall.py) · [live-audio-vad.test.mjs](../tests-js/live-audio-vad.test.mjs) | — |
 | D2 | Optimiser le fournisseur vocal | pause | — | Attendre la reprise autorisée du fournisseur. |
 | D3 | Découpler audio et cognition | simulation | [live_websocket_bridge_integration.py](../tests/test_live_websocket_bridge_integration.py) · [live_persistence_failure_gate.py](../tests/test_live_persistence_failure_gate.py) | — |
@@ -105,7 +122,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | D7 | Communication naturelle | pause | — | Écoute humaine et appareil après reprise. |
 | E1 | Reconnaître et apprendre des objets | partiel | [multimodal_object_memory_retrieval.py](../tests/test_multimodal_object_memory_retrieval.py) · [visual_association_shared_learning.py](../tests/test_visual_association_shared_learning.py) | Le lien supervisé existe. Évaluer la reconnaissance de nouvelles vues sans dépendre du modèle. |
 | E2 | Reconnaissance supervisée de personnes | à faire | — | Définir l’enrôlement volontaire et vérifier la révocation sur des exemples autorisés. |
-| E3 | Percevoir et apprendre des sons | partiel | [sensory.py](../tests/test_sensory.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) | La réception ne démontre pas à elle seule une reconnaissance. |
+| E3 | Percevoir et apprendre des sons | simulation | [sensory.py](../tests/test_sensory.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) · [tone_memory.py](../tests/test_tone_memory.py) | — |
 | E4 | Relier les modalités | simulation | [perception_fusion.py](../tests/test_perception_fusion.py) · [perception_promotion.py](../tests/test_perception_promotion.py) · [multimodal_learning.py](../tests/test_multimodal_learning.py) | — |
 | E5 | Persistance sensorielle partagée | simulation | [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) · [cognitive_cycle_multimodal_service.py](../tests/test_cognitive_cycle_multimodal_service.py) | — |
 | F1 | Lieux et environnement | simulation | [independent_place_scenarios.py](../tests/test_independent_place_scenarios.py) · [spatial_match_quality.py](../tests/test_spatial_match_quality.py) · [spatial_consent_shared_brain.py](../tests/test_spatial_consent_shared_brain.py) | — |
@@ -125,7 +142,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | H5 | Objectifs personnels encadrés | simulation | [v50_10_personal_learning_goals.py](../tests/test_v50_10_personal_learning_goals.py) · [v50_11_goal_skill_linking.py](../tests/test_v50_11_goal_skill_linking.py) | — |
 | I1 | Interface mobile et ordinateur | partiel | [chat-interaction.test.mjs](../tests-js/chat-interaction.test.mjs) · [media-lifecycle.test.mjs](../tests-js/media-lifecycle.test.mjs) | Confirmer sur Android et PC réels. |
 | I2 | Simplicité et accessibilité | partiel | [chat-interaction.test.mjs](../tests-js/chat-interaction.test.mjs) · [frontend_privacy.py](../tests/test_frontend_privacy.py) | Vérifier les annonces au lecteur d’écran. |
-| I3 | Représentation virtuelle 3D | partiel | [index.html](../static/index.html) | Vérifier le modèle externe et le repli hors ligne. |
+| I3 | Représentation virtuelle 3D | partiel | [index.html](../static/index.html) · [model-fallback.test.mjs](../tests-js/model-fallback.test.mjs) | Repli local testé dans Chromium. Chargement du modèle externe et rendu WebGL réel à valider. |
 | I4 | Contrats des capteurs | simulation | [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) | — |
 | I5 | Contrat des moteurs et simulateurs | simulation | [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) | — |
 | I6 | Portabilité et version finale | partiel | [sqlite_process_restart.py](../tests/test_sqlite_process_restart.py) · [storage_connection_factory.py](../tests/test_storage_connection_factory.py) · [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) | Machine cible, intégration des autres critères et recette finale. |

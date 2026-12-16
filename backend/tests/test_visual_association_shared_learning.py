@@ -194,3 +194,66 @@ def test_query_retrieves_old_visual_association_and_its_observation_past_recent_
     )
     assert len(snapshot["word_visual_associations"]) <= 8
     assert len(snapshot["sensory_observations"]) <= 8
+
+
+def test_interrupted_world_relation_cannot_leave_false_recognition(
+    isolated_visual_learning_db, monkeypatch,
+):
+    observation_id = prepare_imitated_word_and_live_visual_observation()
+    original = server.add_world_relation
+
+    def interrupt(*args, **kwargs):
+        raise RuntimeError("interruption avant le lien")
+
+    monkeypatch.setattr(server, "add_world_relation", interrupt)
+    request = JsonRequest({"word": "coq", "observation_id": observation_id,
+                           "evidence": "Validation par le superviseur."})
+    with pytest.raises(RuntimeError, match="interruption"):
+        asyncio.run(server.api_associate_visual_word(request, auth="creator"))
+    with server.db_connection() as db:
+        assert db.execute("SELECT state FROM personal_vocabulary WHERE word='coq'").fetchone()[0] == "imitated"
+        for table in ("word_visual_associations", "world_entities", "world_relations"):
+            assert db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+    monkeypatch.setattr(server, "add_world_relation", original)
+    assert asyncio.run(server.api_associate_visual_word(request, auth="creator"))["ok"]
+    with server.db_connection() as db:
+        assert db.execute("SELECT COUNT(*) FROM world_relations").fetchone()[0] == 1
+
+
+def test_remote_style_association_uses_one_transaction_without_savepoints(
+    isolated_visual_learning_db, monkeypatch,
+):
+    from contextlib import contextmanager
+    observation_id = prepare_imitated_word_and_live_visual_observation()
+    original = server.db_connection
+    operations = []
+
+    class RemoteOnly:
+        supports_remote_transactions_only = True
+
+        def __init__(self, db):
+            self.db = db
+
+        def __getattr__(self, key):
+            return getattr(self.db, key)
+
+        def execute(self, sql, args=()):
+            assert "SAVEPOINT" not in sql.upper()
+            if sql == "BEGIN":
+                operations.append("begin")
+            return self.db.execute(sql, args)
+
+        def commit(self):
+            operations.append("commit")
+            return self.db.commit()
+
+    @contextmanager
+    def connect():
+        with original() as db:
+            yield RemoteOnly(db)
+
+    monkeypatch.setattr(server, "db_connection", connect)
+    request = JsonRequest({"word": "coq", "observation_id": observation_id,
+                           "evidence": "Validation explicite de la scène."})
+    assert asyncio.run(server.api_associate_visual_word(request, auth="creator"))["ok"]
+    assert operations == ["begin", "commit"]

@@ -16,6 +16,46 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 - **validated_commit** désigne l’archive de référence pour les tests associés, même
   lorsqu’ils ne couvrent encore qu’une partie de l’objectif. La PR est la référence
   de l’apport ou du travail connexe. Le statut réel exige une preuve séparée.
+### Dernière intégration et lot supervisé
+
+- [#617](https://github.com/waksty22/waksty/pull/617) fusionnée sur
+  `ba163ac2a6fb1a2ce1aac4b5cb609f0d00e4c23a`. Tête testée `876b32f7` conservée,
+  arbre identique `978152e446a9768f56fb0d7a0ab66a2c21e51cdd`.
+  [Navigateur](https://github.com/waksty22/waksty/actions/runs/49928491450),
+  [qualité](https://github.com/waksty22/waksty/actions/runs/49928491611) et
+  [stockage](https://github.com/waksty22/waksty/actions/runs/49928491576) réussis sur la PR.
+  Les contrôles [qualité](https://github.com/waksty22/waksty/actions/runs/49928782134)
+  et [stockage](https://github.com/waksty22/waksty/actions/runs/49928782176) ont aussi réussi sur main.
+- [#618](https://github.com/waksty22/waksty/pull/618) part de cette fusion.
+  Archive `470c94f2c68c38f20c79cb8b076e34c381d61eca`, compilation réussie,
+  2 223 tests Python, 46 sous-tests et 38 tests JavaScript réussis. Vérifier la tête
+  de la PR, son statut et ses contrôles à chaque reprise.
+- L’interruption juste avant la relation visuelle laissait le vocabulaire au stade
+  « reconnu ». Ce cas a échoué avant correction. Les écritures partagent désormais
+  une seule transaction. Une ancienne assertion exigeait un appel explicite à
+  `commit`. Le nouveau test vérifie l’annulation réelle et le rejeu, ainsi que
+  la compatibilité avec une connexion simulée sans points de sauvegarde.
+- E1 couvre des **silhouettes segmentées**. Les routes `POST /api/perception/shapes/teach`
+  et `/api/perception/shapes/recognize` prennent un masque `mask` de 4 à 128 lignes
+  binaires de même longueur. Exiger un objet déjà reconnu, une preuve et un accord
+  explicite. La recherche retourne seulement un candidat. Une preuve visuelle
+  altérée, un objet inconnu ou deux contours ambigus ne valident rien.
+  Restent à évaluer les scènes naturelles, la segmentation et les angles nouveaux.
+- G3 compare deux à dix objectifs actifs avec `POST /api/cognition/priorities`
+  et `goal_ids`. Une préférence du domaine `learning_goal` doit correspondre au
+  titre exact. En son absence, seule une progression déjà documentée peut départager
+  les objectifs. Tout conflit laisse le choix au superviseur. Aucune exécution.
+- Chromium et FastAPI locaux, SQLite jetable à 390 et 1 440 pixels. Sélection,
+  recommandation, exercice de phrase et effacement sur changement de jeton vérifiés.
+  Le premier scénario mobile cherchait le champ de jeton sur une page où il était
+  masqué. Le scénario corrigé revient à l’accueil avant de vider le champ.
+- Pour poursuivre hors voix, prioriser un corpus lexical indépendant comprenant
+  des homonymes, le consentement révocable pour E2 et les essais d’accessibilité.
+  Aucune confirmation de déploiement Render. Ne pas déclencher de seconde livraison
+  sans vérifier la révision active, les minutes et le retour arrière disponible.
+
+### Historique du premier lot
+
 - Base GitHub `0fd3339ae65ada624fdf2edf36d9854b5df84b2a`, [CI réussie](https://github.com/waksty22/waksty/actions/runs/49924444276).
   #604, #605, #615, #616, #610 et #611 fusionnées. Les PR #601, #606 et #609 ont été
   fermées après comparaison de leur arbre de fusion à celui de main
@@ -27,7 +67,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
   Archive `27c2e4db3c7c631f421c8094473f81153ef78494`, compilation réussie,
   2 196 tests Python, 46 sous-tests et 35 tests JS réussis. L’avertissement ZIP
   est produit par le test de rejet d’une entrée dupliquée. Contrôler la tête
-  actuelle et les revues GitHub avant toute fusion.
+  actuelle pour toute nouvelle intervention.
 - C4 utilise des relations enseignées ou confirmées et des mots utilisables.
   Les groupes nominaux sont limités à cinq mots, les relations à trois.
   `POST /api/language/sentence` prend un champ `text`, par exemple « Le train bleu passe devant ? ».
@@ -65,12 +105,12 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | Mémoire autobiographique | 6/6 | 100,0 % | +2 |
 | Apprentissage et langage | 5/6 | 83,3 % | +2 |
 | Communication et fluidité (pause) | 3/7 | 42,9 % | 0 |
-| Vision et audition | 3/5 | 60,0 % | +2 |
+| Vision et audition | 4/5 | 80,0 % | +3 |
 | Environnement et raisonnement | 5/5 | 100,0 % | +2 |
-| Personnalité et émotions | 3/5 | 60,0 % | +1 |
+| Personnalité et émotions | 4/5 | 80,0 % | +2 |
 | Autonomie cognitive | 5/5 | 100,0 % | +1 |
 | Interface et préparation robotique | 2/6 | 33,3 % | +1 |
-| **GLOBAL CHECKLIST** | **36/50** | **72,0 %** | **+13** |
+| **GLOBAL CHECKLIST** | **38/50** | **76,0 %** | **+15** |
 
 ## Référentiel officiel avant robot
 
@@ -110,7 +150,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | C1 | Apprentissage progressif depuis zéro | auto | [language.py](../tests/test_language.py) · [language_api.py](../tests/test_language_api.py) | — |
 | C2 | Mots et significations | auto | [language.py](../tests/test_language.py) · [language_corrections.py](../tests/test_language_corrections.py) | — |
 | C3 | Objets et concepts par expérience | simulation | [object_learning.py](../tests/test_object_learning.py) · [multimodal_object_memory_retrieval.py](../tests/test_multimodal_object_memory_retrieval.py) · [perception_promotion.py](../tests/test_perception_promotion.py) | — |
-| C4 | Comprendre et construire des phrases | simulation | [sentence_practice.py](../tests/test_sentence_practice.py) | — |
+| C4 | Comprendre et construire des phrases | simulation | [sentence_practice.py](../tests/test_sentence_practice.py) · [goal-priorities.test.mjs](../tests-js/goal-priorities.test.mjs) | — |
 | C5 | Savoir personnel et savoir externe | auto | [v50_12_knowledge_acquisition.py](../tests/test_v50_12_knowledge_acquisition.py) · [knowledge_evidence_strict_validation.py](../tests/test_knowledge_evidence_strict_validation.py) · [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) | — |
 | C6 | Persistance, correction et généralisation | partiel | [language_corrections.py](../tests/test_language_corrections.py) · [shared_brain_vocabulary_restart.py](../tests/test_shared_brain_vocabulary_restart.py) · [sentence_practice.py](../tests/test_sentence_practice.py) | Transfert entre deux phrases vérifié. Évaluer les homonymes et la généralisation sur un corpus indépendant. |
 | D1 | Mesurer les latences | simulation | [benchmark_live_recall.py](../scripts/benchmark_live_recall.py) · [live-audio-vad.test.mjs](../tests-js/live-audio-vad.test.mjs) | — |
@@ -120,7 +160,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | D5 | Comparer local et distant | pause | [benchmark_live_recall.py](../scripts/benchmark_live_recall.py) | Instance distante isolée et communication réactivée. |
 | D6 | Conversations prolongées | pause | [websocket.test.mjs](../tests-js/websocket.test.mjs) | Essai prolongé avec fournisseur autorisé. |
 | D7 | Communication naturelle | pause | — | Écoute humaine et appareil après reprise. |
-| E1 | Reconnaître et apprendre des objets | partiel | [multimodal_object_memory_retrieval.py](../tests/test_multimodal_object_memory_retrieval.py) · [visual_association_shared_learning.py](../tests/test_visual_association_shared_learning.py) | Le lien supervisé existe. Évaluer la reconnaissance de nouvelles vues sans dépendre du modèle. |
+| E1 | Reconnaître et apprendre des objets | simulation | [multimodal_object_memory_retrieval.py](../tests/test_multimodal_object_memory_retrieval.py) · [visual_association_shared_learning.py](../tests/test_visual_association_shared_learning.py) · [shape_memory.py](../tests/test_shape_memory.py) | — |
 | E2 | Reconnaissance supervisée de personnes | à faire | — | Définir l’enrôlement volontaire et vérifier la révocation sur des exemples autorisés. |
 | E3 | Percevoir et apprendre des sons | simulation | [sensory.py](../tests/test_sensory.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) · [tone_memory.py](../tests/test_tone_memory.py) | — |
 | E4 | Relier les modalités | simulation | [perception_fusion.py](../tests/test_perception_fusion.py) · [perception_promotion.py](../tests/test_perception_promotion.py) · [multimodal_learning.py](../tests/test_multimodal_learning.py) | — |
@@ -132,7 +172,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | F5 | Réutiliser et évaluer les décisions | auto | [development.py](../tests/test_development.py) · [shared_brain_decision_restart.py](../tests/test_shared_brain_decision_restart.py) | — |
 | G1 | États émotionnels simulés | auto | [emotional_state_concurrency_restart.py](../tests/test_emotional_state_concurrency_restart.py) · [affective_preference_evidence.py](../tests/test_affective_preference_evidence.py) · [maintenance_policy.py](../tests/test_maintenance_policy.py) | — |
 | G2 | Curiosité et intérêt | simulation | [simulated_initiative.py](../tests/test_simulated_initiative.py) · [v50_8_supervised_learning_agenda.py](../tests/test_v50_8_supervised_learning_agenda.py) | — |
-| G3 | Motivations et préférences | partiel | [affective_preference_evidence.py](../tests/test_affective_preference_evidence.py) · [v50_10_personal_learning_goals.py](../tests/test_v50_10_personal_learning_goals.py) | Vérifier l’arbitrage lorsque des objectifs admissibles se contredisent. |
+| G3 | Motivations et préférences | simulation | [affective_preference_evidence.py](../tests/test_affective_preference_evidence.py) · [v50_10_personal_learning_goals.py](../tests/test_v50_10_personal_learning_goals.py) · [motivation_arbitration.py](../tests/test_motivation_arbitration.py) · [goal-priorities.test.mjs](../tests-js/goal-priorities.test.mjs) | — |
 | G4 | Personnalité évolutive | partiel | [simulated_initiative.py](../tests/test_simulated_initiative.py) | La disposition récente reste réversible. Valider longitudinalement le comportement. |
 | G5 | Cohérence après reprise | simulation | [simulated_initiative.py](../tests/test_simulated_initiative.py) · [emotional_state_concurrency_restart.py](../tests/test_emotional_state_concurrency_restart.py) | — |
 | H1 | Réflexions spontanées | simulation | [maintenance_policy.py](../tests/test_maintenance_policy.py) | — |
@@ -141,7 +181,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | H4 | Consolidation autonome | auto | [conversation_finalization_outbox.py](../tests/test_conversation_finalization_outbox.py) · [outbox_concurrent_consolidation_progress.py](../tests/test_outbox_concurrent_consolidation_progress.py) · [outbox_summary_commit_recovery.py](../tests/test_outbox_summary_commit_recovery.py) | — |
 | H5 | Objectifs personnels encadrés | simulation | [v50_10_personal_learning_goals.py](../tests/test_v50_10_personal_learning_goals.py) · [v50_11_goal_skill_linking.py](../tests/test_v50_11_goal_skill_linking.py) | — |
 | I1 | Interface mobile et ordinateur | partiel | [chat-interaction.test.mjs](../tests-js/chat-interaction.test.mjs) · [media-lifecycle.test.mjs](../tests-js/media-lifecycle.test.mjs) | Confirmer sur Android et PC réels. |
-| I2 | Simplicité et accessibilité | partiel | [chat-interaction.test.mjs](../tests-js/chat-interaction.test.mjs) · [frontend_privacy.py](../tests/test_frontend_privacy.py) | Vérifier les annonces au lecteur d’écran. |
+| I2 | Simplicité et accessibilité | partiel | [chat-interaction.test.mjs](../tests-js/chat-interaction.test.mjs) · [frontend_privacy.py](../tests/test_frontend_privacy.py) · [goal-priorities.test.mjs](../tests-js/goal-priorities.test.mjs) | Vérifier les annonces au lecteur d’écran. |
 | I3 | Représentation virtuelle 3D | partiel | [index.html](../static/index.html) · [model-fallback.test.mjs](../tests-js/model-fallback.test.mjs) | Repli local testé dans Chromium. Chargement du modèle externe et rendu WebGL réel à valider. |
 | I4 | Contrats des capteurs | simulation | [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) | — |
 | I5 | Contrat des moteurs et simulateurs | simulation | [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) | — |
@@ -153,8 +193,8 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 1. Comparer les têtes GitHub, les fusions, les contrôles et les revues à la version indiquée.
    Vérifier les tests sur une archive du SHA proposé, avec SQLite temporaire et secrets absents.
    Recalculer les deux tableaux uniquement sur preuve nouvelle.
-2. Hors voix, vérifier d’abord le transfert lexical en situation inédite, les sons et les
-   objets inconnus. Garder les propositions d’apprentissage supervisées et les capteurs simulés.
+2. Hors voix, vérifier d’abord le transfert lexical en situation inédite, les sons complexes et les
+   objets inconnus en scène naturelle. Garder les propositions d’apprentissage supervisées et les capteurs simulés.
 3. Sur Android et PC de test, vérifier au clavier puis avec lecteur d’écran le parcours
    connexion, édition, envoi, erreur et reprise. Contrôler le focus et la conservation du brouillon.
    Vérifier la représentation virtuelle avec puis sans accès au fichier 3D.

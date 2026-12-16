@@ -18,7 +18,25 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     // Synchronisation globale des champs de token (appelée par oninput dans le HTML)
+    let goalsVersion = 0;
+    let sentenceVersion = 0;
+    let vocabularyVersion = 0;
     window.syncTokens = function(source) {
+        goalsVersion++;
+        sentenceVersion++;
+        vocabularyVersion++;
+        const sentence = document.getElementById("sentenceText");
+        if (sentence) sentence.value = "";
+        const check = document.getElementById("sentenceCheck");
+        if (check) check.disabled = false;
+        for (const id of ["personalGoalProposals", "personalGoalsList", "personalGoalsStatus", "goalPriority", "sentenceResult", "vocabularyOutput"]) {
+            document.getElementById(id)?.replaceChildren();
+        }
+        const compare = document.getElementById("compareGoals");
+        if (compare) {
+            compare.disabled = true;
+            compare.onclick = null;
+        }
         const ids = { desktop: "token", mobile: "tokenMobile", memory: "tokenMemory" };
         const tokenVal = document.getElementById(ids[source])?.value?.trim() ?? getToken();
         // Editing or clearing credentials ends any session started under the old identity.
@@ -65,17 +83,58 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
+    const exercise = document.getElementById("sentenceForm");
+    if (exercise) {
+        const input = document.getElementById("sentenceText");
+        const output = document.getElementById("sentenceResult");
+        const check = document.getElementById("sentenceCheck");
+        input.addEventListener("input", () => {
+            sentenceVersion++;
+            output.textContent = "";
+            check.disabled = false;
+        });
+        exercise.addEventListener("submit", async event => {
+            event.preventDefault();
+            const text = input.value.trim();
+            if (!text || check.disabled) return;
+            const version = ++sentenceVersion;
+            check.disabled = true;
+            output.textContent = "Vérification en cours…";
+            try {
+                const result = await apiCall("/api/language/sentence", { method: "POST", body: { text } });
+                if (version !== sentenceVersion) return;
+                if (result.sentence) {
+                    const source = result.relation.source_type === "confirmed" ? "confirmée" : "enseignée";
+                    output.textContent = result.sentence + " Relation " + source + " n° " + result.relation.id + ".";
+                } else if (result.reason === "insufficient_vocabulary") {
+                    output.textContent = "Mots à valider avant de composer cette phrase — " + result.missing.join(", ");
+                } else if (result.reason === "ambiguous") {
+                    output.textContent = "Plusieurs relations correspondent. Précise le sujet ou le complément.";
+                } else {
+                    output.textContent = "Je ne connais pas encore de relation vérifiée pour cette phrase.";
+                }
+            } catch (error) {
+                if (version === sentenceVersion) output.textContent = "Vérification impossible. " + error.message;
+            } finally {
+                if (version === sentenceVersion) check.disabled = false;
+            }
+        });
+    }
+
     window.loadVocabulary = async function() {
+        const version = ++vocabularyVersion;
         const token = getToken();
         try {
             const data = await apiCall('/api/language/vocabulary', {
                 headers: { 'Authorization': 'Bearer ' + token }
             });
+            if (version !== vocabularyVersion) return;
             const output = document.getElementById('vocabularyOutput');
             if (output) output.textContent = (data.vocabulary || []).map(item =>
                 item.word + ' — ' + item.state + (item.meaning ? ' : ' + item.meaning : '')
             ).join('\n') || 'Aucun mot appris pour le moment.';
         } catch (error) {
+            if (version !== vocabularyVersion) return;
             const output = document.getElementById('vocabularyOutput');
             if (output) output.textContent = 'Erreur : ' + error.message;
         }
@@ -1493,10 +1552,51 @@ document.addEventListener("DOMContentLoaded", () => {
         const goalsList = document.getElementById("personalGoalsList");
         const status = document.getElementById("personalGoalsStatus");
         if (!proposalsList || !goalsList) return;
+        const version = ++goalsVersion;
+        const current = () => version === goalsVersion;
+        const compare = document.getElementById("compareGoals");
+        const priority = document.getElementById("goalPriority");
+        const selected = new Set();
+        let selectionVersion = 0;
+        if (priority) priority.textContent = "";
+        if (compare) {
+            compare.disabled = true;
+            compare.onclick = async () => {
+                if (!current() || !priority || selected.size < 2 || selected.size > 10) return;
+                const request = ++selectionVersion;
+                compare.disabled = true;
+                priority.textContent = "Comparaison en cours…";
+                try {
+                    const result = await apiCall("/api/cognition/priorities", {
+                        method: "POST", body: { goal_ids: [...selected] }
+                    });
+                    if (!current() || request !== selectionVersion) return;
+                    const goal = result.goals.find(item => item.id === result.recommended_goal_id);
+                    if (goal && selected.has(goal.id)) {
+                        const reason = result.reason === "documented_preference"
+                            ? "Une préférence documentée appuie cet objectif."
+                            : "Des étapes sont déjà validées avec preuve.";
+                        priority.textContent = "Je propose « " + goal.title + " ». " + reason + " À toi de décider.";
+                    } else {
+                        priority.textContent = result.reason === "conflicting_preferences"
+                            ? "Plusieurs préférences se contredisent. Choisis l’objectif à privilégier."
+                            : "Les preuves ne suffisent pas à départager ces objectifs.";
+                    }
+                } catch (error) {
+                    if (current() && request === selectionVersion) {
+                        priority.textContent = "Comparaison impossible. " + error.message;
+                    }
+                } finally {
+                    if (current() && request === selectionVersion) compare.disabled = false;
+                }
+            };
+        }
         if (status) status.textContent = "Lecture des objectifs et propositions…";
         try {
             if (!skillCatalogCache.length) await window.loadSkillCatalog();
+            if (!current()) return;
             const data = await apiCall("/api/learning/goals");
+            if (!current()) return;
             const proposals = data.suggestions?.proposals || [];
             const goals = data.persisted?.goals || [];
             proposalsList.replaceChildren();
@@ -1527,15 +1627,18 @@ document.addEventListener("DOMContentLoaded", () => {
                 adopt.type = "button";
                 adopt.textContent = "Adopter cet objectif";
                 adopt.addEventListener("click", async () => {
+                    if (!current()) return;
                     adopt.disabled = true;
                     try {
                         await apiCall("/api/goals", {
                             method: "POST",
                             body: { title: proposal.title, steps: proposal.steps }
                         });
+                        if (!current()) return;
                         if (status) status.textContent = "Objectif adopté et enregistré. Il pourra progresser avec des preuves.";
                         await window.loadPersonalLearningGoals();
                     } catch (error) {
+                        if (!current()) return;
                         adopt.disabled = false;
                         if (status) status.textContent = "Objectif non enregistré : " + error.message;
                     }
@@ -1558,6 +1661,25 @@ document.addEventListener("DOMContentLoaded", () => {
                 const progress = document.createElement("p");
                 progress.textContent = "Progression : " + Math.round(goal.progress || 0) + " % · " + goal.status;
                 card.append(title, progress);
+                if (compare && priority && goal.status === "active"
+                    && Number.isSafeInteger(goal.id) && goal.steps?.some(step => step.status === "pending")) {
+                    const label = document.createElement("label");
+                    label.className = "inline-check";
+                    const include = document.createElement("input");
+                    include.type = "checkbox";
+                    const description = document.createElement("span");
+                    description.textContent = "Comparer « " + goal.title + " »";
+                    label.append(include, description);
+                    card.appendChild(label);
+                    include.addEventListener("change", () => {
+                        if (!current()) return;
+                        selectionVersion++;
+                        if (include.checked) selected.add(goal.id);
+                        else selected.delete(goal.id);
+                        priority.textContent = selected.size > 10 ? "Choisis dix objectifs au maximum." : "";
+                        compare.disabled = selected.size < 2 || selected.size > 10;
+                    });
+                }
                 (goal.steps || []).forEach(step => {
                     const row = document.createElement("div");
                     row.className = "goal-step-row";
@@ -1573,6 +1695,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     save.className = "secondary";
                     save.textContent = step.status === "completed" ? "Actualiser la preuve" : "Enregistrer la preuve";
                     save.addEventListener("click", async () => {
+                        if (!current()) return;
                         if (!evidence.value.trim()) {
                             if (status) status.textContent = "Ajoute une preuve avant de valider l'étape.";
                             evidence.focus();
@@ -1589,9 +1712,11 @@ document.addEventListener("DOMContentLoaded", () => {
                                     completed: true
                                 }
                             });
+                            if (!current()) return;
                             if (status) status.textContent = "Preuve enregistrée. Progression recalculée à partir des étapes documentées.";
                             await window.loadPersonalLearningGoals();
                         } catch (error) {
+                            if (!current()) return;
                             save.disabled = false;
                             if (status) status.textContent = "Preuve non enregistrée : " + error.message;
                         }
@@ -1671,6 +1796,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     assess.type = "button";
                     assess.textContent = "Valider l'évaluation de compétence";
                     assess.addEventListener("click", async () => {
+                        if (!current()) return;
                         const proof = assessmentEvidence.value.trim();
                         const score = Number(scoreInput.value);
                         if (!approval.checked) {
@@ -1693,12 +1819,15 @@ document.addEventListener("DOMContentLoaded", () => {
                                     goal_step_id: Number(stepSelect.value)
                                 }
                             });
+                            if (!current()) return;
                             if (status) status.textContent = result.assessment?.passed
                                 ? "Évaluation liée et réussie. L'arbre des compétences a été recalculé."
                                 : "Évaluation liée mais non réussie : aucun niveau supplémentaire n'est attribué.";
                             await window.loadSkills();
+                            if (!current()) return;
                             await window.loadPersonalLearningGoals();
                         } catch (error) {
+                            if (!current()) return;
                             assess.disabled = false;
                             if (status) status.textContent = "Évaluation refusée : " + error.message;
                         }
@@ -1719,6 +1848,9 @@ document.addEventListener("DOMContentLoaded", () => {
             });
             if (status) status.textContent = proposals.length + " proposition(s) · " + goals.length + " objectif(s) persisté(s). Aucune proposition n'a été adoptée automatiquement.";
         } catch (error) {
+            if (!current()) return;
+            goalsList.replaceChildren();
+            proposalsList.replaceChildren();
             if (status) status.textContent = "Impossible de charger les objectifs : " + error.message;
         }
     };

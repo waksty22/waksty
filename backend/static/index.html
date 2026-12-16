@@ -1423,6 +1423,16 @@
               <button type="button" class="secondary" onclick="loadVocabulary()">Actualiser les mots</button>
             </div>
             <pre id="vocabularyOutput" class="output" aria-live="polite">Aucun mot chargé.</pre>
+            <h4>Exercices de phrases</h4>
+            <form id="sentenceForm">
+              <label for="sentenceText">Phrase à vérifier ou à compléter</label>
+              <p id="sentenceHelp" class="muted">Utilise des mots validés et une relation enseignée.
+                Pour retrouver le complément, termine par un point d’interrogation séparé par une espace.</p>
+              <input id="sentenceText" type="text" required maxlength="256" aria-describedby="sentenceHelp"
+                     placeholder="Le train bleu passe devant ?">
+              <button type="submit" class="secondary" id="sentenceCheck">Vérifier la phrase</button>
+              <p id="sentenceResult" class="status" role="status" aria-live="polite"></p>
+            </form>
           </div>
         </div>
 
@@ -1717,9 +1727,12 @@ En attente de synchronisation du cerveau...
             <div class="agenda-empty">Aucune proposition chargée.</div>
           </div>
           <h4 style="margin-top:18px">Objectifs suivis</h4>
+          <p class="muted">Sélectionne de deux à dix objectifs actifs pour comparer leurs priorités. Aucune étape ne sera modifiée.</p>
           <div id="personalGoalsList" class="agenda-list">
             <div class="agenda-empty">Aucun objectif chargé.</div>
           </div>
+          <button type="button" class="secondary" id="compareGoals" disabled>Comparer les priorités</button>
+          <p id="goalPriority" class="status" role="status" aria-live="polite"></p>
           <p class="muted small" style="margin-top:12px">Une proposition n'est pas un objectif actif. Tu dois l'adopter. Une étape ne progresse qu'avec une preuve écrite et rattachée à ton compte.</p>
         </section>
 

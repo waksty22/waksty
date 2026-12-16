@@ -255,9 +255,9 @@ def associate_word_with_observation(
     now = utc_now()
     # Keep the vocabulary transition and its supporting visual proof atomic,
     # including when this function runs inside a caller-owned transaction.
-    savepoint = f"visual_association_{uuid.uuid4().hex}"
-    db.execute(f"SAVEPOINT {savepoint}")
-    try:
+    from storage.learning_transaction import learning_transaction
+
+    with learning_transaction(db):
         db.execute(
             """INSERT INTO word_visual_associations
                (user_id, word, observation_id, evidence, created_at)
@@ -274,11 +274,6 @@ def associate_word_with_observation(
                    WHERE user_id=? AND word=? AND state='imitated'""",
                 (now, user_id, word),
             )
-        db.execute(f"RELEASE SAVEPOINT {savepoint}")
-    except Exception:
-        db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
-        db.execute(f"RELEASE SAVEPOINT {savepoint}")
-        raise
     return {
         "word": word,
         "observation_id": observation_id,

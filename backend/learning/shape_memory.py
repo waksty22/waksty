@@ -1,0 +1,119 @@
+"""Small offline recognizer for segmented silhouettes, never identity proof."""
+from .perception_fusion import observation_digest, observation_session
+from .object_learning import _require_known_object
+from .sensory import _load_strict_metadata, _require_user_id, record_observation
+
+SOURCE = "supervised_silhouette_v1"
+
+
+def describe_mask(mask):
+    """Project one binary silhouette onto an 8 by 8 grid after cropping padding."""
+    if (not isinstance(mask, list) or not 4 <= len(mask) <= 128
+            or not isinstance(mask[0], str) or not 4 <= len(mask[0]) <= 128
+            or any(not isinstance(row, str) or len(row) != len(mask[0])
+                   or set(row) - {"0", "1"} for row in mask)):
+        raise ValueError("Masque binaire rectangulaire requis.")
+    points = [(x, y) for y, row in enumerate(mask) for x, bit in enumerate(row) if bit == "1"]
+    if len(points) < 12:
+        raise ValueError("Silhouette trop petite.")
+    left, top = map(min, zip(*points))
+    right, bottom = map(max, zip(*points))
+    width, height = right - left + 1, bottom - top + 1
+    if min(width, height) < 4:
+        raise ValueError("Silhouette trop étroite.")
+    # Sample sixteen subpixels per cell. Discard size and offset, preserve
+    # aspect ratio so a long bar cannot match a square.
+    grid = []
+    for row in range(8):
+        for col in range(8):
+            grid.append(sum(
+                mask[top + (row*8 + dy)*height // 64][left + (col*8 + dx)*width // 64] == "1"
+                for dy in (1, 3, 5, 7) for dx in (1, 3, 5, 7)
+            ))
+    return {"aspect": width / height, "grid": grid}
+
+
+def teach_shape(db, user_id, word, mask, evidence, *, approved=False):
+    """An example can only refine an object the owner has already validated."""
+    if (approved is not True or not isinstance(evidence, str) or not evidence.strip()
+            or len(evidence) > 500):
+        raise ValueError("Validation et preuve de reconnaissance requises.")
+    word, object_id = _require_known_object(db, user_id, word)
+    original = db.execute(
+        """SELECT o.*,a.evidence FROM word_visual_associations a
+           JOIN sensory_observations o ON o.observation_id=a.observation_id AND o.user_id=a.user_id
+           WHERE a.user_id=? AND a.word=? AND o.modality='vision'
+           ORDER BY a.id DESC LIMIT 1""", (_require_user_id(user_id), word),
+    ).fetchone()
+    if not original or not isinstance(original["evidence"], str) or not original["evidence"].strip():
+        raise ValueError("Association visuelle sans preuve.")
+    observation_session(original)
+    descriptor = describe_mask(mask)
+    return record_observation(
+        db, user_id, "vision", word, SOURCE, confidence=0.0,
+        metadata={**descriptor, "object_id": object_id, "evidence": evidence.strip(),
+                  "visual_id": original["observation_id"], "visual_sha256": observation_digest(original),
+                  "supervisor_approved": True, "semantic_analysis_performed": False},
+    )
+
+
+def _similar(first, second):
+    ratio, grid = second.get("aspect"), second.get("grid")
+    if (type(ratio) not in (int, float) or not 1/32 <= ratio <= 32
+            or not isinstance(grid, list) or len(grid) != 64
+            or any(type(value) is not int or not 0 <= value <= 16 for value in grid)):
+        return False
+    if max(first["aspect"], ratio) > 1.12 * min(first["aspect"], ratio):
+        return False
+    union = sum(max(a, b) for a, b in zip(first["grid"], grid))
+    overlap = sum(min(a, b) for a, b in zip(first["grid"], grid))
+    return union > 0 and overlap / union >= 0.90
+
+
+def recognize_shape(db, user_id, mask):
+    """Only propose a word. An unknown or ambiguous shape never changes knowledge."""
+    owner = _require_user_id(user_id)
+    descriptor = describe_mask(mask)
+    result = {"candidate": None, "observation_id": None, "conflict": False,
+              "requires_confirmation": True, "read_only": True}
+    after = ""
+    while True:
+        rows = db.execute(
+            """SELECT s.observation_id AS lesson_id,s.content AS word,
+                      s.metadata_json AS descriptor,original.*,a.evidence AS visual_evidence
+               FROM sensory_observations s
+               JOIN personal_vocabulary v ON v.user_id=s.user_id AND v.word=s.content
+               JOIN world_entities e ON e.user_id=s.user_id AND e.id='object:' || s.content
+               JOIN word_visual_associations a ON a.user_id=s.user_id AND a.word=s.content
+                 AND a.observation_id=CASE WHEN json_valid(s.metadata_json)
+                     THEN json_extract(s.metadata_json,'$.visual_id') END
+               JOIN sensory_observations original
+                 ON a.observation_id=original.observation_id AND a.user_id=original.user_id
+               WHERE s.user_id=? AND s.modality='vision' AND s.source=? AND s.observation_id>?
+                 AND v.state IN ('recognized','understood','usable') AND e.entity_type='object'
+                 AND original.modality='vision' AND original.source<>s.source
+               ORDER BY s.observation_id LIMIT 100""", (owner, SOURCE, after),
+        ).fetchall()
+        for row in rows:
+            try:
+                meta = _load_strict_metadata(row["descriptor"])
+                observation_session(row)
+                digest = observation_digest(row)
+            except (TypeError, ValueError):
+                continue
+            word = row["word"]
+            if (not isinstance(word, str) or not word.strip() or len(word) > 80
+                    or not isinstance(row["visual_evidence"], str) or not row["visual_evidence"].strip()
+                    or meta.get("visual_id") != row["observation_id"]
+                    or meta.get("visual_sha256") != digest
+                    or meta.get("object_id") != "object:" + word
+                    or meta.get("supervisor_approved") is not True
+                    or not isinstance(meta.get("evidence"), str) or not meta["evidence"].strip()
+                    or not _similar(descriptor, meta)):
+                continue
+            if result["candidate"] and word != result["candidate"]:
+                return dict(result, conflict=True, candidate=None, observation_id=None)
+            result.update(candidate=word, observation_id=row["lesson_id"])
+        if len(rows) < 100:
+            return result
+        after = rows[-1]["lesson_id"]

@@ -163,8 +163,10 @@ from learning.curriculum import (
 )
 _boot_import_mark("done:learning.curriculum")
 _boot_import_mark("begin:learning.language")
+from storage.learning_transaction import learning_transaction
 from learning.sentences import practice_sentence
 from learning.tones import teach_tone, recognize_tone
+from learning.shape_memory import teach_shape, recognize_shape
 from learning.language import (
     init_language_tables, advance_word, list_vocabulary,
     get_usable_words, get_repeatable_words, gate_spoken_text,
@@ -212,7 +214,7 @@ _boot_import_mark("done:learning.causal_learning")
 _boot_import_mark("begin:learning.personal_goals")
 from learning.personal_goals import (
     suggest_personal_learning_goals, list_personal_learning_goals,
-    record_personal_goal_step, update_goal_progress,
+    record_personal_goal_step, update_goal_progress, compare_learning_priorities,
 )
 _boot_import_mark("done:learning.personal_goals")
 _boot_import_mark("begin:learning.supervised_learning")
@@ -5946,6 +5948,21 @@ async def api_update_skill(auth=Depends(require_auth)):
         detail="La progression par XP libre est désactivée. Utilise une évaluation de sous-compétence avec preuve et validation du superviseur.",
     )
 
+class PriorityComparison(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    goal_ids: list[StrictInt] = Field(min_length=2, max_length=10)
+
+
+@app.post("/api/cognition/priorities")
+def api_compare_priorities(payload: PriorityComparison, auth=Depends(require_auth)):
+    owner = _authenticated_user(auth)
+    try:
+        with db_connection() as db:
+            return compare_learning_priorities(db, owner, payload.goal_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.get("/api/cognition/initiative")
 def api_initiative(auth=Depends(require_auth)):
     user_id = _authenticated_user(auth)
@@ -6739,6 +6756,40 @@ async def api_list_sensory_observations(auth=Depends(require_auth)):
         return {"observations": list_observations(db, user_id)}
 
 
+class ShapeSample(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mask: list[str] = Field(min_length=4, max_length=128)
+
+
+class ShapeLesson(ShapeSample):
+    word: str = Field(min_length=1, max_length=80)
+    evidence: str = Field(min_length=1, max_length=500)
+    supervisor_approved: StrictBool = False
+
+
+@app.post("/api/perception/shapes/teach")
+def api_teach_shape(payload: ShapeLesson, auth=Depends(require_auth)):
+    owner = _authenticated_user(auth)
+    if not payload.supervisor_approved:
+        raise HTTPException(status_code=403, detail="Validation explicite requise.")
+    try:
+        with db_connection() as db, learning_transaction(db):
+            return teach_shape(db, owner, payload.word, payload.mask, payload.evidence,
+                               approved=payload.supervisor_approved)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/perception/shapes/recognize")
+def api_recognize_shape(payload: ShapeSample, auth=Depends(require_auth)):
+    owner = _authenticated_user(auth)
+    try:
+        with db_connection() as db:
+            return recognize_shape(db, owner, payload.mask)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 class ToneSample(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sample_rate: StrictInt
@@ -6855,7 +6906,9 @@ async def api_associate_visual_word(
     user_id = _authenticated_user(auth)
     data = await _json_object(request)
     try:
-        with db_connection() as db:
+        # Commit recognition only after both world entities and the link
+        # exist. A released outer SQLite savepoint would otherwise commit early.
+        with db_connection() as db, learning_transaction(db):
             result = associate_word_with_observation(
                 db, user_id,
                 data.get("word", ""),
@@ -6881,7 +6934,6 @@ async def api_associate_visual_word(
                 relation_type="associated_with_visual_observation",
                 source_type="confirmed", confidence=0.65,
             )
-            db.commit()
         return {"ok": True, "association": result}
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))

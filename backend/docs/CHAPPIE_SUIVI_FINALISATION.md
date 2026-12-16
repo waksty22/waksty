@@ -1,4 +1,4 @@
-# Suivi unique — finalisation avant robot
+# Chappie — suivi des validations logicielles
 
 ## Tableau de reprise — intégration locale du 16 décembre 2026
 
@@ -90,6 +90,7 @@ restent soumises aux protections, à la revue et à l’autorisation requises.
 
 ## Archives des relevés antérieurs
 
+# Suivi unique — finalisation avant robot
 État initial vérifié le 15 décembre 2026. Production Render: 9ea4ce1e0967ceeb9dfc48ad50200ee33af680ed (#590), live. PR #591 en validation; ne pas compter ses changements comme acquis.
 ## Méthode
 Chaque critère reçoit D (développé), A (preuve automatisée), R (preuve réelle) ou ? (preuve à retrouver). Un critère logiciel est clôturé sur preuve A suffisante; les critères humains sont suivis séparément. Pourcentage mesurable = critères logiciels clôturés / critères logiciels définis, pondération égale, uniquement après inventaire exhaustif et vérification des preuves. Les anciens scores ci-dessous sont des estimations historiques, pas des mesures. Ne pas les augmenter sans preuve. Le robot physique est exclu.

@@ -1836,14 +1836,61 @@ def get_skills_summary(user_id: str, *, include_legacy: bool = True) -> dict[str
         "legacy_aggregate_xp_affects_maturity": False,
     }
 
+def _check_local_reset_ownership(db: sqlite3.Connection, user_id: str) -> set[str]:
+    """Refuse inconsistent ownership before any cascading SQLite deletion."""
+    tables = {
+        row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+    }
+    scoped = {
+        name for name in tables
+        if db.execute("SELECT 1 FROM pragma_table_info(?) WHERE name='user_id'", (name,)).fetchone()
+    }
+
+    def quoted(name):
+        return '"' + name.replace('"', '""') + '"'
+
+    for child in scoped:
+        for fk in db.execute("SELECT * FROM pragma_foreign_key_list(?)", (child,)).fetchall():
+            parent, column, target = fk[2:5]
+            if parent not in scoped or fk[6].upper() != "CASCADE":
+                continue
+            if not target:
+                raise RuntimeError("Référence de propriété ambiguë.")
+            conflict = db.execute(
+                f"""SELECT 1 FROM {quoted(child)} AS c JOIN {quoted(parent)} AS p
+                    ON c.{quoted(column)}=p.{quoted(target)}
+                    WHERE p.user_id=? AND c.user_id IS NOT p.user_id LIMIT 1""",
+                (user_id,),
+            ).fetchone()
+            if conflict:
+                raise RuntimeError("Données liées à un autre compte. Opération annulée.")
+    return tables
+
+
 def reset_chappie_life(user_id: str) -> dict[str, Any]:
     user_id = valid_user(user_id)
     now = utc_now()
 
     cognitive_engine.invalidate_cache(user_id)  
 
-    with db_connection() as db:  
-        _reset_skill_progress(db, user_id, now)  
+    if StorageSettings.from_env().backend != "sqlite":
+        raise RuntimeError("Cette opération est réservée au stockage SQLite local.")
+    local = StorageSettings(backend="sqlite", sqlite_path=str(DB_PATH))
+    with scoped_connection(local, open_storage_connection) as db:
+        db.execute("BEGIN IMMEDIATE")
+        tables = _check_local_reset_ownership(db, user_id)
+        _reset_skill_progress(db, user_id, now)
+
+        # These histories and queued jobs can survive even if their features
+        # are now disabled. Only clear known experience tables, never profiles.
+        for table in (
+            "conversation_finalization_outbox", "cognitive_cycle_events",
+            "cognitive_cycle_runs", "personal_vocabulary_history", "object_property_history",
+        ):
+            if table in tables:
+                db.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
 
         db.execute("DELETE FROM memories WHERE user_id=?", (user_id,))
         db.execute("DELETE FROM memories_v19 WHERE user_id=?", (user_id,))

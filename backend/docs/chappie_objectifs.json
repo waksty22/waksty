@@ -300,13 +300,15 @@
       "acceptance": "Analyser les rôles et compléter des énoncés connus, y compris des groupes de plusieurs mots",
       "state": "simulation",
       "evidence": [
-        "backend/tests/test_sentence_practice.py"
+        "backend/tests/test_sentence_practice.py",
+        "backend/tests-js/goal-priorities.test.mjs"
       ],
       "tests": [
-        "backend/tests/test_sentence_practice.py"
+        "backend/tests/test_sentence_practice.py",
+        "backend/tests-js/goal-priorities.test.mjs"
       ],
-      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
-      "pull_request": 617,
+      "validated_commit": "470c94f2c68c38f20c79cb8b076e34c381d61eca",
+      "pull_request": 618,
       "human_required": false,
       "dependencies": "",
       "real_world_verified": false,
@@ -473,20 +475,23 @@
       "id": "E1",
       "description": "Reconnaître et apprendre des objets",
       "acceptance": "Reconnaître une nouvelle vue d’un objet appris et rejeter un objet différent",
-      "state": "partiel",
+      "state": "simulation",
       "evidence": [
         "backend/tests/test_multimodal_object_memory_retrieval.py",
-        "backend/tests/test_visual_association_shared_learning.py"
+        "backend/tests/test_visual_association_shared_learning.py",
+        "backend/tests/test_shape_memory.py"
       ],
       "tests": [
         "backend/tests/test_multimodal_object_memory_retrieval.py",
-        "backend/tests/test_visual_association_shared_learning.py"
+        "backend/tests/test_visual_association_shared_learning.py",
+        "backend/tests/test_shape_memory.py"
       ],
-      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
-      "pull_request": 604,
+      "validated_commit": "470c94f2c68c38f20c79cb8b076e34c381d61eca",
+      "pull_request": 618,
       "human_required": false,
-      "dependencies": "Le lien supervisé existe. Évaluer la reconnaissance de nouvelles vues sans dépendre du modèle.",
-      "real_world_verified": false
+      "dependencies": "",
+      "real_world_verified": false,
+      "scope": "Silhouettes binaires segmentées. Variation de position, d’échelle et de contour. Aucune reconnaissance générale en scène naturelle."
     },
     {
       "id": "E2",
@@ -712,20 +717,25 @@
       "id": "G3",
       "description": "Motivations et préférences",
       "acceptance": "Conserver les préférences et expliquer le choix entre motivations concurrentes",
-      "state": "partiel",
+      "state": "simulation",
       "evidence": [
         "backend/tests/test_affective_preference_evidence.py",
-        "backend/tests/test_v50_10_personal_learning_goals.py"
+        "backend/tests/test_v50_10_personal_learning_goals.py",
+        "backend/tests/test_motivation_arbitration.py",
+        "backend/tests-js/goal-priorities.test.mjs"
       ],
       "tests": [
         "backend/tests/test_affective_preference_evidence.py",
-        "backend/tests/test_v50_10_personal_learning_goals.py"
+        "backend/tests/test_v50_10_personal_learning_goals.py",
+        "backend/tests/test_motivation_arbitration.py",
+        "backend/tests-js/goal-priorities.test.mjs"
       ],
-      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
-      "pull_request": 604,
+      "validated_commit": "470c94f2c68c38f20c79cb8b076e34c381d61eca",
+      "pull_request": 618,
       "human_required": false,
-      "dependencies": "Vérifier l’arbitrage lorsque des objectifs admissibles se contredisent.",
-      "real_world_verified": false
+      "dependencies": "",
+      "real_world_verified": false,
+      "scope": "Comparaison en lecture seule de deux à dix objectifs actifs. Préférence documentée, reprise d’un travail prouvé ou abstention."
     },
     {
       "id": "G4",
@@ -884,14 +894,16 @@
       "state": "partiel",
       "evidence": [
         "backend/tests-js/chat-interaction.test.mjs",
-        "backend/tests/test_frontend_privacy.py"
+        "backend/tests/test_frontend_privacy.py",
+        "backend/tests-js/goal-priorities.test.mjs"
       ],
       "tests": [
         "backend/tests-js/chat-interaction.test.mjs",
-        "backend/tests/test_frontend_privacy.py"
+        "backend/tests/test_frontend_privacy.py",
+        "backend/tests-js/goal-priorities.test.mjs"
       ],
-      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
-      "pull_request": 605,
+      "validated_commit": "470c94f2c68c38f20c79cb8b076e34c381d61eca",
+      "pull_request": 618,
       "human_required": true,
       "dependencies": "Vérifier les annonces au lecteur d’écran.",
       "real_world_verified": false

@@ -7798,40 +7798,40 @@ async def websocket_endpoint(
     try:
         live_init_started_at = time.monotonic()
         log.info("[GEMINI LIVE] Ouverture session modèle=%s", GEMINI_LIVE_MODEL)
+        identity_prompt = get_identity_prompt(user_id) + (
+            " En mode vocal, au stade 0 à 2, réponds avec un seul mot autorisé. "
+            "Pour imiter un mot entendu, prononce uniquement ce mot, sans "
+            "introduction ni explication. Si aucun mot ne convient, reste silencieux."
+        )
+        def prepare_initial_context():
+            # Keep the database phase entirely inside one worker thread.
+            with live_database_phase():
+                identity_message, brain_snapshot = build_untrusted_identity_context_message(
+                    user_id, include_shared_snapshot=True
+                )
+                identity_ready_at = time.monotonic()
+                with db_connection() as language_db:
+                    words = sorted(get_repeatable_words(language_db, user_id))
+            return identity_message, brain_snapshot, words, identity_ready_at
+
+        preparation_task = asyncio.create_task(asyncio.to_thread(prepare_initial_context))
+        identity_context_message, initial_brain_snapshot, repeatable_words, live_identity_ready_at = (
+            await supervise_live_initialization(preparation_task, websocket)
+        )
+        live_context_ready_at = time.monotonic()
+        log.info(
+            "[GEMINI LIVE TIMING] preparation_identite_seconds=%.2f",
+            live_identity_ready_at - live_init_started_at,
+        )
+        log.info(
+            "[GEMINI LIVE TIMING] vocabulaire_et_cerveau_seconds=%.2f",
+            live_context_ready_at - live_identity_ready_at,
+        )
         async with supervised_gemini_connection(websocket) as gemini_ws:
             live_connection_ready_at = time.monotonic()
             log.info(
                 "[GEMINI LIVE TIMING] connexion_gemini_seconds=%.2f",
-                live_connection_ready_at - live_init_started_at,
-            )
-            identity_prompt = get_identity_prompt(user_id) + (
-                " En mode vocal, au stade 0 à 2, réponds avec un seul mot autorisé. "
-                "Pour imiter un mot entendu, prononce uniquement ce mot, sans "
-                "introduction ni explication. Si aucun mot ne convient, reste silencieux."
-            )
-            def prepare_initial_context():
-                # Keep the database phase entirely inside one worker thread.
-                with live_database_phase():
-                    identity_message, brain_snapshot = build_untrusted_identity_context_message(
-                        user_id, include_shared_snapshot=True
-                    )
-                    identity_ready_at = time.monotonic()
-                    with db_connection() as language_db:
-                        words = sorted(get_repeatable_words(language_db, user_id))
-                return identity_message, brain_snapshot, words, identity_ready_at
-
-            preparation_task = asyncio.create_task(asyncio.to_thread(prepare_initial_context))
-            identity_context_message, initial_brain_snapshot, repeatable_words, live_identity_ready_at = (
-                await supervise_live_initialization(preparation_task, websocket)
-            )
-            live_context_ready_at = time.monotonic()
-            log.info(
-                "[GEMINI LIVE TIMING] preparation_identite_seconds=%.2f",
-                live_identity_ready_at - live_connection_ready_at,
-            )
-            log.info(
-                "[GEMINI LIVE TIMING] vocabulaire_et_cerveau_seconds=%.2f",
-                live_context_ready_at - live_identity_ready_at,
+                live_connection_ready_at - live_context_ready_at,
             )
             live_turn_state["repeatable_words"] = set(repeatable_words)
             live_turn_state["brain_snapshot_fingerprint"] = json.dumps(
@@ -7889,7 +7889,7 @@ async def websocket_endpoint(
             live_setup_sent_at = time.monotonic()
             log.info(
                 "[GEMINI LIVE TIMING] preparation_setup_seconds=%.2f",
-                live_setup_sent_at - live_context_ready_at,
+                live_setup_sent_at - live_connection_ready_at,
             )
 
             try:

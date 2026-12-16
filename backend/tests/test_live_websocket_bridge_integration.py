@@ -58,6 +58,8 @@ class FakeGeminiWebSocket:
         self.sent = []
         self._setup_read = False
         self.refresh_count = 0
+        self.input_received = asyncio.Event()
+        self.second_input_sent = asyncio.Event()
 
     async def send(self, payload):
         message = json.loads(payload)
@@ -75,6 +77,10 @@ class FakeGeminiWebSocket:
             # refresh is still in flight.
             await asyncio.sleep(0)
         self.sent.append(message)
+        if "realtimeInput" in message:
+            if self.input_received.is_set():
+                self.second_input_sent.set()
+            self.input_received.set()
 
     async def recv(self):
         if self._setup_read:
@@ -85,8 +91,17 @@ class FakeGeminiWebSocket:
     def __aiter__(self):
         async def iterate():
             try:
+                # A provider cannot answer an input still waiting for its
+                # memory lookup. Keep the two-turn socket open for input two.
+                if self.client.coordinate_refresh or (
+                    self.client.incoming_payloads and
+                    self.client.incoming_payloads[0]["action"] == "audio_transcript_ready"
+                ):
+                    await asyncio.wait_for(self.input_received.wait(), timeout=3)
                 for response in self.responses:
                     yield json.dumps(response)
+                if self.client.coordinate_refresh:
+                    await asyncio.wait_for(self.second_input_sent.wait(), timeout=3)
             finally:
                 self.client.provider_finished.set()
 
@@ -1052,3 +1067,150 @@ def test_websocket_bridge_rejects_malformed_pcm_chunks_before_provider_relay(
         if message.get("realtimeInput", {}).get("audio") is not None
     ]
     assert relayed_audio == ["AAAAAAAA"]
+
+
+def test_initial_memory_and_vocabulary_share_worker_before_live_history(live_bridge, monkeypatch):
+    import threading
+
+    run, _, _ = live_bridge
+    loop_thread = threading.get_ident()
+    calls = []
+    original = server.build_untrusted_identity_context_message
+
+    def identity(user_id, *, include_shared_snapshot):
+        calls.append(("identity", user_id, threading.get_ident(), include_shared_snapshot))
+        return original(user_id, include_shared_snapshot=include_shared_snapshot)
+
+    def vocabulary(db, user_id):
+        calls.append(("vocabulary", user_id, threading.get_ident()))
+        return ["bonjour"]
+
+    monkeypatch.setattr(server, "build_untrusted_identity_context_message", identity)
+    monkeypatch.setattr(server, "get_repeatable_words", vocabulary)
+    monkeypatch.setattr(server, "build_live_initial_history", lambda identity, words, brain: identity)
+    provider = run([])
+    worker = calls[0][2]
+    assert worker != loop_thread
+    assert calls == [("identity", "creator", worker, True), ("vocabulary", "creator", worker)]
+    assert provider.sent[1]["clientContent"]["turns"] == [
+        {"role": "user", "parts": [{"text": "identity"}]}
+    ]
+
+
+def test_disconnect_after_commit_does_not_duplicate_the_turn(live_bridge, monkeypatch):
+    run, _, client = live_bridge
+    saves = []
+    original_send = client.send_json
+
+    async def disconnect_on_reply(message):
+        if message.get("type") == "text":
+            raise WebSocketDisconnect(code=1001)
+        await original_send(message)
+
+    def save(user, text, reply, **kwargs):
+        saves.append((text, reply, kwargs["source"]))
+        return 21
+
+    monkeypatch.setattr(server, "save_conversation_turn", save)
+    monkeypatch.setattr(client, "send_json", disconnect_on_reply)
+    run([{"serverContent": {"inputTranscription": {"text": "bonjour"},
+                            "outputTranscription": {"text": "bonjour"}, "turnComplete": True}}])
+    assert saves == [("bonjour", "bonjour", "gemini_live")]
+
+
+def test_confirmed_live_writes_doubt_and_refresh_do_not_block_the_loop(live_bridge, monkeypatch):
+    import threading
+
+    run, _, client = live_bridge
+    main_thread = threading.get_ident()
+    monkeypatch.setattr(server, "record_memory_relevance_doubt_trace", lambda *args, **kwargs: None)
+    calls = {}
+    for name in ("update_emotions_once", "record_confirmed_turn_learning",
+                 "save_conversation_turn", "record_memory_relevance_doubt_trace",
+                 "get_shared_brain_snapshot", "get_repeatable_words"):
+        original = getattr(server, name)
+
+        def watch(*args, original=original, name=name, **kwargs):
+            calls[name] = threading.get_ident()
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(server, name, watch)
+    run([{"serverContent": {"inputTranscription": {"text": "bonjour"},
+                            "outputTranscription": {"text": "bonjour"}, "turnComplete": True}}])
+    assert {"type": "turn_complete"} in client.sent
+    assert len(calls) == 6 and main_thread not in calls.values()
+    assert len({calls[name] for name in ("update_emotions_once", "record_confirmed_turn_learning",
+                                         "save_conversation_turn")}) == 1
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_cancel_during_live_write_waits_before_partial_recovery(live_bridge, monkeypatch, committed):
+    import threading
+
+    run, _, client = live_bridge
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def store(user, text, reply, *, source, **kwargs):
+        if source == "gemini_live":
+            started.set()
+            assert release.wait(timeout=3)
+            calls.append("committed" if committed else "failed")
+            if not committed:
+                raise RuntimeError("interrupted write")
+            return 42
+        calls.append((source, text, reply))
+
+    async def cancel_during_commit(client_task, provider_task, _websocket):
+        try:
+            assert await asyncio.to_thread(started.wait, 3)
+            provider_task.cancel()
+            await asyncio.sleep(0)
+            release.set()
+        finally:
+            client_task.cancel()
+            await asyncio.gather(client_task, provider_task, return_exceptions=True)
+
+    monkeypatch.setattr(server, "save_conversation_turn", store)
+    monkeypatch.setattr(server, "supervise_live_bridge_tasks", cancel_during_commit)
+    run([{"serverContent": {"inputTranscription": {"text": "bonjour"},
+                            "outputTranscription": {"text": "bonjour"}, "turnComplete": True}}])
+    assert calls == (["committed"] if committed else [
+        "failed", ("gemini_live_interrupted", "bonjour", "")
+    ])
+    assert not any(m.get("type") in {"audio_stream", "text", "turn_complete"} for m in client.sent)
+
+
+def test_slow_text_recall_is_rebuilt_if_the_previous_turn_commits(live_bridge, monkeypatch):
+    import threading
+
+    run, calls, client = live_bridge
+    client.incoming_payloads = [{"action": "text", "text": value}
+                                for value in ("premier", "suivant")]
+    started, release = threading.Event(), threading.Event()
+    reads = []
+    loop_thread = threading.get_ident()
+
+    def lookup(db, owner, query, version):
+        assert threading.get_ident() != loop_thread
+        reads.append(query)
+        if len(reads) == 2:
+            started.set()
+            assert release.wait(timeout=3)
+            return {"stale": True}
+        return {"recall": query}
+
+    async def responses(provider):
+        assert await asyncio.to_thread(started.wait, 3)
+        yield json.dumps({"serverContent": {"turnComplete": True}})
+        release.set()
+        await asyncio.wait_for(provider.second_input_sent.wait(), 3)
+
+    monkeypatch.setattr(server, "build_live_query_brain_refresh_message", lookup)
+    monkeypatch.setattr(server, "record_memory_relevance_doubt_trace", lambda *args, **kwargs: None)
+    monkeypatch.setattr(FakeGeminiWebSocket, "__aiter__", responses)
+    provider = run([])
+    assert len(reads) == 3 and reads[0] == "premier" and reads[-1] == "suivant"
+    assert not any(message.get("stale") for message in provider.sent)
+    assert provider.sent[-2:] == [{"recall": "suivant"}, {"realtimeInput": {"text": "suivant"}}]
+    assert calls["learning"] == [("creator", "premier")]

@@ -2,7 +2,7 @@
 
 ## Tableau de reprise — intégration locale du 16 décembre 2026
 
-**68/84 (81,0 %) critères d’acceptation vérifiés** sur les versions candidates ci-dessous.
+**69/84 (82,1 %) critères d’acceptation vérifiés** sur les versions candidates ci-dessous.
 Les 12 étapes sont pondérées par leur nombre de critères. Une entrée distincte de
 chaque colonne de validation vaut un point, quel que soit le nombre de tests ou
 de commits. Une preuve locale clôt uniquement le cas défini. Les essais réels ou
@@ -22,18 +22,18 @@ historiques en fin de document ne servent plus au calcul.
 | 5 Langage | 4/5 | 80,0 % | [Exposition sans maîtrise](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_language.py) · [Correction atomique](https://github.com/waksty22/waksty/blob/f51ab290b184b70500642dd6a544f0d4e7e2077d/backend/tests/test_language_corrections.py) · [Transmission entre processus](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_shared_brain_vocabulary_restart.py) · [Démonstration soumise à preuve](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_supervised_learning.py) | Vérifier la restitution d’un mot enseigné avec le fournisseur vocal |
 | 6 Perception | 5/6 | 83,3 % | [Observation sonore sourcée](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_sensory.py) · [Fenêtre temporelle](https://github.com/waksty22/waksty/blob/67010217060b9cf18ceb8e98d17abea3065dae6c/backend/tests/test_perception_fusion.py) · [Coïncidence distincte de la compréhension](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_multimodal_learning.py) · [Promotion supervisée](https://github.com/waksty22/waksty/blob/67010217060b9cf18ceb8e98d17abea3065dae6c/backend/tests/test_perception_promotion.py) · [Arrêt de capture et autorisations tardives](https://github.com/waksty22/waksty/blob/67010217060b9cf18ceb8e98d17abea3065dae6c/backend/tests-js/media-lifecycle.test.mjs) | Évaluer la synchronisation caméra et microphone réels |
 | 7 Monde et relations | 5/6 | 83,3 % | [Provenance des propriétés](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_world_model_provenance.py) · [Corrections concurrentes](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_object_learning.py) · [Consentement spatial et révocation](https://github.com/waksty22/waksty/blob/bc2c1f48ed0a31a6749ff71544f21fe371a47d69/backend/tests/test_spatial_consent_shared_brain.py) · [Contradictions expérimentales](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_v50_6_learning_from_errors.py) · [Reprise des liens causaux](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_shared_brain_causal_restart.py) | Mesurer les erreurs de rapprochement sur un jeu de lieux annoté |
-| 8 Raisonnement | 4/6 | 66,7 % | [Révision sans écrasement](https://github.com/waksty22/waksty/blob/39fe2865d7405ccc54a2a7aeeb0ee5e9deeb37a3/backend/tests/test_development.py) · [Réutilisation d’une décision ancienne](https://github.com/waksty22/waksty/blob/39fe2865d7405ccc54a2a7aeeb0ee5e9deeb37a3/backend/tests/test_shared_brain_decision_restart.py) · [Seuils de confiance](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_reasoning_confidence_validation.py) · [Doute et corrections](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_v50_7_correction_guided_reasoning.py) | Mesurer la justesse sur cas étiquetés indépendants · Évaluer la pertinence des réponses vocales réelles |
+| 8 Raisonnement | 4/6 | 66,7 % | [Révision sans écrasement](https://github.com/waksty22/waksty/blob/59dae31894c3b8470699d227adb13a127e081e95/backend/tests/test_development.py) · [Réutilisation d’une décision ancienne](https://github.com/waksty22/waksty/blob/59dae31894c3b8470699d227adb13a127e081e95/backend/tests/test_shared_brain_decision_restart.py) · [Seuils de confiance](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_reasoning_confidence_validation.py) · [Doute et corrections](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_v50_7_correction_guided_reasoning.py) | Mesurer la justesse sur cas étiquetés indépendants · Évaluer la pertinence des réponses vocales réelles |
 | 9 Émotions et préférences | 4/5 | 80,0 % | [Évolution concurrente et reprise](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_emotional_state_concurrency_restart.py) · [Absence de dérive en veille](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_maintenance_policy.py) · [États partiels conservés](https://github.com/waksty22/waksty/blob/6a54718b54b32bfb6aa1490371d039acc962d94d/backend/tests/test_affective_preference_evidence.py) · [Preuves de préférence et conflits](https://github.com/waksty22/waksty/blob/6a54718b54b32bfb6aa1490371d039acc962d94d/backend/tests/test_affective_preference_evidence.py) | Observer la stabilité longitudinale de la personnalité |
-| 10 Autonomie cognitive | 5/6 | 83,3 % | [Réflexion et entretien au démarrage](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_maintenance_policy.py) · [Audit sans réécriture](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_metacognition_audit_api.py) · [Questions sous supervision](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_v50_8_supervised_learning_agenda.py) · [Objectifs et reprise atomique](https://github.com/waksty22/waksty/blob/118bac3e36b31a3375c67daeb2becc841e33c11d/backend/tests/test_v50_10_personal_learning_goals.py) · [Lien avec les évaluations](https://github.com/waksty22/waksty/blob/118bac3e36b31a3375c67daeb2becc841e33c11d/backend/tests/test_v50_11_goal_skill_linking.py) | Simuler plusieurs semaines de progression avec interruptions et budget limité |
+| 10 Autonomie cognitive | 6/6 | 100,0 % | [Réflexion et entretien au démarrage](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_maintenance_policy.py) · [Audit sans réécriture](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_metacognition_audit_api.py) · [Questions sous supervision](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_v50_8_supervised_learning_agenda.py) · [Objectifs et reprise atomique](https://github.com/waksty22/waksty/blob/06edb8c929bcbed16db47d615441ffd97e231d68/backend/tests/test_v50_10_personal_learning_goals.py) · [Lien avec les évaluations](https://github.com/waksty22/waksty/blob/06edb8c929bcbed16db47d615441ffd97e231d68/backend/tests/test_v50_11_goal_skill_linking.py) · [Quatre semaines simulées avec interruptions et limite de suggestions](https://github.com/waksty22/waksty/blob/06edb8c929bcbed16db47d615441ffd97e231d68/backend/tests/test_v50_10_personal_learning_goals.py) | Critères locaux couverts. Observation réelle distincte à l’étape 9. |
 | 11 Interface | 5/7 | 71,4 % | [Synchronisation des champs](https://github.com/waksty22/waksty/blob/67010217060b9cf18ceb8e98d17abea3065dae6c/backend/tests-js/media-lifecycle.test.mjs) · [Correction confirmée](https://github.com/waksty22/waksty/blob/f51ab290b184b70500642dd6a544f0d4e7e2077d/backend/tests-js/vocabulary.test.mjs) · [Gestion des erreurs réseau](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests-js/websocket.test.mjs) · [Revue visuelle protégée](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_frontend_privacy.py) · Démarrage et piste vidéo à deux largeurs (essai local ci-dessous) | Vérifier navigation clavier et lecteur d’écran · Tester les conversations sur Android et PC avec périphériques réels |
 | 12 Portabilité logicielle | 4/6 | 66,7 % | [Redémarrage local](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_sqlite_process_restart.py) · [Séparation des pilotes](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_storage_connection_factory.py) · [Schéma sur libSQL natif](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_v50_1_real_libsql_driver.py) · [Export et réimport du schéma](https://github.com/waksty22/waksty/blob/db34a1f56f4ac6834370706d76c795ff5de1ad9d/backend/tests/test_chappie_schema_logical_backup_restore.py) | Valider les contrats des interfaces futures sur simulateur · Tester sur la machine cible sans matériel robotique |
 
 ### Versions à comparer avant toute reprise
 
 Sur GitHub, récupérer les têtes et les revues avant de modifier les fichiers.
-Les PR listées sont ouvertes au moment du relevé. Les contrôles GitHub des
-versions ci-dessous sont verts, sauf la nouvelle version de #595 dont le SHA
-final et les résultats sont consignés sur la PR après publication. Les fusions
+Les PR listées sont ouvertes au moment du relevé. Les contrôles de #595 et #596
+sont à lire sur les têtes publiées. Les autres versions listées ont des
+contrôles verts à la date du relevé. Les fusions
 restent soumises aux protections, à la revue et à l’autorisation requises.
 
 | PR | Version de référence | Résultat et dépendance |
@@ -44,20 +44,20 @@ restent soumises aux protections, à la revue et à l’autorisation requises.
 | [#593](https://github.com/waksty22/waksty/pull/593) | 559888e | Déconnexion et reprise Live. Fichier serveur partagé avec #595 et #597. |
 | [#604](https://github.com/waksty22/waksty/pull/604) | 6701021 | Brouillon externe. Regroupe #599 et #603 et ajoute le contrôle JS. Ne pas réintégrer ces deux branches en double. |
 | [#599](https://github.com/waksty22/waksty/pull/599) et [#603](https://github.com/waksty22/waksty/pull/603) | 0edbea9 et 098cb47 | Promotions supervisées et capture navigateur. Code repris par #604. |
-| [#596](https://github.com/waksty22/waksty/pull/596) et [#598](https://github.com/waksty22/waksty/pull/598) | 39fe286 et bc2c1f4 | Décisions et consentement spatial. |
-| [#600](https://github.com/waksty22/waksty/pull/600) et [#601](https://github.com/waksty22/waksty/pull/601) | f51ab29 et 118bac3 | Corrections du vocabulaire et progression des objectifs. |
+| [#596](https://github.com/waksty22/waksty/pull/596) et [#598](https://github.com/waksty22/waksty/pull/598) | 59dae31 et bc2c1f4 | Décisions et consentement spatial. |
+| [#600](https://github.com/waksty22/waksty/pull/600) et [#601](https://github.com/waksty22/waksty/pull/601) | f51ab29 et 06edb8c | Corrections du vocabulaire et progression des objectifs. |
 | [#602](https://github.com/waksty22/waksty/pull/602) | 6a54718 | Préférences documentées et état affectif partiel. |
 
 ### Preuves de la combinaison
 
-- Arbre Git temporaire local `1816ea6d216a598e321fe195c1a729e279134d14`.
+- Arbre Git temporaire local `ec80c999ee7a15c03c4fd8734f16e0fa5facfda3`.
   Depuis main 35da837, appliquer par `git merge-tree --write-tree` les têtes
-  db34a1f, 559888e, 47652c4, 39fe286, bc2c1f4, 6701021, f51ab29, 118bac3 et
+  e06022e (code db34a1f), 559888e, 47652c4, 59dae31, bc2c1f4, 6701021, f51ab29, 06edb8c et
   6a54718 dans cet ordre. Après chaque opération, utiliser un commit temporaire
   à deux parents pour la suivante. Aucune fusion GitHub effectuée.
 - Sur archive de l’arbre, `python -m compileall -q backend`,
   `python -m pytest -q backend/tests` et `node --test backend/tests-js/*.test.mjs`.
-  2 055 tests Python, 46 sous-tests et 28 JS réussis. L’avertissement ZIP
+  2 077 tests Python, 46 sous-tests et 28 JS réussis. L’avertissement ZIP
   provient du test qui fabrique un doublon pour vérifier son rejet.
 - Sur #597, la persistance d’un cycle complet passe de 54 à 9 appels
   d’exécution SQL dans le scénario libSQL local. Le curseur et les sept
@@ -72,18 +72,29 @@ restent soumises aux protections, à la revue et à l’autorisation requises.
 - Charge locale `python backend/scripts/benchmark_live_recall.py --samples 20`.
   L’échec initial `database is locked` pendant la synchronisation vide a été
   reproduit avec deux connexions et corrigé. Les 27 tests ciblés passent.
-  Sur le même code applicatif que l’arbre ci-dessus, 20 ouvertures Live avec
+  Sur la combinaison finale, 20 ouvertures Live avec
   tour écrit simultané ont produit 40 cycles terminés et 80 messages durables.
-  Démarrage p50/p95 de 162,08/210,55 ms et délai du paquet PCM à la première
-  sortie audio de 50,87/80,15 ms. SQLite jetable, fournisseur simulé sans
+  Démarrage p50/p95 de 160,50/323,90 ms et délai du paquet PCM à la première
+  sortie audio de 53,26/83,52 ms. SQLite jetable, fournisseur simulé sans
   latence réseau, aucune mesure acoustique. Ces chiffres dépendent de la machine.
 - #602 a corrigé 31 échecs initiaux sur 32 nouveaux cas. #603 a corrigé sept
   défauts reproduits puis une régression du chargement des connaissances sur
   a0176f0. Chromium local à 390 et 1 440 pixels, modules intégrés, réseau
   externe bloqué et caméra synthétique. Démarrage, modification et effacement
   du jeton, activation puis arrêt de la piste vidéo vérifiés.
-- Prochaine action logicielle après synchronisation et lecture des revues,
-  simuler plusieurs semaines d’objectifs et de corrections avec des interruptions.
+- Dans la combinaison finale, le plafond SQLite de profondeur d’expression
+  fixé à 100 a été testé sur 25 modules, avec et sans classement, jusqu’à
+  12 termes et sans écriture. Cela ne reproduit pas tout le transport Turso.
+  Les chemins Live et Chat conservent le journal des sept étapes et son
+  exécution hors boucle lors de l’intégration de #593 et #597.
+- #596 a corrigé 18 échecs sur 20 cas de saisie et de relecture de preuves,
+  puis validé 139 tests ciblés. #601 a reproduit la perte des objectifs
+  actifs anciens et les suggestions répétées. Simulation de 28 jours,
+  224 objectifs supplémentaires, quatre interruptions et corrections
+  supervisées, limite d’une proposition. Les six critères de l’étape 10
+  sont limités au périmètre logiciel testé.
+- Prochaine action après synchronisation et lecture des revues, évaluer
+  les décisions et les rapprochements de lieux sur un jeu annoté indépendant.
   Pour les mesures distantes, utiliser une instance Turso de test isolée.
   Garder les validations humaines sur téléphone et les essais Gemini réels
   séparés. Aucune intervention sur Turso de production ou Render.

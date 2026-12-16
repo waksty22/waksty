@@ -153,7 +153,8 @@ def test_production_routes_wire_validation_world_model_and_recall():
     assert "add_world_relation(" in associate_route
     assert 'source_type="confirmed"' in associate_route
     assert 'source_type="taught"' not in associate_route
-    assert "db.commit()" in associate_route
+    assert "learning_transaction(db)" in associate_route
+    assert "db.commit()" not in associate_route
 
     recall_start = server_source.index("@app.get(\"/api/learning/objects\")")
     recall_end = server_source.index("@app.post(\"/api/learning/object-property\")", recall_start)

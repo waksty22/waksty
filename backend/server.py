@@ -163,6 +163,7 @@ from learning.curriculum import (
 )
 _boot_import_mark("done:learning.curriculum")
 _boot_import_mark("begin:learning.language")
+from storage.learning_transaction import learning_transaction
 from learning.sentences import practice_sentence
 from learning.tones import teach_tone, recognize_tone
 from learning.language import (
@@ -6870,7 +6871,9 @@ async def api_associate_visual_word(
     user_id = _authenticated_user(auth)
     data = await _json_object(request)
     try:
-        with db_connection() as db:
+        # Commit recognition only after both world entities and the link
+        # exist. A released outer SQLite savepoint would otherwise commit early.
+        with db_connection() as db, learning_transaction(db):
             result = associate_word_with_observation(
                 db, user_id,
                 data.get("word", ""),
@@ -6896,7 +6899,6 @@ async def api_associate_visual_word(
                 relation_type="associated_with_visual_observation",
                 source_type="confirmed", confidence=0.65,
             )
-            db.commit()
         return {"ok": True, "association": result}
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))

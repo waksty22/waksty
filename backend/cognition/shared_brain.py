@@ -190,6 +190,7 @@ def _rows(
     query: str = "",
     *,
     place_columns: set[str] | None = None,
+    existing_tables: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     try:
         autobiographical_columns = (
@@ -280,10 +281,13 @@ def _rows(
                     (user_id, *parameters, limit),
                 ).fetchall()
             elif table == "object_experiences":
-                has_autobiographical_events = db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' "
-                    "AND name='autobiographical_events'"
-                ).fetchone() is not None
+                has_autobiographical_events = (
+                    "autobiographical_events" in existing_tables
+                    if existing_tables is not None else db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' "
+                        "AND name='autobiographical_events'"
+                    ).fetchone() is not None
+                )
                 if has_autobiographical_events:
                     match = " OR ".join(
                         "("
@@ -648,6 +652,7 @@ def _count(db: sqlite3.Connection, table: str, user_id: str) -> int:
 def _counts(
     db: sqlite3.Connection, user_id: str, *, empty_modules: set[str] | None = None,
     ranked: bool = False, place_columns: set[str] | None = None,
+    existing_tables: set[str] | None = None,
 ) -> dict[str, int]:
     """Read all per-module totals with one schema lookup and one shallow aggregate query.
 
@@ -674,6 +679,9 @@ def _counts(
         existing.add(name)
         if column:
             place_columns.add(column)
+
+    if existing_tables is not None:
+        existing_tables.update(existing)
 
     aggregate_queries: list[str] = []
     ordinary_modules: set[str] = set()
@@ -799,9 +807,10 @@ def get_shared_brain_snapshot(
         # Only skip reads proved empty and schema-checked in this transaction.
         empty_modules: set[str] = set()
         place_columns: set[str] = set()
+        existing_tables: set[str] = set()
         totals = _counts(
             db, user_id, empty_modules=empty_modules, ranked=bool(_query_terms(query)),
-            place_columns=place_columns,
+            place_columns=place_columns, existing_tables=existing_tables,
         )
         for key, (table, order_by) in TABLES.items():
             if key in empty_modules:
@@ -809,6 +818,7 @@ def get_shared_brain_snapshot(
                 continue
             data[key] = _rows(
                 db, table, order_by, user_id, limit, place_columns=place_columns,
+                existing_tables=existing_tables,
                 query=query if key in {
                     "vocabulary", "word_visual_associations", "sensory_observations",
                     "perception_fusions", "world_entities", "world_relations",

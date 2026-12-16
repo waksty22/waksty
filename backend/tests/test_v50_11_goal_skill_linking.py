@@ -271,3 +271,30 @@ def test_goal_assessments_order_mixed_offsets_by_absolute_time():
     linked = list_goal_skill_assessments(db, "creator", goal_id)
     assert [item["test_name"] for item in linked] == ["tete:recent", "tete:ancien"]
     db.close()
+
+
+def test_old_goal_evidence_survives_unrelated_recent_assessments_in_a_single_scan():
+    db = make_db()
+    pairs = [seed_goal(db) for _ in range(30)]
+    def insert(goal_id, step_id, name):
+        details = {"goal_id": goal_id, "goal_step_id": step_id, "source": "supervised_assessment",
+                   "supervisor_approved": True, "evidence": "Validation explicite du résultat."}
+        db.execute("""INSERT INTO competency_tests(user_id,test_name,passed,score,details,tested_at)
+                   VALUES ('creator',?,1,90,?,'2026-01-02')""", (name, json.dumps(details)))
+    for goal_id, step_id in pairs:
+        insert(goal_id, step_id, f"ancien {goal_id}")
+    for n in range(520):
+        insert(*pairs[-1], f"récent {n}")
+    db.commit()
+    queries = []
+    db.set_trace_callback(queries.append)
+    goals = list_personal_learning_goals(db, "creator")["goals"]
+    db.set_trace_callback(None)
+    assert len(goals) == 30
+    assert [a["test_name"] for a in goals[-1]["skill_assessments"]] == ["ancien 1"]
+    assert [a["test_name"] for a in goals[0]["skill_assessments"]] == [
+        f"récent {n}" for n in range(519, 419, -1)
+    ]
+    assert len(queries) <= 6
+    assert list_goal_skill_assessments(db, "creator", 1) == goals[-1]["skill_assessments"]
+    db.close()

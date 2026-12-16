@@ -217,3 +217,34 @@ def test_decision_requires_text_and_a_real_change_for_revision(development_db):
     result = evaluate_decision(development_db, "creator", decision["id"], "Résultat", "  ")
     assert result["status"] == "evaluated"
     assert result["chosen_option"] == "A"
+
+
+@pytest.mark.parametrize("changes", [
+    {"confidence": bad} for bad in (True, "0.7", -1, 1.1, float("inf"), 10 ** 500)
+] + [
+    {"question": ["fabricated"]}, {"options": [None, "A"]}, {"options": ["a" * 501]},
+    {"options": ["A", " A "]}, {"options": [str(i) for i in range(13)]},
+    {"chosen_option": {}}, {"reasons": True}, {"evidence": "invalid"},
+    {"evidence": [{"score": float("nan")}]}, {"evidence": ["\ud800"]},
+])
+def test_decision_input_cannot_silently_change_evidence(development_db, changes):
+    data = {"question": "Pourquoi ?", "options": ["A", "B"], **changes}
+    with pytest.raises(ValueError):
+        record_decision(development_db, "creator", **data)
+    assert not list_decisions(development_db, "creator")
+
+
+@pytest.mark.parametrize("raw", [
+    '[{"source":"A","source":"B"}]', '[NaN]', '[1e999]', '[' * 1200 + ']' * 1200,
+])
+def test_uncertain_decision_evidence_survives_without_being_presented_as_proof(development_db, raw):
+    from cognition.shared_brain import get_shared_brain_snapshot
+
+    db = development_db
+    record_decision(db, "creator", "Comparaison", ["A", "B"])
+    db.execute("UPDATE decision_journal SET evidence_json=?", (raw,))
+    for row in (list_decisions(db, "creator")[0],
+                get_shared_brain_snapshot(db, "creator")["decision_journal"][0]):
+        assert row["evidence"] is None and not row["evidence_valid"]
+        assert row["options"] == ["A", "B"]
+    assert db.execute("SELECT evidence_json FROM decision_journal").fetchone()[0] == raw

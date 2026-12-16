@@ -136,16 +136,29 @@ def record_decision(
     chosen_option: str = "", reasons: str = "",
     evidence: list[Any] | None = None, confidence: Any = 0.5,
 ) -> dict[str, Any]:
-    question = _text(question, 2000)
-    if not question:
-        raise ValueError("La question de décision est obligatoire.")
-    if not isinstance(options, list) or not options:
-        raise ValueError("Au moins une option est nécessaire.")
-    clean_options = [_text(option, 500) for option in options[:12]]
-    clean_options = [option for option in clean_options if option]
-    if not clean_options:
-        raise ValueError("Les options ne peuvent pas être vides.")
-    chosen = _text(chosen_option, 500)
+    def text(value: Any, limit: int, *, required: bool = True) -> str:
+        if not isinstance(value, str) or len(value) > limit or (required and not value.strip()):
+            raise ValueError("Texte de décision invalide ou trop long.")
+        value.encode("utf-8")
+        return value.strip()
+
+    question = text(question, 2000)
+    if not isinstance(options, list) or not 1 <= len(options) <= 12:
+        raise ValueError("La décision doit proposer entre 1 et 12 options.")
+    clean_options = [text(option, 500) for option in options]
+    if len(set(clean_options)) != len(clean_options):
+        raise ValueError("Les options doivent être distinctes.")
+    chosen = text(chosen_option, 500, required=False)
+    reasons = text(reasons, 2000, required=False)
+    if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
+        raise ValueError("La confiance doit être un nombre entre 0 et 1.")
+    if evidence is not None and not isinstance(evidence, list):
+        raise ValueError("Les preuves doivent être fournies dans une liste.")
+    try:
+        evidence_json = json.dumps(evidence or [], ensure_ascii=False, allow_nan=False)
+        evidence_json.encode("utf-8")
+    except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+        raise ValueError("Preuve de décision JSON invalide.") from exc
     if chosen and chosen not in clean_options:
         raise ValueError("L'option choisie doit figurer parmi les options proposées.")
     now = _now()
@@ -155,14 +168,13 @@ def record_decision(
         (user_id, question, options_json, chosen_option, reasons,
          evidence_json, confidence, status, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (user_id, question, _json(clean_options), chosen, _text(reasons),
-         _json(evidence if isinstance(evidence, list) else []),
-         _confidence(confidence), status, now, now),
+        (user_id, question, _json(clean_options), chosen, reasons,
+         evidence_json, confidence, status, now, now),
     )
     return {
         "id": cursor.lastrowid, "question": question, "options": clean_options,
-        "chosen_option": chosen, "reasons": _text(reasons),
-        "confidence": _confidence(confidence), "status": status,
+        "chosen_option": chosen, "reasons": reasons,
+        "confidence": confidence, "status": status,
         "created_at": now,
     }
 
@@ -186,7 +198,9 @@ def evaluate_decision(
             "Cette décision possède déjà un résultat évalué ; "
             "le résultat initial ne peut pas être écrasé."
         )
-    outcome = _text(outcome, 3000)
+    if len(outcome) > 3000 or len(revised_choice) > 500:
+        raise ValueError("Résultat ou choix révisé trop long.")
+    outcome = outcome.strip()
     if not outcome:
         raise ValueError("Le résultat observé est obligatoire.")
     revised_choice = revised_choice.strip()
@@ -224,20 +238,36 @@ def list_decisions(db, user_id: str, limit: int = 30) -> list[dict[str, Any]]:
         """SELECT * FROM decision_journal WHERE user_id=?
         ORDER BY id DESC LIMIT ?""", (user_id, limit)
     ).fetchall()
-    result = []
-    for row in rows:
-        item = dict(row)
-        for field, target in (("options_json", "options"), ("evidence_json", "evidence")):
-            raw_value = item.pop(field)
-            try:
-                parsed_value = json.loads(raw_value)
-            except (ValueError, TypeError):
-                parsed_value = None
-            value_valid = isinstance(parsed_value, list)
-            item[target] = parsed_value if value_valid else None
-            item[f"{target}_valid"] = value_valid
-        result.append(item)
-    return result
+    return [decision_view(row) for row in rows]
+
+
+def decision_view(row: Any) -> dict[str, Any]:
+    """Decode decision records identically in the journal and Chat/Live."""
+    def unique_keys(pairs):
+        value = dict(pairs)
+        if len(pairs) != len(value):
+            raise ValueError("Clé JSON ambiguë.")
+        return value
+
+    item = dict(row)
+    for field in ("options", "evidence"):
+        raw = item.pop(field + "_json", None)
+        try:
+            parsed = json.loads(raw, object_pairs_hook=unique_keys)
+            if not isinstance(parsed, list):
+                raise ValueError("Liste attendue.")
+            if field == "options" and not all(isinstance(v, str) and v.strip() for v in parsed):
+                raise ValueError("Option invalide.")
+            json.dumps(parsed, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        except (ValueError, TypeError, RecursionError, OverflowError):
+            parsed = None
+        item[field] = parsed
+        item[field + "_valid"] = parsed is not None
+    if "confidence" in item:
+        confidence = item["confidence"]
+        if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
+            item["confidence"] = None
+    return item
 
 
 def record_preference(

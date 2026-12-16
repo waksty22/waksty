@@ -530,6 +530,10 @@ def _rows(
             return []
         else:
             raise
+    if table == "decision_journal":
+        from cognition.development import decision_view
+
+        return [decision_view(row) for row in rows]
     decoded_rows: list[dict[str, Any]] = []
     for raw_row in rows:
         item = _decode_json_fields(dict(raw_row))

@@ -3139,7 +3139,6 @@ def get_identity_context(
             ).fetchall()
         summary = get_latest_summary(user_id) or "Aucun résumé autobiographique consolidé."
         with db_connection() as development_db:
-            recent_decisions = list_decisions(development_db, user_id, limit=5)
             documented_preferences = list_preferences(development_db, user_id, limit=12)
         with db_connection() as learning_db:
             imitation_state = list_imitation_learning(learning_db, user_id, limit=6)
@@ -3154,7 +3153,7 @@ def get_identity_context(
             personal_goals_state = list_personal_learning_goals(goals_db, user_id, limit=8)
             personal_goal_suggestions = suggest_personal_learning_goals(goals_db, user_id, limit=5)
         return (
-            em, rel, intent, count, goals, summary, recent_decisions, documented_preferences,
+            em, rel, intent, count, goals, summary, documented_preferences,
             imitation_state, causal_state, correction_guidance, supervised_agenda,
             personal_goals_state, personal_goal_suggestions,
         )
@@ -3201,7 +3200,7 @@ def get_identity_context(
             acquired_knowledge, max_chars=4200
         )
         (
-            em, rel, intent, count, goals, summary, recent_decisions, documented_preferences,
+            em, rel, intent, count, goals, summary, documented_preferences,
             imitation_state, causal_state, correction_guidance, supervised_agenda,
             personal_goals_state, personal_goal_suggestions,
         ) = profile_future.result() if pool else _profile_and_learning()
@@ -3300,12 +3299,25 @@ def get_identity_context(
         for item in reversed(causal_state["hypotheses"][-5:])
     ) or "Aucune hypothèse causale enregistrée."
 
-    decision_context = "\n".join(
-        f"- Question : {item['question']} | options : {', '.join(item['options'])} "
-        f"| choix : {item['chosen_option'] or 'non décidé'} "
-        f"| résultat : {item['outcome'] or 'non évalué'}"
-        for item in reversed(recent_decisions)
-    ) or "Aucune décision documentée."
+    # Reuse the query-ranked Chat/Live snapshot rather than reading a second,
+    # possibly inconsistent, recent-only window of the decision journal.
+    decision_lines = []
+    for item in shared_snapshot.get("decision_journal", []):
+        options = item.get("options")
+        if not isinstance(options, list) or not all(isinstance(value, str) for value in options):
+            continue
+        status = item.get("status")
+        if status not in ("considered", "chosen", "evaluated", "revised"):
+            continue
+        outcome = item.get("outcome") if status in ("evaluated", "revised") else None
+        decision_lines.append(
+            f"- Décision #{item['id']} ({status}) | Question : {item['question']} "
+            f"| options : {', '.join(options)} | choix : {item.get('chosen_option') or 'non décidé'} "
+            f"| résultat : {outcome or 'non évalué'}"
+        )
+        if len(decision_lines) == 5:
+            break
+    decision_context = "\n".join(decision_lines) or "Aucune décision documentée."
 
     preference_context = "\n".join(
         f"- {item['domain']} : {item['preference']} "

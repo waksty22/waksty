@@ -1142,44 +1142,112 @@ document.addEventListener("DOMContentLoaded", () => {
     // ==========================================
     // RECONNAISSANCE VOCALE & CHAT STANDARD
     // ==========================================
-    const micBtn = document.getElementById("micBtn");
-    const recognition = initSpeechRecognition((text) => {
-        const msgInput = document.getElementById("msg");
-        if (msgInput) {
-            msgInput.value = text;
+    let dictation = null;
+    const dictationButton = document.getElementById("micBtn");
+    const dictationStatus = document.getElementById("dictationStatus");
+
+    function stopDictation(note = "") {
+        const previous = dictation;
+        dictation = null;
+        if (previous) {
+            previous.onend = previous.onerror = previous.onresult = null;
+            previous.abort();
         }
-    });
+        if (dictationButton) dictationButton.textContent = "🎙️ Dicter";
+        if (dictationStatus) dictationStatus.textContent = note;
+    }
 
     window.toggleMic = function() {
-        if (recognition) {
-            try {
-                recognition.start();
-                if (liveStatus) liveStatus.textContent = "Écoute en cours...";
-            } catch (e) {
-                console.warn("Reconnaissance déjà active", e);
+        if (dictation) {
+            stopDictation("Dictée arrêtée.");
+            return;
+        }
+        const original = chatInput?.value;
+        const recognition = initSpeechRecognition(text => {
+            if (recognition !== dictation || !chatInput) return;
+            if (chatInput.value !== original) {
+                stopDictation("Brouillon modifié pendant la dictée. Texte saisi conservé.");
+                return;
             }
+            chatInput.value = [original, text].filter(Boolean).join(" ");
+            stopDictation("Dictée ajoutée au message.");
+        });
+        if (!recognition) {
+            stopDictation("Dictée indisponible sur ce navigateur.");
+            return;
+        }
+        dictation = recognition;
+        recognition.onerror = () => stopDictation("La dictée a échoué. Vérifie l’accès au microphone.");
+        recognition.onend = () => {
+            dictation = null;
+            stopDictation("Dictée terminée.");
+        };
+        try {
+            recognition.start();
+            if (dictationStatus) dictationStatus.textContent = "Écoute en cours…";
+            if (dictationButton) dictationButton.textContent = "Arrêter la dictée";
+        } catch {
+            stopDictation("Impossible de démarrer la dictée.");
         }
     };
+    window.addEventListener("pagehide", () => stopDictation());
 
-    if (micBtn) {
-        micBtn.addEventListener("click", () => {
-            window.toggleMic();
-        });
+    let pendingChat = null;
+    const chatInput = document.getElementById("msg");
+    const chatHistory = document.getElementById("chatHistory");
+    chatInput?.addEventListener("keydown", event => {
+        if (event.key !== "Enter" || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
+        event.preventDefault();
+        if (!event.repeat) window.sendMessage();
+    });
+
+    // A reply from the previous identity must neither appear nor be spoken.
+    function clearLocalConversation() {
+        stopDictation();
+        pendingChat?.abort();
+        pendingChat = null;
+        window.speechSynthesis?.cancel();
+        chatHistory?.replaceChildren();
+        if (chatInput) chatInput.value = "";
+        const button = document.getElementById("sendBtn");
+        if (button) button.disabled = false;
+        for (const id of ["out", "liveTranscript"]) {
+            const node = document.getElementById(id);
+            if (node) node.textContent = "";
+        }
+    }
+
+    for (const id of ["token", "tokenMobile", "tokenMemory"]) {
+        document.getElementById(id)?.addEventListener?.("input", clearLocalConversation);
+    }
+
+    function appendChatTurn(message, reply) {
+        const user = document.createElement("div");
+        const assistant = document.createElement("div");
+        user.className = "msg-bubble msg-user";
+        assistant.className = "msg-bubble msg-chappie";
+        user.textContent = "Toi : " + message;
+        assistant.textContent = "Chappie : " + reply;
+        chatHistory.append(user, assistant);
+        chatHistory.scrollTop = chatHistory.scrollHeight;
     }
 
     window.sendMessage = async function() {
         const msgInput = document.getElementById("msg");
         const outDiv = document.getElementById("out");
         const sendBtn = document.getElementById("sendBtn");
-        if (!msgInput) return;
+        if (!msgInput || pendingChat) return;
 
-        const message = msgInput.value.trim();
+        const draft = msgInput.value;
+        const message = draft.trim();
         if (!message) return;
 
+        if (dictation) stopDictation();
         if (outDiv) outDiv.textContent = "Chappie réfléchit...";
         if (sendBtn) sendBtn.disabled = true;
 
         const controller = new AbortController();
+        pendingChat = controller;
         const timeoutId = window.setTimeout(() => controller.abort(), 120000);
 
         try {
@@ -1189,6 +1257,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 signal: controller.signal
             });
 
+            if (controller !== pendingChat) return;
             const reply = typeof data?.reply === "string" ? data.reply.trim() : "";
             if (!reply) {
                 const detail = typeof data?.detail === "string" ? data.detail.trim() : "";
@@ -1204,21 +1273,27 @@ document.addEventListener("DOMContentLoaded", () => {
                 return;
             }
 
+            if (chatHistory) appendChatTurn(message, reply);
             if (outDiv) {
-                outDiv.textContent = data.reply_mode === "imitation"
-                    ? reply + "\n\n(Chappie répète un mot qu'il vient d'entendre.)"
-                    : reply;
+                const note = data.reply_mode === "imitation"
+                    ? "Chappie répète un mot qu'il vient d'entendre."
+                    : "";
+                outDiv.textContent = chatHistory ? note : [reply, note].filter(Boolean).join("\n");
             }
-            msgInput.value = "";
+            if (msgInput.value === draft) msgInput.value = "";
             playTextToSpeech(reply);
         } catch (error) {
+            if (controller !== pendingChat) return;
             const message = error?.name === "AbortError"
                 ? "Le délai de réponse a dépassé 120 secondes. Ton message est conservé : réessaie."
                 : (error?.message || "Erreur inconnue pendant la réponse de Chappie.");
             if (outDiv) outDiv.textContent = "Erreur : " + message;
         } finally {
             window.clearTimeout(timeoutId);
-            if (sendBtn) sendBtn.disabled = false;
+            if (controller === pendingChat) {
+                pendingChat = null;
+                if (sendBtn) sendBtn.disabled = false;
+            }
         }
     };
 

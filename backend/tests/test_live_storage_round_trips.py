@@ -21,6 +21,7 @@ def _database():
     raw = sqlite3.connect(":memory:")
     try:
         raw.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 100)
+        raw.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
         statements = []
         raw.set_trace_callback(statements.append)
         yield LibSQLConnectionAdapter(raw), statements
@@ -160,3 +161,103 @@ def test_direct_turn_index_matches_legacy_provenance_and_rollback():
     assert before[:2] == after[:2]
     # Legacy backfill now batches both valid events into one INSERT.
     assert (before[2], after[2]) == (3, 2)
+
+
+def test_large_targeted_sync_obeys_remote_parameter_limit_and_global_order():
+    with _database() as (db, statements):
+        db.execute("CREATE TABLE conversations(id INTEGER PRIMARY KEY, user_id, role, content, created_at)")
+        init_autobiographical_tables(db)
+        db.execute("INSERT INTO conversations VALUES (1, 'a', 'user', 'question', '2026-01-15')")
+        db.execute("INSERT INTO conversations VALUES (2, 'a', 'assistant', 'reply', '2026-01-15')")
+        db.execute("INSERT INTO conversations VALUES (3, 'a', 'user', 'later', '2026-01-16')")
+        db.commit()
+        ids = list(range(2000, 0, -1))
+        result = sync_autobiographical_events(db, "a", limit=2, conversation_ids=ids, index_in_sql=True)
+        assert result == {"inserted": 2, "total_events": 2, "dialogue_links": 1}
+        result = sync_autobiographical_events(db, "a", conversation_ids=ids)
+        assert result == {"inserted": 1, "total_events": 3, "dialogue_links": 1}
+
+
+def test_native_libsql_multi_page_recall_after_restart_and_source_edit(tmp_path):
+    import libsql
+    from contextlib import closing
+    from memory.autobiographical import search_autobiographical_events, find_related_autobiographical_events
+    from memory.knowledge_acquisition import retrieve_acquired_knowledge
+
+    class CountingAdapter(LibSQLConnectionAdapter):
+        calls = 0
+        source_ids_requested = 0
+
+        def execute(self, *args, **kwargs):
+            self.calls += 1
+            if "FROM conversations" in args[0] and "AND id IN (" in args[0]:
+                self.source_ids_requested += len(args[1]) - 1
+            return super().execute(*args, **kwargs)
+
+    path = str(tmp_path / "recall.db")
+    with closing(CountingAdapter(libsql.connect(path))) as db:
+        db.execute("""CREATE TABLE conversations(
+            id INTEGER PRIMARY KEY, user_id TEXT, role TEXT, content TEXT, created_at TEXT
+        )""")
+        db.execute("CREATE INDEX by_user ON conversations(user_id, id)")
+        init_autobiographical_tables(db)
+        db.execute("""WITH RECURSIVE seq(id) AS (
+            SELECT 1 UNION ALL SELECT id+1 FROM seq WHERE id < 6100
+        )
+        INSERT INTO conversations
+        SELECT id, 'creator', 'user',
+               CASE WHEN id=1 THEN 'horloge ancienne' ELSE 'journal voyage '||printf('%04d',id) END,
+               '2026-01-01' FROM seq""")
+        db.commit()
+        for start in range(1, 6101, 2000):
+            result = sync_autobiographical_events(
+                db, "creator", limit=2000, index_in_sql=True,
+                conversation_ids=list(range(start, min(start + 2000, 6101))),
+            )
+            assert result["total_events"] == min(start + 1999, 6100)
+
+    with closing(CountingAdapter(libsql.connect(path))) as db:
+        hits = search_autobiographical_events(db, "creator", "horloge ancienne")
+        assert [item["source_conversation_id"] for item in hits] == [1]
+        # Four event pages, schema check, source batch and linked reply lookup.
+        assert db.calls <= 7
+        db.calls = 0
+        knowledge = retrieve_acquired_knowledge(db, "creator", "horloge ancienne")
+        assert [item["source_conversation_id"] for item in knowledge["items"]] == [1]
+        # Seven experience pages, schema check and two optional stores.
+        assert db.calls <= 10
+        assert not search_autobiographical_events(db, "other", "horloge")
+        assert not retrieve_acquired_knowledge(db, "other", "horloge")["items"]
+        # A frequent term must not require a second download of every source.
+        db.calls = db.source_ids_requested = 0
+        hits = search_autobiographical_events(db, "creator", "journal")
+        assert [hit["source_conversation_id"] for hit in hits] == list(range(6100, 6090, -1))
+        assert db.calls <= 7
+        assert 10 <= db.source_ids_requested <= 20
+
+        anchor = hits[0]["id"]
+        db.calls = db.source_ids_requested = 0
+        related = find_related_autobiographical_events(db, "creator", anchor)
+        assert [hit["source_conversation_id"] for hit in related] == list(range(6099, 6094, -1))
+        assert all(hit["relation_status"] == "candidate_only" for hit in related)
+        assert db.calls <= 8
+        assert 5 <= db.source_ids_requested <= 10
+
+        # Whole invalid batches must not hide a lower-ranked genuine match.
+        db.execute("UPDATE conversations SET content='changed' WHERE id > 5200")
+        db.commit()
+        hits = search_autobiographical_events(db, "creator", "journal")
+        assert [hit["source_conversation_id"] for hit in hits] == list(range(5200, 5190, -1))
+        assert find_related_autobiographical_events(db, "creator", anchor) == []
+        related = find_related_autobiographical_events(db, "creator", hits[0]["id"])
+        assert [hit["source_conversation_id"] for hit in related] == list(range(5199, 5194, -1))
+        # A stronger match on the oldest page still displaces a recent result.
+        db.execute("UPDATE autobiographical_events SET importance=5 WHERE source_conversation_id=2")
+        db.commit()
+        hits = search_autobiographical_events(db, "creator", "journal")
+        assert [hit["source_conversation_id"] for hit in hits] == [2, *range(5200, 5191, -1)]
+
+        db.execute("UPDATE conversations SET content='edited' WHERE id=1")
+        db.commit()
+        assert not retrieve_acquired_knowledge(db, "creator", "horloge")["items"]
+        assert not search_autobiographical_events(db, "creator", "horloge")

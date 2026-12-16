@@ -52,19 +52,19 @@ def test_outbox_retry_after_summary_commit_does_not_duplicate_summary(
         )
     assert len(seeded_pending) == 5
 
-    original_mark = server.mark_conversation_finalization
+    original_mark = server.mark_conversation_finalizations
     fail_once = {"remaining": 1}
 
-    def fail_after_summary_commit(db, job_id, error=None):
+    def fail_after_summary_commit(db, user_id, job_ids, error=None):
         # The summary has already committed in consolidate_conversation.
         # Fail the first outbox completion write to model a process interruption
         # in the small window between those two durable operations.
         if error is None and fail_once["remaining"]:
             fail_once["remaining"] -= 1
             raise RuntimeError("simulated interruption after summary commit")
-        return original_mark(db, job_id, error=error)
+        return original_mark(db, user_id, job_ids, error=error)
 
-    monkeypatch.setattr(server, "mark_conversation_finalization", fail_after_summary_commit)
+    monkeypatch.setattr(server, "mark_conversation_finalizations", fail_after_summary_commit)
     first = server.finalize_conversation_turn("creator")
     assert first["pending"] > 0
     assert first["completed"] == 0
@@ -87,7 +87,7 @@ def test_outbox_retry_after_summary_commit_does_not_duplicate_summary(
 
     # A fresh retry sees the committed summary cursor, skips consolidation,
     # and only completes the still-pending outbox markers.
-    monkeypatch.setattr(server, "mark_conversation_finalization", original_mark)
+    monkeypatch.setattr(server, "mark_conversation_finalizations", original_mark)
     second = server.finalize_conversation_turn("creator")
     assert second == {"pending": 0, "completed": 5}
 

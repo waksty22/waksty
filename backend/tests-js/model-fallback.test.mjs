@@ -53,3 +53,15 @@ test('early load and a camera reset respect reduced motion and a manual pause', 
     assert.match(buttons[1].textContent, /Reprendre/);
     assert.equal(model.cameraOrbit, '0deg 75deg 2.8m');
 });
+
+
+test('manual pause survives model error and late recovery', () => {
+    const { events, model, buttons, context } = page(true, false);
+    assert.equal(model.autoRotate, true);
+    context.toggleRobotRotation('chappieModelMain', buttons[1]);
+    assert.equal(model.autoRotate, false);
+    events.error();
+    events.load();
+    assert.equal(model.autoRotate, false);
+    assert.match(buttons[1].textContent, /Reprendre/);
+});

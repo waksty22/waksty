@@ -190,10 +190,13 @@ def _rows(
     query: str = "",
     *,
     place_columns: set[str] | None = None,
+    existing_tables: set[str] | None = None,
+    episode_columns: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     try:
         autobiographical_columns = (
-            {row["name"] for row in db.execute("PRAGMA table_info(autobiographical_events)").fetchall()}
+            (episode_columns if episode_columns is not None else
+             {row["name"] for row in db.execute("PRAGMA table_info(autobiographical_events)").fetchall()})
             if table == "autobiographical_events" else set()
         )
         source_conversation_filter = (
@@ -207,7 +210,12 @@ def _rows(
         if {"actor", "source_conversation_id"} <= autobiographical_columns:
             # Filter before ranking: an edited or foreign source must never
             # displace a grounded episode in either Chat or Live.
-            source_conversation_filter += _source_provenance_filter(db)
+            source_conversation_filter += _source_provenance_filter(
+                db, source_table_exists=(
+                    "conversations" in existing_tables
+                    if existing_tables is not None else None
+                ),
+            )
         # Query-aware retrieval keeps old words AND their linked visual
         # evidence in the same bounded snapshot consumed by Chat and Live.
         query_terms = _query_terms(query) if table in {
@@ -280,10 +288,13 @@ def _rows(
                     (user_id, *parameters, limit),
                 ).fetchall()
             elif table == "object_experiences":
-                has_autobiographical_events = db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' "
-                    "AND name='autobiographical_events'"
-                ).fetchone() is not None
+                has_autobiographical_events = (
+                    "autobiographical_events" in existing_tables
+                    if existing_tables is not None else db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' "
+                        "AND name='autobiographical_events'"
+                    ).fetchone() is not None
+                )
                 if has_autobiographical_events:
                     match = " OR ".join(
                         "("
@@ -648,6 +659,8 @@ def _count(db: sqlite3.Connection, table: str, user_id: str) -> int:
 def _counts(
     db: sqlite3.Connection, user_id: str, *, empty_modules: set[str] | None = None,
     ranked: bool = False, place_columns: set[str] | None = None,
+    existing_tables: set[str] | None = None,
+    episode_columns: set[str] | None = None,
 ) -> dict[str, int]:
     """Read all per-module totals with one schema lookup and one shallow aggregate query.
 
@@ -658,22 +671,29 @@ def _counts(
     totals = {key: 0 for key in TABLES}
     table_names = {table for table, _order_by in TABLES.values()}
     # Include the legacy fallback table even though it is not a primary TABLES entry.
-    table_names.add("memories")
+    table_names.update(("memories", "conversations"))
     # Resolve optional GPS columns in the existing schema round trip.
     # Visual-only databases can omit both, or carry a partial legacy schema.
     existing = set()
     if place_columns is None:
         place_columns = set()
-    for name, column in db.execute(
-        "SELECT t.name, lower(p.name) FROM sqlite_master AS t "
+    for name, column, episode_column in db.execute(
+        "SELECT t.name, lower(p.name), e.name FROM sqlite_master AS t "
         "LEFT JOIN pragma_table_info('place_memories') AS p "
         "ON t.name='place_memories' AND lower(p.name) IN ('latitude','longitude') "
+        "LEFT JOIN pragma_table_info('autobiographical_events') AS e "
+        "ON t.name='autobiographical_events' "
         "WHERE t.type='table' AND t.name IN (" + ",".join("?" for _ in table_names) + ")",
         tuple(sorted(table_names)),
     ).fetchall():
         existing.add(name)
         if column:
             place_columns.add(column)
+        if episode_columns is not None and episode_column:
+            episode_columns.add(episode_column)
+
+    if existing_tables is not None:
+        existing_tables.update(existing)
 
     aggregate_queries: list[str] = []
     ordinary_modules: set[str] = set()
@@ -799,9 +819,12 @@ def get_shared_brain_snapshot(
         # Only skip reads proved empty and schema-checked in this transaction.
         empty_modules: set[str] = set()
         place_columns: set[str] = set()
+        existing_tables: set[str] = set()
+        episode_columns: set[str] = set()
         totals = _counts(
             db, user_id, empty_modules=empty_modules, ranked=bool(_query_terms(query)),
-            place_columns=place_columns,
+            place_columns=place_columns, existing_tables=existing_tables,
+            episode_columns=episode_columns,
         )
         for key, (table, order_by) in TABLES.items():
             if key in empty_modules:
@@ -809,6 +832,7 @@ def get_shared_brain_snapshot(
                 continue
             data[key] = _rows(
                 db, table, order_by, user_id, limit, place_columns=place_columns,
+                existing_tables=existing_tables, episode_columns=episode_columns,
                 query=query if key in {
                     "vocabulary", "word_visual_associations", "sensory_observations",
                     "perception_fusions", "world_entities", "world_relations",

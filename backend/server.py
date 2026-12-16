@@ -2173,6 +2173,13 @@ def update_emotions_once(
                 return True
         return False
 
+    # Text evidence is immutable across optimistic concurrency retries.
+    has_positive = matched(positive)
+    has_negative = matched(negative)
+    has_threat = matched(threat)
+    has_curious = matched(curious)
+    has_correction = matched(correction)
+
     # Read/modify/write is guarded by compare-and-swap on updated_at. Chat
     # and Live can complete turns concurrently; an unconditional UPDATE after
     # a stale read would silently discard one turn's emotional contribution.
@@ -2213,30 +2220,30 @@ def update_emotions_once(
         valence = 0.0
         arousal = 0.0
         event = "neutre"
-        if matched(positive):
+        if has_positive:
             joy += 3.5
             sadness -= 1.5
             fear -= 1.0
             valence += 0.6
             arousal += 0.2
             event = "signal positif"
-        if matched(negative):
+        if has_negative:
             sadness += 3.0
             joy -= 1.5
             valence -= 0.5
             arousal += 0.15
             event = "signal de difficulté"
-        if matched(threat):
+        if has_threat:
             fear += 3.0
             sadness += 1.0
             joy -= 1.0
             valence -= 0.4
             arousal += 0.5
             event = "signal de menace"
-        if matched(curious):
+        if has_curious:
             curiosity += 4.0
             event = "signal de curiosité"
-        if matched(correction):
+        if has_correction:
             curiosity += 2.0
             frustration += 0.5
             event = "correction à examiner"
@@ -7293,33 +7300,26 @@ async def api_teach_vocabulary(
     user_id = _authenticated_user(auth)
     try:
         with db_connection() as db:
-            existing = db.execute(
-                "SELECT state FROM personal_vocabulary WHERE user_id=? AND word=?",
-                (user_id, payload.word.strip().casefold()),
-            ).fetchone()
-            if existing is None:
-                if payload.state != "heard":
-                    raise ValueError(
-                        "Commence par valider l'étape « entendu » pour ce nouveau mot."
-                    )
+            if payload.state == "heard":
+                if payload.meaning.strip():
+                    raise ValueError("Une simple exposition ne peut pas définir un mot.")
                 response = record_heard_word(
                     db, user_id, payload.word, payload.evidence
                 )
             else:
-                if payload.state != "heard":
-                    if payload.supervisor_approved is not True:
-                        raise HTTPException(
-                            status_code=403,
-                            detail="La progression au-delà de « entendu » exige une validation explicite du créateur.",
-                        )
-                    if len(payload.evidence.strip()) < 20:
-                        raise ValueError(
-                            "Une preuve concrète d'au moins 20 caractères est obligatoire pour valider cette étape."
-                        )
-                    if payload.state in {"understood", "usable"} and not payload.meaning.strip():
-                        raise ValueError(
-                            "Une définition ou explication est obligatoire pour valider la compréhension ou l'utilisation."
-                        )
+                if payload.supervisor_approved is not True:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="La progression au-delà de « entendu » exige une validation explicite du créateur.",
+                    )
+                if len(payload.evidence.strip()) < 20:
+                    raise ValueError(
+                        "Une preuve concrète d'au moins 20 caractères est obligatoire pour valider cette étape."
+                    )
+                if payload.state in {"understood", "usable"} and not payload.meaning.strip():
+                    raise ValueError(
+                        "Une définition ou explication est obligatoire pour valider la compréhension ou l'utilisation."
+                    )
                 response = advance_word(
                     db, user_id, payload.word, payload.state,
                     payload.meaning, payload.evidence,
@@ -7791,40 +7791,40 @@ async def websocket_endpoint(
     try:
         live_init_started_at = time.monotonic()
         log.info("[GEMINI LIVE] Ouverture session modèle=%s", GEMINI_LIVE_MODEL)
+        identity_prompt = get_identity_prompt(user_id) + (
+            " En mode vocal, au stade 0 à 2, réponds avec un seul mot autorisé. "
+            "Pour imiter un mot entendu, prononce uniquement ce mot, sans "
+            "introduction ni explication. Si aucun mot ne convient, reste silencieux."
+        )
+        def prepare_initial_context():
+            # Keep the database phase entirely inside one worker thread.
+            with live_database_phase():
+                identity_message, brain_snapshot = build_untrusted_identity_context_message(
+                    user_id, include_shared_snapshot=True
+                )
+                identity_ready_at = time.monotonic()
+                with db_connection() as language_db:
+                    words = sorted(get_repeatable_words(language_db, user_id))
+            return identity_message, brain_snapshot, words, identity_ready_at
+
+        preparation_task = asyncio.create_task(asyncio.to_thread(prepare_initial_context))
+        identity_context_message, initial_brain_snapshot, repeatable_words, live_identity_ready_at = (
+            await supervise_live_initialization(preparation_task, websocket)
+        )
+        live_context_ready_at = time.monotonic()
+        log.info(
+            "[GEMINI LIVE TIMING] preparation_identite_seconds=%.2f",
+            live_identity_ready_at - live_init_started_at,
+        )
+        log.info(
+            "[GEMINI LIVE TIMING] vocabulaire_et_cerveau_seconds=%.2f",
+            live_context_ready_at - live_identity_ready_at,
+        )
         async with supervised_gemini_connection(websocket) as gemini_ws:
             live_connection_ready_at = time.monotonic()
             log.info(
                 "[GEMINI LIVE TIMING] connexion_gemini_seconds=%.2f",
-                live_connection_ready_at - live_init_started_at,
-            )
-            identity_prompt = get_identity_prompt(user_id) + (
-                " En mode vocal, au stade 0 à 2, réponds avec un seul mot autorisé. "
-                "Pour imiter un mot entendu, prononce uniquement ce mot, sans "
-                "introduction ni explication. Si aucun mot ne convient, reste silencieux."
-            )
-            def prepare_initial_context():
-                # Keep the database phase entirely inside one worker thread.
-                with live_database_phase():
-                    identity_message, brain_snapshot = build_untrusted_identity_context_message(
-                        user_id, include_shared_snapshot=True
-                    )
-                    identity_ready_at = time.monotonic()
-                    with db_connection() as language_db:
-                        words = sorted(get_repeatable_words(language_db, user_id))
-                return identity_message, brain_snapshot, words, identity_ready_at
-
-            preparation_task = asyncio.create_task(asyncio.to_thread(prepare_initial_context))
-            identity_context_message, initial_brain_snapshot, repeatable_words, live_identity_ready_at = (
-                await supervise_live_initialization(preparation_task, websocket)
-            )
-            live_context_ready_at = time.monotonic()
-            log.info(
-                "[GEMINI LIVE TIMING] preparation_identite_seconds=%.2f",
-                live_identity_ready_at - live_connection_ready_at,
-            )
-            log.info(
-                "[GEMINI LIVE TIMING] vocabulaire_et_cerveau_seconds=%.2f",
-                live_context_ready_at - live_identity_ready_at,
+                live_connection_ready_at - live_context_ready_at,
             )
             live_turn_state["repeatable_words"] = set(repeatable_words)
             live_turn_state["brain_snapshot_fingerprint"] = json.dumps(
@@ -7882,7 +7882,7 @@ async def websocket_endpoint(
             live_setup_sent_at = time.monotonic()
             log.info(
                 "[GEMINI LIVE TIMING] preparation_setup_seconds=%.2f",
-                live_setup_sent_at - live_context_ready_at,
+                live_setup_sent_at - live_connection_ready_at,
             )
 
             try:
@@ -8295,6 +8295,15 @@ async def websocket_endpoint(
 
                 return live_turn_id, live_learning, lexical_gate_passed, speech_reason, maturity
 
+            def review_live_memory_doubt(query):
+                # Retrieval and trace persistence are sequential synchronous
+                # operations. Reuse an idle Turso lease without sharing a
+                # transaction or crossing an await.
+                with live_database_phase():
+                    return record_memory_relevance_doubt_trace(
+                        user_id, query, channel="gemini_live"
+                    )
+
             def read_committed_context(query):
                 with db_connection() as db:
                     snapshot = get_shared_brain_snapshot(db, user_id, limit=8, query=query)
@@ -8344,7 +8353,8 @@ async def websocket_endpoint(
                             if not isinstance(function_args, dict):
                                 function_args = {}
                             live_turn_state["executed_tool_calls"] += 1
-                            function_result = execute_tool(
+                            function_result = await asyncio.to_thread(
+                                execute_tool,
                                 function_name,
                                 function_args,
                                 user_id,
@@ -8627,9 +8637,7 @@ async def websocket_endpoint(
                             memory_doubt_started_at = time.monotonic()
                             try:
                                 await asyncio.to_thread(
-                                    record_memory_relevance_doubt_trace, user_id,
-                                    confirmed_user_text,
-                                    channel="gemini_live",
+                                    review_live_memory_doubt, confirmed_user_text
                                 )
                             except Exception:
                                 log.exception(
@@ -8776,6 +8784,20 @@ async def websocket_endpoint(
         # Neither raw provider diagnostics nor the transcript belong in logs.
         code = exc.rcvd.code if exc.rcvd is not None else 1006
         policy = code == 1008
+        # Classify only known provider diagnostics; never log raw close text.
+        close_reason = str(exc.rcvd.reason if exc.rcvd is not None else "").lower()
+        provider_category = "unknown"
+        for markers, category in (
+            (("resource has been exhausted", "quota", "rate limit"), "quota"),
+            (("denied access", "permission", "not authorized"), "access"),
+            (("not found", "not supported", "unsupported", "invalid argument"), "configuration"),
+            (("unavailable", "overloaded"), "unavailable"),
+            (("internal error",), "internal"),
+        ):
+            if any(marker in close_reason for marker in markers):
+                provider_category = category
+                break
+        log.warning("[GEMINI LIVE] provider_category=%s", provider_category)
         log.warning(
             "[GEMINI LIVE] provider_close=%d elapsed_seconds=%.2f "
             "go_away=%s audio_pending=%s turn_in_progress=%s",

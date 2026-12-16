@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import re
 import sqlite3
-import uuid
 from datetime import datetime, timezone
 from typing import Any
+
+from storage.learning_transaction import learning_transaction
 
 WORD_STATES = ("heard", "imitated", "recognized", "understood", "usable")
 STATE_RANK = {state: index for index, state in enumerate(WORD_STATES)}
@@ -341,27 +342,31 @@ def correct_word_definition(
         raise ValueError("La nouvelle définition est identique à la définition actuelle.")
 
     corrected_at = utc_now()
-    cursor = db.execute(
-        """INSERT INTO personal_vocabulary_history
-           (user_id, word, previous_meaning, corrected_meaning,
-            previous_evidence, correction_evidence, corrected_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (user_id, clean, previous_meaning, corrected_meaning,
-         current["evidence"] or "", correction_evidence, corrected_at),
-    )
-    db.execute(
-        """UPDATE personal_vocabulary
-           SET meaning=?, evidence=?, updated_at=?
-           WHERE user_id=? AND word=?""",
-        (corrected_meaning, correction_evidence, corrected_at, user_id, clean),
-    )
-    updated = db.execute(
-        """SELECT word, meaning, state, exposure_count, evidence, created_at, updated_at
-           FROM personal_vocabulary WHERE user_id=? AND word=?""",
-        (user_id, clean),
-    ).fetchone()
-    if updated is None:
-        raise RuntimeError("La définition corrigée n'a pas pu être vérifiée.")
+    with learning_transaction(db):
+        changed = db.execute(
+            """UPDATE personal_vocabulary
+               SET meaning=?, evidence=?, updated_at=?
+               WHERE user_id=? AND word=? AND meaning=? AND state=? AND evidence=?""",
+            (corrected_meaning, correction_evidence, corrected_at, user_id, clean,
+             previous_meaning, current["state"], current["evidence"]),
+        )
+        if changed.rowcount != 1:
+            raise ValueError("La définition a été modifiée. Relisez le mot avant de corriger.")
+        cursor = db.execute(
+            """INSERT INTO personal_vocabulary_history
+               (user_id, word, previous_meaning, corrected_meaning,
+                previous_evidence, correction_evidence, corrected_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, clean, previous_meaning, corrected_meaning,
+             current["evidence"] or "", correction_evidence, corrected_at),
+        )
+        updated = db.execute(
+            """SELECT word, meaning, state, exposure_count, evidence, created_at, updated_at
+               FROM personal_vocabulary WHERE user_id=? AND word=?""",
+            (user_id, clean),
+        ).fetchone()
+        if updated is None:
+            raise RuntimeError("La définition corrigée n'a pas pu être vérifiée.")
     return {
         **dict(updated),
         "correction_id": int(cursor.lastrowid),
@@ -387,22 +392,7 @@ def record_confirmed_turn_learning(
         raise ValueError("Le texte confirmé doit être une chaîne de caractères.")
     if not isinstance(evidence, str):
         raise ValueError("La preuve d'exposition doit être du texte.")
-    # A completed turn is one learning event: either its exposure and any
-    # explicit definition are both persisted, or neither is. Remote Hrana
-    # sessions cannot reliably preserve SAVEPOINT state across statements.
-    remote_only = bool(
-        getattr(db, "supports_remote_transactions_only", False)
-    )
-    owns_transaction = remote_only and not bool(
-        getattr(db, "in_transaction", False)
-    )
-    savepoint = f"confirmed_turn_learning_{uuid.uuid4().hex}"
-    if remote_only:
-        if owns_transaction:
-            db.execute("BEGIN")
-    else:
-        db.execute(f"SAVEPOINT {savepoint}")
-    try:
+    with learning_transaction(db):
         heard = record_heard_text(
             db, user_id, text, evidence=evidence, max_tokens=30
         )
@@ -410,23 +400,6 @@ def record_confirmed_turn_learning(
             db, user_id, text,
             evidence="Enseignement explicite via le tour confirmé",
         )
-        if remote_only and owns_transaction:
-            db.commit()
-        elif not remote_only:
-            db.execute(f"RELEASE SAVEPOINT {savepoint}")
-    except BaseException:
-        if remote_only:
-            if owns_transaction:
-                try:
-                    db.rollback()
-                except Exception:
-                    pass
-            # If the caller owns the remote transaction, its context manager
-            # remains responsible for rolling it back.
-        else:
-            db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
-            db.execute(f"RELEASE SAVEPOINT {savepoint}")
-        raise
     return {"heard": heard, "taught": taught}
 
 
@@ -464,17 +437,21 @@ def advance_word(
         raise ValueError("Un mot ne peut pas revenir à un état d'apprentissage antérieur.")
     if STATE_RANK[target_state] > STATE_RANK[current] + 1:
         raise ValueError("La progression doit être validée étape par étape.")
-    db.execute(
+    if meaning and row["meaning"] and meaning != row["meaning"]:
+        raise ValueError("Utilisez la correction explicite pour modifier une définition existante.")
+    changed = db.execute(
         """UPDATE personal_vocabulary
            SET state=?, meaning=CASE WHEN ? <> '' THEN ? ELSE meaning END,
                evidence=CASE WHEN ? <> '' THEN ? ELSE evidence END,
                updated_at=?
-           WHERE user_id=? AND word=?""",
+           WHERE user_id=? AND word=? AND state=? AND meaning=? AND evidence=?""",
         (
-            target_state, meaning, meaning, evidence, evidence[:500],
-            utc_now(), user_id, clean,
+            target_state, meaning, meaning, evidence.strip(), evidence.strip(),
+            utc_now(), user_id, clean, current, row["meaning"], row["evidence"],
         ),
     )
+    if changed.rowcount != 1:
+        raise ValueError("Ce mot a été modifié. Relisez sa définition avant de poursuivre.")
     updated = db.execute(
         "SELECT * FROM personal_vocabulary WHERE user_id=? AND word=?",
         (user_id, clean),

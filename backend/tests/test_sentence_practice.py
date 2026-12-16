@@ -40,6 +40,7 @@ def test_practice_moves_from_unknown_to_recall_only_after_evidence(tmp_path, mon
 
     result = server.api_sentence_exercise(server.SentenceExercise(text="Lina aime ?"), auth=owner)
     assert result["sentence"] == "Lina aime Milo."
+    assert server.api_sentence_exercise(server.SentenceExercise(text="Lina aime?"), auth=owner) == result
     assert result["relation"]["source_type"] == "confirmed"
     assert result["roles"]["predicate"][0]["meaning"] == "apprécie"
     assert result["read_only"] and not result["learned"]

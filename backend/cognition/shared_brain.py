@@ -191,10 +191,12 @@ def _rows(
     *,
     place_columns: set[str] | None = None,
     existing_tables: set[str] | None = None,
+    episode_columns: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     try:
         autobiographical_columns = (
-            {row["name"] for row in db.execute("PRAGMA table_info(autobiographical_events)").fetchall()}
+            (episode_columns if episode_columns is not None else
+             {row["name"] for row in db.execute("PRAGMA table_info(autobiographical_events)").fetchall()})
             if table == "autobiographical_events" else set()
         )
         source_conversation_filter = (
@@ -653,6 +655,7 @@ def _counts(
     db: sqlite3.Connection, user_id: str, *, empty_modules: set[str] | None = None,
     ranked: bool = False, place_columns: set[str] | None = None,
     existing_tables: set[str] | None = None,
+    episode_columns: set[str] | None = None,
 ) -> dict[str, int]:
     """Read all per-module totals with one schema lookup and one shallow aggregate query.
 
@@ -669,16 +672,20 @@ def _counts(
     existing = set()
     if place_columns is None:
         place_columns = set()
-    for name, column in db.execute(
-        "SELECT t.name, lower(p.name) FROM sqlite_master AS t "
+    for name, column, episode_column in db.execute(
+        "SELECT t.name, lower(p.name), e.name FROM sqlite_master AS t "
         "LEFT JOIN pragma_table_info('place_memories') AS p "
         "ON t.name='place_memories' AND lower(p.name) IN ('latitude','longitude') "
+        "LEFT JOIN pragma_table_info('autobiographical_events') AS e "
+        "ON t.name='autobiographical_events' "
         "WHERE t.type='table' AND t.name IN (" + ",".join("?" for _ in table_names) + ")",
         tuple(sorted(table_names)),
     ).fetchall():
         existing.add(name)
         if column:
             place_columns.add(column)
+        if episode_columns is not None and episode_column:
+            episode_columns.add(episode_column)
 
     if existing_tables is not None:
         existing_tables.update(existing)
@@ -808,9 +815,11 @@ def get_shared_brain_snapshot(
         empty_modules: set[str] = set()
         place_columns: set[str] = set()
         existing_tables: set[str] = set()
+        episode_columns: set[str] = set()
         totals = _counts(
             db, user_id, empty_modules=empty_modules, ranked=bool(_query_terms(query)),
             place_columns=place_columns, existing_tables=existing_tables,
+            episode_columns=episode_columns,
         )
         for key, (table, order_by) in TABLES.items():
             if key in empty_modules:
@@ -818,7 +827,7 @@ def get_shared_brain_snapshot(
                 continue
             data[key] = _rows(
                 db, table, order_by, user_id, limit, place_columns=place_columns,
-                existing_tables=existing_tables,
+                existing_tables=existing_tables, episode_columns=episode_columns,
                 query=query if key in {
                     "vocabulary", "word_visual_associations", "sensory_observations",
                     "perception_fusions", "world_entities", "world_relations",

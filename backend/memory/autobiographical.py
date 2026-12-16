@@ -282,6 +282,51 @@ def _id_filter(column: str, ids: list[int], params: list[Any]) -> str:
     return f" AND {column} IN (" + ",".join("?" for _ in ids) + ")"
 
 
+def _unlinked_reply_ids(db: sqlite3.Connection, user_id: str, limit: int) -> list[int]:
+    # Also repair missing links for episodes indexed by an earlier batch.
+    # Only select bounded, source-grounded assistant turns that have an
+    # adjacent indexed user turn; this avoids a full-history link sweep.
+    link_candidates = db.execute(
+        """
+        SELECT assistant_message.id
+        FROM conversations assistant_message
+        JOIN autobiographical_events assistant_event
+          ON assistant_event.user_id=assistant_message.user_id
+         AND assistant_event.source_conversation_id=assistant_message.id
+         AND assistant_event.actor='assistant'
+        LEFT JOIN autobiographical_links existing_link
+          ON existing_link.user_id=assistant_event.user_id
+         AND existing_link.target_event_id=assistant_event.id
+         AND existing_link.relation_type='same_dialogue_turn'
+        WHERE assistant_message.user_id=?
+          AND assistant_message.role='assistant'
+          AND existing_link.id IS NULL
+          AND EXISTS (
+              SELECT 1
+              FROM conversations user_message
+              JOIN autobiographical_events user_event
+                ON user_event.user_id=user_message.user_id
+               AND user_event.source_conversation_id=user_message.id
+               AND user_event.actor='user'
+              WHERE user_message.user_id=assistant_message.user_id
+                AND user_message.role='user'
+                AND user_message.id < assistant_message.id
+                AND user_message.created_at=assistant_message.created_at
+                AND NOT EXISTS (
+                    SELECT 1 FROM conversations between_turn
+                    WHERE between_turn.user_id=user_message.user_id
+                      AND between_turn.id > user_message.id
+                      AND between_turn.id < assistant_message.id
+                )
+          )
+        ORDER BY assistant_message.id ASC
+        LIMIT ?
+        """,
+        (user_id, limit),
+    ).fetchall()
+    return list(dict.fromkeys(int(row["id"]) for row in link_candidates))
+
+
 def sync_autobiographical_events(
     db: sqlite3.Connection,
     user_id: str,
@@ -341,6 +386,16 @@ def sync_autobiographical_events(
     supports_savepoints = not bool(
         getattr(db, "supports_remote_transactions_only", False)
     )
+    # A deferred SQLite transaction cannot upgrade a read snapshot while Chat
+    # commits a turn. In the common already-indexed case, discover missing links
+    # before BEGIN and avoid even an INSERT ... WHERE 0. The write below
+    # independently rechecks source ownership, content and turn adjacency.
+    prior_targets = None
+    if owns_transaction and conversation_ids is None and not rows:
+        prior_targets = _unlinked_reply_ids(db, user_id, limit)
+        if not prior_targets:
+            return _sync_result(db, user_id, 0, include_counts)
+
     savepoint = None
     if owns_transaction:
         db.execute("BEGIN")
@@ -407,48 +462,7 @@ def sync_autobiographical_events(
         if conversation_ids is not None:
             target_ids = validated_ids
         else:
-            # Also repair missing links for episodes indexed by an earlier batch.
-            # Only select bounded, source-grounded assistant turns that have an
-            # adjacent indexed user turn; this avoids a full-history link sweep.
-            link_candidates = db.execute(
-                """
-                SELECT assistant_message.id
-                FROM conversations assistant_message
-                JOIN autobiographical_events assistant_event
-                  ON assistant_event.user_id=assistant_message.user_id
-                 AND assistant_event.source_conversation_id=assistant_message.id
-                 AND assistant_event.actor='assistant'
-                LEFT JOIN autobiographical_links existing_link
-                  ON existing_link.user_id=assistant_event.user_id
-                 AND existing_link.target_event_id=assistant_event.id
-                 AND existing_link.relation_type='same_dialogue_turn'
-                WHERE assistant_message.user_id=?
-                  AND assistant_message.role='assistant'
-                  AND existing_link.id IS NULL
-                  AND EXISTS (
-                      SELECT 1
-                      FROM conversations user_message
-                      JOIN autobiographical_events user_event
-                        ON user_event.user_id=user_message.user_id
-                       AND user_event.source_conversation_id=user_message.id
-                       AND user_event.actor='user'
-                      WHERE user_message.user_id=assistant_message.user_id
-                        AND user_message.role='user'
-                        AND user_message.id < assistant_message.id
-                        AND user_message.created_at=assistant_message.created_at
-                        AND NOT EXISTS (
-                            SELECT 1 FROM conversations between_turn
-                            WHERE between_turn.user_id=user_message.user_id
-                              AND between_turn.id > user_message.id
-                              AND between_turn.id < assistant_message.id
-                        )
-                  )
-                ORDER BY assistant_message.id ASC
-                LIMIT ?
-                """,
-                (user_id, limit),
-            ).fetchall()
-            target_ids = list(dict.fromkeys(int(row["id"]) for row in link_candidates))
+            target_ids = prior_targets if prior_targets is not None else _unlinked_reply_ids(db, user_id, limit)
         link_filter = _id_filter("assistant_message.id", target_ids, link_params)
 
         # Relie uniquement deux messages adjacents dans l'historique de CE
@@ -535,6 +549,10 @@ def sync_autobiographical_events(
             db.execute(f"RELEASE SAVEPOINT {savepoint}")
     if commit:
         db.commit()
+    return _sync_result(db, user_id, inserted, include_counts)
+
+
+def _sync_result(db, user_id: str, inserted: int, include_counts: bool) -> dict[str, int]:
     if not include_counts:
         return {"inserted": inserted}
     stats = autobiographical_statistics(db, user_id)

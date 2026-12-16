@@ -210,7 +210,12 @@ def _rows(
         if {"actor", "source_conversation_id"} <= autobiographical_columns:
             # Filter before ranking: an edited or foreign source must never
             # displace a grounded episode in either Chat or Live.
-            source_conversation_filter += _source_provenance_filter(db)
+            source_conversation_filter += _source_provenance_filter(
+                db, source_table_exists=(
+                    "conversations" in existing_tables
+                    if existing_tables is not None else None
+                ),
+            )
         # Query-aware retrieval keeps old words AND their linked visual
         # evidence in the same bounded snapshot consumed by Chat and Live.
         query_terms = _query_terms(query) if table in {
@@ -666,7 +671,7 @@ def _counts(
     totals = {key: 0 for key in TABLES}
     table_names = {table for table, _order_by in TABLES.values()}
     # Include the legacy fallback table even though it is not a primary TABLES entry.
-    table_names.add("memories")
+    table_names.update(("memories", "conversations"))
     # Resolve optional GPS columns in the existing schema round trip.
     # Visual-only databases can omit both, or carry a partial legacy schema.
     existing = set()

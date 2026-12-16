@@ -560,9 +560,6 @@ def _rows(
         if table == "memories_v19":
             # Legacy fallback schemas may omit newer provenance columns, but
             # present fields must still have trustworthy primitive types.
-        if table == "memories_v19":
-            # Legacy fallback schemas may omit newer provenance columns, but
-            # present fields must still have trustworthy primitive types.
             if not isinstance(item.get("user_id"), str):
                 continue
             if not isinstance(item.get("content"), str) or not item["content"].strip():

@@ -166,6 +166,7 @@ _boot_import_mark("begin:learning.language")
 from storage.learning_transaction import learning_transaction
 from learning.sentences import practice_sentence
 from learning.tones import teach_tone, recognize_tone
+from learning.shape_memory import teach_shape, recognize_shape
 from learning.language import (
     init_language_tables, advance_word, list_vocabulary,
     get_usable_words, get_repeatable_words, gate_spoken_text,
@@ -6753,6 +6754,40 @@ async def api_list_sensory_observations(auth=Depends(require_auth)):
     user_id = _authenticated_user(auth)
     with db_connection() as db:
         return {"observations": list_observations(db, user_id)}
+
+
+class ShapeSample(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mask: list[str] = Field(min_length=4, max_length=128)
+
+
+class ShapeLesson(ShapeSample):
+    word: str = Field(min_length=1, max_length=80)
+    evidence: str = Field(min_length=1, max_length=500)
+    supervisor_approved: StrictBool = False
+
+
+@app.post("/api/perception/shapes/teach")
+def api_teach_shape(payload: ShapeLesson, auth=Depends(require_auth)):
+    owner = _authenticated_user(auth)
+    if not payload.supervisor_approved:
+        raise HTTPException(status_code=403, detail="Validation explicite requise.")
+    try:
+        with db_connection() as db, learning_transaction(db):
+            return teach_shape(db, owner, payload.word, payload.mask, payload.evidence,
+                               approved=payload.supervisor_approved)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/perception/shapes/recognize")
+def api_recognize_shape(payload: ShapeSample, auth=Depends(require_auth)):
+    owner = _authenticated_user(auth)
+    try:
+        with db_connection() as db:
+            return recognize_shape(db, owner, payload.mask)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 class ToneSample(BaseModel):

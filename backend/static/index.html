@@ -1396,7 +1396,7 @@
 
           <div class="panel" style="margin-top:14px">
             <h4>📚 Vocabulaire personnel — apprentissage de Chappie</h4>
-            <p class="muted">Un mot n'est utilisable qu'après validation progressive. Commence par « entendu », puis valide chaque étape séparément.</p>
+            <p class="muted">Un mot n'est utilisable qu'après validation progressive. Laisse la signification vide pour « entendu ». Pour corriger un mot, indique la nouvelle définition et une preuve de 20 caractères minimum. Le niveau acquis sera conservé.</p>
             <label for="teachWord">Mot à enseigner</label>
             <input id="teachWord" type="text" maxlength="80" placeholder="Ex. montre">
             <label for="teachState">Étape validée</label>
@@ -1413,9 +1413,10 @@
             <input id="teachEvidence" type="text" maxlength="500" placeholder="Ex. Chappie a répété correctement le mot à voix haute.">
             <div class="row-btns">
               <button type="button" onclick="teachVocabulary()">Valider l'étape</button>
+              <button type="button" class="secondary" onclick="correctVocabulary()">Corriger la définition</button>
               <button type="button" class="secondary" onclick="loadVocabulary()">Actualiser les mots</button>
             </div>
-            <pre id="vocabularyOutput" class="output">Aucun mot chargé.</pre>
+            <pre id="vocabularyOutput" class="output" aria-live="polite">Aucun mot chargé.</pre>
           </div>
         </div>
 

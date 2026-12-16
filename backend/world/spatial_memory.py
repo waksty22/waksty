@@ -10,6 +10,7 @@ import json
 import math
 import re
 import sqlite3
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -127,6 +128,8 @@ def init_spatial_tables(db: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_place_memories_user
             ON place_memories(user_id, last_seen_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_place_memories_scan
+            ON place_memories(user_id, place_id);
     """)
     columns = {row[1] for row in db.execute("PRAGMA table_info(place_memories)").fetchall()}
     if "candidate_place_id" not in columns:
@@ -226,19 +229,32 @@ def record_location(
             "accuracy_m": accuracy, "recorded_at": stamp}
 
 
-def _signature_tokens(value: str) -> set[str]:
+def _normalized(value: str) -> str:
+    return "".join(char for char in unicodedata.normalize("NFKD", value.casefold())
+                   if not unicodedata.combining(char))
+
+
+def _signature_tokens(normalized: str) -> set[str]:
     stopwords = {
         "avec", "dans", "pour", "une", "des", "les", "sur", "sous",
         "the", "and", "with", "from", "this", "that", "lieu", "image",
         "photo", "scene", "visible", "semble", "probablement",
     }
     return {
-        token for token in re.findall(r"[a-zà-ÿ0-9]{3,}", value.casefold())
-        if token not in stopwords
+        token for token in re.findall(r"[^\W_]+", normalized)
+        if (len(token) >= 3 or token.isdigit()) and token not in stopwords
     }
 
 
 def _signature_similarity(first: str, second: str) -> float:
+    # Similar façades cannot resolve contradictory room or street identifiers.
+    first, second = _normalized(first), _normalized(second)
+    for pattern in (r"\d+", r"\b(?:salle|porte|batiment|quai|hall|bloc|entree)\s+([a-z])\b",
+                    r"\b(?:nord|sud|ouest|east|west|north|south)\b",
+                    r"\b(?:entree|porte|sortie|aile|facade)\s+(est|ouest|nord|sud)\b"):
+        left, right = set(re.findall(pattern, first)), set(re.findall(pattern, second))
+        if left and right and left != right:
+            return 0.0
     a, b = _signature_tokens(first), _signature_tokens(second)
     if not a or not b:
         return 0.0
@@ -252,6 +268,65 @@ def _distance_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> floa
     dl = math.radians(lon2 - lon1)
     value = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     return radius * 2 * math.atan2(math.sqrt(value), math.sqrt(max(0.0, 1 - value)))
+
+
+def _visible_candidates(db, user_id):
+    # Seek by stable ID. A recency cutoff can hide the actual match or a tie.
+    after = ""
+    while True:
+        page = db.execute(
+            f"""SELECT place_id,session_id,visual_signature,latitude,longitude,
+                       identity_status,observations_count,confidence,label,updated_at
+                FROM place_memories
+                WHERE user_id=? AND place_id>? AND {visible_place_sql()}
+                ORDER BY place_id LIMIT 250""",
+            (user_id, after),
+        ).fetchall()
+        yield from page
+        if len(page) < 250:
+            return
+        after = page[-1]["place_id"]
+
+
+def _match_place(db, user_id, signature, label, lat, lon, session_id):
+    best = None
+    tied = False
+    for candidate in _visible_candidates(db, user_id):
+        if not isinstance(candidate["label"], str) or not isinstance(candidate["updated_at"], str):
+            continue
+        if not isinstance(candidate["observations_count"], int) or candidate["observations_count"] < 1:
+            continue
+        if label and candidate["label"] and _normalized(label) != _normalized(candidate["label"]):
+            continue
+        if not isinstance(candidate["visual_signature"], str):
+            continue
+        similarity = _signature_similarity(signature, candidate["visual_signature"])
+        if similarity < 0.45 or (best and similarity < best["similarity"]):
+            continue
+        has_gps = candidate["latitude"] is not None
+        if has_gps != (candidate["longitude"] is not None):
+            continue
+        try:
+            _finite(candidate["confidence"], "Confiance", 0, 1)
+            if has_gps:
+                x = _finite(candidate["latitude"], "Latitude", -90, 90)
+                y = _finite(candidate["longitude"], "Longitude", -180, 180)
+                if lat is not None and _distance_meters(lat, lon, x, y) > 100:
+                    continue
+        except ValueError:
+            continue
+        if best and similarity == best["similarity"]:
+            tied = True
+            continue
+        tied = False
+        best = dict(candidate)
+        best["similarity"] = similarity
+        best["can_merge"] = (
+            candidate["identity_status"] != "confirmed"
+            and candidate["session_id"] == (session_id or None)
+            and has_gps == (lat is not None)
+        )
+    return None if tied else best
 
 
 def record_place_observation(
@@ -284,71 +359,41 @@ def record_place_observation(
         raise ValueError(
             "Une session de localisation active et autorisée est nécessaire pour géolocaliser un lieu."
         )
-    best_match = None
-    for candidate in db.execute(
-        f"""SELECT place_id,session_id,visual_signature,latitude,longitude,description,
-                  identity_status,observations_count,confidence,label
-           FROM place_memories WHERE user_id=? AND {visible_place_sql()}
-           ORDER BY COALESCE(julianday(last_seen_at), -1.0) DESC, place_id DESC LIMIT 250""",
-        (user_id,),
-    ).fetchall():
-        similarity = _signature_similarity(signature, str(candidate["visual_signature"] or ""))
-        candidate_has_location = (
-            candidate["latitude"] is not None and candidate["longitude"] is not None
-        )
-        incoming_has_location = lat is not None
-        # Never move an observation to another consent ledger entry. A
-        # cross-session match can suggest a candidate, but cannot merge it.
-        spatially_comparable = (
-            candidate_has_location == incoming_has_location
-            and candidate["session_id"] == (session_id or None)
-        )
-        if incoming_has_location and candidate_has_location:
-            distance = _distance_meters(
-                lat, lon, float(candidate["latitude"]), float(candidate["longitude"])
-            )
-            if distance > 100:
-                continue
-        if similarity >= 0.45 and (best_match is None or similarity > best_match["similarity"]):
-            best_match = {
-                "place_id": candidate["place_id"],
-                "similarity": similarity,
-                "spatially_comparable": spatially_comparable,
-                "identity_status": candidate["identity_status"],
-                "description": candidate["description"],
-                "observations_count": candidate["observations_count"],
-                "confidence": candidate["confidence"],
-                "label": candidate["label"],
-                "latitude": candidate["latitude"],
-                "longitude": candidate["longitude"],
-            }
+    best_match = _match_place(db, user_id, signature, label, lat, lon, session_id)
 
     # Recheck at write time: the session can close during similarity ranking.
     guard = _ACTIVE_SESSION if session_id else "1"
     guard_args = (session_id, user_id) if session_id else ()
     now = _now()
-    if best_match and best_match["identity_status"] != "confirmed" and best_match["spatially_comparable"]:
-        # Consolidate repeated observations into one unconfirmed candidate.
-        # Similarity never confirms a place identity by itself.
-        existing_description = str(best_match["description"] or "")
-        if description.casefold() not in existing_description.casefold():
-            merged_description = (
-                existing_description + "\nObservation répétée : " + description
-            ).strip()[:4000]
-        else:
-            merged_description = existing_description
+    if best_match and best_match["can_merge"]:
         existing_id = best_match["place_id"]
+        saved = db.execute(
+            f"""SELECT description FROM place_memories
+                WHERE user_id=? AND place_id=? AND updated_at=? AND {visible_place_sql()}""",
+            (user_id, existing_id, best_match["updated_at"]),
+        ).fetchone()
+        if saved is None:
+            raise ValueError("Le lieu ou la session a changé pendant l’observation.")
+        merged_description = _text(saved["description"], "Description existante", 4000, True)
+        if description.casefold() not in merged_description.casefold():
+            merged_description += "\nObservation répétée : " + description
+        # A separate candidate preserves both observations when a merge
+        # would truncate text. Never trim away old or incoming evidence.
+        best_match["can_merge"] = len(merged_description) <= 4000
+
+    if best_match and best_match["can_merge"]:
         cursor = db.execute(
             f"""UPDATE place_memories
-               SET description=?,confidence=MAX(confidence,?),
+               SET description=?,label=?,confidence=MAX(confidence,?),
                    latitude=COALESCE(latitude,?),longitude=COALESCE(longitude,?),
                    identity_status='candidate',candidate_place_id=place_id,
                    similarity_score=?,observations_count=observations_count+1,
                    last_seen_at=?,updated_at=?
                WHERE place_id=? AND user_id=? AND session_id IS ?
-                 AND identity_status!='confirmed' AND {guard}""",
-            (merged_description, conf, lat, lon, best_match["similarity"], now, now,
-             existing_id, user_id, session_id or None, *guard_args),
+                 AND identity_status!='confirmed' AND updated_at=? AND observations_count=? AND {guard}""",
+            (merged_description, best_match["label"] or label, conf, lat, lon, best_match["similarity"], now, now,
+             existing_id, user_id, session_id or None, best_match["updated_at"],
+             best_match["observations_count"], *guard_args),
         )
         if cursor.rowcount != 1:
             raise ValueError("Le lieu ou la session a changé pendant l’observation.")
@@ -357,8 +402,8 @@ def record_place_observation(
             "place_id": existing_id,
             "label": best_match["label"] or label,
             "description": merged_description,
-            "latitude": lat if lat is not None else best_match["latitude"],
-            "longitude": lon if lon is not None else best_match["longitude"],
+            "latitude": best_match["latitude"],
+            "longitude": best_match["longitude"],
             "confidence": max(float(best_match["confidence"] or 0), conf),
             "identity_status": "candidate",
             "candidate_place_id": existing_id,
@@ -366,7 +411,12 @@ def record_place_observation(
             "observations_count": int(best_match["observations_count"] or 1) + 1,
         }
 
-    # A match to a confirmed place creates a separate candidate linked to it.
+    if best_match:
+        # Consent for the original session can also change during ranking.
+        guard += f""" AND EXISTS (SELECT 1 FROM place_memories
+            WHERE place_id=? AND user_id=? AND updated_at=? AND {visible_place_sql()})"""
+        guard_args += (best_match["place_id"], user_id, best_match["updated_at"])
+
     identity_status = "candidate" if best_match else "unconfirmed"
     candidate_place_id = best_match["place_id"] if best_match else None
     similarity_score = best_match["similarity"] if best_match else 0.0

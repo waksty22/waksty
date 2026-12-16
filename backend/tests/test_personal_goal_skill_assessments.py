@@ -99,3 +99,14 @@ def test_goal_assessment_listing_does_not_replace_empty_corrupt_details():
     ).fetchone()["details"]
     assert stored == ""
     db.close()
+
+
+def test_ambiguous_evidence_is_never_treated_as_approved():
+    db = make_db()
+    raw = json.dumps(_details())
+    _insert(db, '{"supervisor_approved":false,' + raw[1:], 1)
+    _insert(db, '{"goal_id":2,' + raw[1:], 2)
+    _insert(db, json.dumps({**_details(), "evidence": "\ud800"}), 3)
+    _insert(db, json.dumps({**_details(), "goal_step_id": 2**65}), 4)
+    assert list_goal_skill_assessments(db, "creator", 1) == []
+    db.close()

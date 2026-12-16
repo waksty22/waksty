@@ -163,6 +163,8 @@ from learning.curriculum import (
 )
 _boot_import_mark("done:learning.curriculum")
 _boot_import_mark("begin:learning.language")
+from learning.sentences import practice_sentence
+from learning.tones import teach_tone, recognize_tone
 from learning.language import (
     init_language_tables, advance_word, list_vocabulary,
     get_usable_words, get_repeatable_words, gate_spoken_text,
@@ -265,7 +267,7 @@ from cognition.development import (
     list_decisions,
     record_preference,
     list_preferences,
-    development_statistics,
+    development_statistics, suggested_initiative,
 )
 _boot_import_mark("done:cognition.development")
 _boot_import_mark("begin:cognition.engine")
@@ -1836,14 +1838,61 @@ def get_skills_summary(user_id: str, *, include_legacy: bool = True) -> dict[str
         "legacy_aggregate_xp_affects_maturity": False,
     }
 
+def _check_local_reset_ownership(db: sqlite3.Connection, user_id: str) -> set[str]:
+    """Refuse inconsistent ownership before any cascading SQLite deletion."""
+    tables = {
+        row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+    }
+    scoped = {
+        name for name in tables
+        if db.execute("SELECT 1 FROM pragma_table_info(?) WHERE name='user_id'", (name,)).fetchone()
+    }
+
+    def quoted(name):
+        return '"' + name.replace('"', '""') + '"'
+
+    for child in scoped:
+        for fk in db.execute("SELECT * FROM pragma_foreign_key_list(?)", (child,)).fetchall():
+            parent, column, target = fk[2:5]
+            if parent not in scoped or fk[6].upper() != "CASCADE":
+                continue
+            if not target:
+                raise RuntimeError("Référence de propriété ambiguë.")
+            conflict = db.execute(
+                f"""SELECT 1 FROM {quoted(child)} AS c JOIN {quoted(parent)} AS p
+                    ON c.{quoted(column)}=p.{quoted(target)}
+                    WHERE p.user_id=? AND c.user_id IS NOT p.user_id LIMIT 1""",
+                (user_id,),
+            ).fetchone()
+            if conflict:
+                raise RuntimeError("Données liées à un autre compte. Opération annulée.")
+    return tables
+
+
 def reset_chappie_life(user_id: str) -> dict[str, Any]:
     user_id = valid_user(user_id)
     now = utc_now()
 
     cognitive_engine.invalidate_cache(user_id)  
 
-    with db_connection() as db:  
-        _reset_skill_progress(db, user_id, now)  
+    if StorageSettings.from_env().backend != "sqlite":
+        raise RuntimeError("Cette opération est réservée au stockage SQLite local.")
+    local = StorageSettings(backend="sqlite", sqlite_path=str(DB_PATH))
+    with scoped_connection(local, open_storage_connection) as db:
+        db.execute("BEGIN IMMEDIATE")
+        tables = _check_local_reset_ownership(db, user_id)
+        _reset_skill_progress(db, user_id, now)
+
+        # These histories and queued jobs can survive even if their features
+        # are now disabled. Only clear known experience tables, never profiles.
+        for table in (
+            "conversation_finalization_outbox", "cognitive_cycle_events",
+            "cognitive_cycle_runs", "personal_vocabulary_history", "object_property_history",
+        ):
+            if table in tables:
+                db.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
 
         db.execute("DELETE FROM memories WHERE user_id=?", (user_id,))
         db.execute("DELETE FROM memories_v19 WHERE user_id=?", (user_id,))
@@ -5897,6 +5946,13 @@ async def api_update_skill(auth=Depends(require_auth)):
         detail="La progression par XP libre est désactivée. Utilise une évaluation de sous-compétence avec preuve et validation du superviseur.",
     )
 
+@app.get("/api/cognition/initiative")
+def api_initiative(auth=Depends(require_auth)):
+    user_id = _authenticated_user(auth)
+    with db_connection() as db:
+        return suggested_initiative(db, user_id)
+
+
 @app.get("/api/cognition/development")
 async def api_cognition_development(auth=Depends(require_auth)):
     user_id = _authenticated_user(auth)
@@ -6683,6 +6739,49 @@ async def api_list_sensory_observations(auth=Depends(require_auth)):
         return {"observations": list_observations(db, user_id)}
 
 
+class ToneSample(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sample_rate: StrictInt
+    pcm16_base64: str = Field(min_length=1, max_length=128000)
+
+    def decode(self) -> bytes:
+        try:
+            return base64.b64decode(self.pcm16_base64, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise ValueError("Échantillon sonore invalide.") from exc
+
+
+class ToneLesson(ToneSample):
+    label: str = Field(min_length=1, max_length=80)
+    evidence: str = Field(min_length=1, max_length=500)
+    supervisor_approved: StrictBool = False
+
+
+@app.post("/api/perception/tones/teach")
+def api_teach_tone(payload: ToneLesson, auth=Depends(require_auth)):
+    owner = _authenticated_user(auth)
+    if not payload.supervisor_approved:
+        raise HTTPException(status_code=403, detail="Validation explicite requise.")
+    try:
+        with db_connection() as db:
+            lesson = teach_tone(db, owner, payload.decode(), payload.sample_rate,
+                                payload.label, payload.evidence, approved=payload.supervisor_approved)
+            db.commit()
+            return lesson
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/perception/tones/recognize")
+def api_recognize_tone(payload: ToneSample, auth=Depends(require_auth)):
+    owner = _authenticated_user(auth)
+    try:
+        with db_connection() as db:
+            return recognize_tone(db, owner, payload.decode(), payload.sample_rate)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.get("/api/perception/fusions")
 async def api_list_perception_fusions(auth=Depends(require_auth)):
     """Expose cross-modal temporal candidates without promoting them to facts."""
@@ -7243,6 +7342,21 @@ async def api_get_vocabulary(auth=Depends(require_auth)):
             "vocabulary": list_vocabulary(db, user_id),
             "usable_words": sorted(get_usable_words(db, user_id)),
         }
+
+
+class SentenceExercise(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=256)
+
+
+@app.post("/api/language/sentence")
+def api_sentence_exercise(payload: SentenceExercise, auth=Depends(require_auth)):
+    owner = _authenticated_user(auth)
+    try:
+        with db_connection() as db:
+            return practice_sentence(db, owner, payload.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/api/language/teach")

@@ -1,5 +1,21 @@
 # Chappie V50 — architecture cible et feuille de route
 
+## Actualisation du 16 décembre 2026
+
+Le code de main 0fd3339a comprend le cerveau partagé, les souvenirs sourcés,
+les objectifs supervisés, le vocabulaire corrigible et le rapprochement de
+perceptions. Les PR #610 et #611 apportent des cas annotés et des simulateurs.
+Le lot #617 ajoute des contrats réutilisables dans `cognition/simulation.py`.
+Les observations restent distinctes des faits et les commandes virtuelles
+ne sont reliées à aucun matériel. Les exercices de phrases et les questions
+sont des lectures à la demande sans appel au fournisseur externe.
+
+Les états et chiffres plus anciens ci-dessous décrivent leur révision d’origine.
+Pour la recette actuelle, consulter le [suivi généré](CHAPPIE_SUIVI_FINALISATION.md)
+et le [registre des objectifs](chappie_objectifs.json).
+
+## Archive de la conception initiale
+
 **Statut :** document de conception — aucune modification du comportement de production  
 **Base examinée :** branche `main`, commit `cf59bc17ff9a30fe3e51b1085ab118fd1844888d`  
 **Objectif :** faire évoluer Chappie vers un compagnon logiciel cohérent, apprenant et multimodal, sans confondre comportements simulés et conscience démontrée.

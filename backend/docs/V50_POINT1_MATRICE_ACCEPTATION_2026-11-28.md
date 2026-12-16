@@ -1,5 +1,21 @@
 # Point 1 — Matrice d'acceptation des fondations cognitives
 
+## Actualisation du 16 décembre 2026
+
+Main 0fd3339a reprend le journal optionnel et les tests de concurrence, de
+rejeu et de reprise. Sur le lot #617, le test
+[du service multimodal](../tests/test_cognitive_cycle_multimodal_service.py)
+démarre deux processus successifs et vérifie trois cycles complets, dont un sans
+caméra après redémarrage. Le fournisseur est simulé. Le journal reste activé
+explicitement dans cet essai. Les 21 événements ne prouvent ni un déploiement
+ni la qualité de la perception sur un appareil réel.
+
+Les états et chiffres plus anciens ci-dessous décrivent leur révision d’origine.
+Pour la recette actuelle, consulter le [suivi généré](CHAPPIE_SUIVI_FINALISATION.md)
+et le [registre des objectifs](chappie_objectifs.json).
+
+## Archive de la conception initiale
+
 **Référence :** 29 novembre 2026  
 **Périmètre :** code de la branche `main` inspecté en lecture seule.  
 **But :** remplacer le pourcentage historique par des critères de fin vérifiables.  

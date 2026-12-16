@@ -1,0 +1,1104 @@
+{
+  "baseline": [
+    2,
+    4,
+    3,
+    3,
+    1,
+    3,
+    2,
+    4,
+    1
+  ],
+  "objectives": [
+    {
+      "id": "A1",
+      "description": "Cerveau unifié",
+      "acceptance": "Lecture d’un même état versionné issu des modules cognitifs, sans promotion de données brutes",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_shared_brain.py",
+        "backend/tests/test_shared_brain_process_restart.py"
+      ],
+      "tests": [
+        "backend/tests/test_shared_brain.py",
+        "backend/tests/test_shared_brain_process_restart.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "A2",
+      "description": "Partage entre modules",
+      "acceptance": "Un apport reste visible en changeant de mode et de processus, isolé par propriétaire",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_chat_live_shared_learning_e2e.py",
+        "backend/tests/test_shared_brain_vocabulary_restart.py"
+      ],
+      "tests": [
+        "backend/tests/test_chat_live_shared_learning_e2e.py",
+        "backend/tests/test_shared_brain_vocabulary_restart.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "A3",
+      "description": "Réduire redondances et blocages",
+      "acceptance": "Lectures regroupées, aucune attente évitable sur les parcours cognitifs instrumentés",
+      "state": "partiel",
+      "evidence": [
+        "backend/tests/test_causal_context_recall.py",
+        "backend/tests/test_cognitive_cycle_batch_resume.py"
+      ],
+      "tests": [
+        "backend/tests/test_causal_context_recall.py",
+        "backend/tests/test_cognitive_cycle_batch_resume.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": true,
+      "dependencies": "Vérifier sur stockage isolé les opérations restantes de synchronisation et de consolidation.",
+      "real_world_verified": false
+    },
+    {
+      "id": "A4",
+      "description": "Cycle cognitif complet",
+      "acceptance": "Trois cycles ordonnés de sept preuves et reprise sans attribution d’une ancienne trame",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_cognitive_cycle_multimodal_service.py",
+        "backend/tests/test_cognitive_cycle_evidence_json_integrity.py"
+      ],
+      "tests": [
+        "backend/tests/test_cognitive_cycle_multimodal_service.py",
+        "backend/tests/test_cognitive_cycle_evidence_json_integrity.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "A5",
+      "description": "Stabilité et reprise",
+      "acceptance": "Échec à chaque étape, rejeu idempotent, concurrence et reprise après arrêt",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_cognitive_cycle_stage_failures.py",
+        "backend/tests/test_cognitive_cycle_concurrency.py",
+        "backend/tests/test_cognitive_cycle_process_restart.py",
+        "backend/tests/test_cognitive_cycle_replay_and_terminal_state.py"
+      ],
+      "tests": [
+        "backend/tests/test_cognitive_cycle_stage_failures.py",
+        "backend/tests/test_cognitive_cycle_concurrency.py",
+        "backend/tests/test_cognitive_cycle_process_restart.py",
+        "backend/tests/test_cognitive_cycle_replay_and_terminal_state.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "B1",
+      "description": "Mémoire courte et longue",
+      "acceptance": "Rappel récent sans requête et retour à un épisode ancien pertinent",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_autobiographical_context_recall.py",
+        "backend/tests/test_autobiographical_full_history_recall.py"
+      ],
+      "tests": [
+        "backend/tests/test_autobiographical_context_recall.py",
+        "backend/tests/test_autobiographical_full_history_recall.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "B2",
+      "description": "Enregistrer et consolider les expériences",
+      "acceptance": "Tour atomique, résumé unique et reprise de la consolidation après panne",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_conversation_save_atomicity.py",
+        "backend/tests/test_conversation_summary_idempotency.py",
+        "backend/tests/test_outbox_summary_commit_recovery.py"
+      ],
+      "tests": [
+        "backend/tests/test_conversation_save_atomicity.py",
+        "backend/tests/test_conversation_summary_idempotency.py",
+        "backend/tests/test_outbox_summary_commit_recovery.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "B3",
+      "description": "Recherche pertinente",
+      "acceptance": "Classer au-delà de 2 000 événements et écarter les sources devenues invalides",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_autobiographical_full_history_recall.py",
+        "backend/tests/test_autobiographical_recall_integrity.py",
+        "backend/tests/test_autobiographical_source_provenance.py"
+      ],
+      "tests": [
+        "backend/tests/test_autobiographical_full_history_recall.py",
+        "backend/tests/test_autobiographical_recall_integrity.py",
+        "backend/tests/test_autobiographical_source_provenance.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "B4",
+      "description": "Mémoire commune des modalités",
+      "acceptance": "Conserver le lien texte, audio et image entre sessions simulées, avec provenance et sans fausse analyse",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_cognitive_cycle_multimodal_service.py",
+        "backend/tests/test_chat_live_shared_learning_e2e.py",
+        "backend/tests/test_simulated_sensory_ingestion.py"
+      ],
+      "tests": [
+        "backend/tests/test_cognitive_cycle_multimodal_service.py",
+        "backend/tests/test_chat_live_shared_learning_e2e.py",
+        "backend/tests/test_simulated_sensory_ingestion.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "B5",
+      "description": "Sauvegarde et restauration",
+      "acceptance": "Archive chiffrée vérifiée, restauration isolée, reprise et annulation sur erreur",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_daily_encrypted_backup_recovery.py",
+        "backend/tests/test_logical_restore_atomic_failure.py",
+        "backend/tests/test_chappie_schema_logical_backup_restore.py"
+      ],
+      "tests": [
+        "backend/tests/test_daily_encrypted_backup_recovery.py",
+        "backend/tests/test_logical_restore_atomic_failure.py",
+        "backend/tests/test_chappie_schema_logical_backup_restore.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 590,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "B6",
+      "description": "Repartir de zéro en sécurité",
+      "acceptance": "Confirmation, stockage actif, interruption atomique, disparition des anciennes corrections, conservation des profils et réapprentissage local",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_new_life_isolation.py",
+        "backend/tests/test_v50_60_hardening.py",
+        "backend/tests/test_server_storage_selection.py"
+      ],
+      "tests": [
+        "backend/tests/test_new_life_isolation.py",
+        "backend/tests/test_v50_60_hardening.py",
+        "backend/tests/test_server_storage_selection.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false,
+      "scope": "Transaction locale SQLite, sélection du stockage et double de Turso. Aucune opération sur la base de production."
+    },
+    {
+      "id": "C1",
+      "description": "Apprentissage progressif depuis zéro",
+      "acceptance": "Un mot entendu ne devient pas utilisable sans progression supervisée",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_language.py",
+        "backend/tests/test_language_api.py"
+      ],
+      "tests": [
+        "backend/tests/test_language.py",
+        "backend/tests/test_language_api.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 615,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "C2",
+      "description": "Mots et significations",
+      "acceptance": "Enseignement explicite et correction sourcée sans remplacement silencieux",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_language.py",
+        "backend/tests/test_language_corrections.py"
+      ],
+      "tests": [
+        "backend/tests/test_language.py",
+        "backend/tests/test_language_corrections.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 615,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "C3",
+      "description": "Objets et concepts par expérience",
+      "acceptance": "Relier un objet validé à ses propriétés et réutiliser ses expériences après reprise",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_object_learning.py",
+        "backend/tests/test_multimodal_object_memory_retrieval.py",
+        "backend/tests/test_perception_promotion.py"
+      ],
+      "tests": [
+        "backend/tests/test_object_learning.py",
+        "backend/tests/test_multimodal_object_memory_retrieval.py",
+        "backend/tests/test_perception_promotion.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "C4",
+      "description": "Comprendre et construire des phrases",
+      "acceptance": "Analyser les rôles et compléter des énoncés connus, y compris des groupes de plusieurs mots",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_sentence_practice.py"
+      ],
+      "tests": [
+        "backend/tests/test_sentence_practice.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false,
+      "scope": "Propositions sujet, relation, complément. Groupes de cinq mots et prédicat de trois au maximum. Aucun générateur libre."
+    },
+    {
+      "id": "C5",
+      "description": "Savoir personnel et savoir externe",
+      "acceptance": "Séparer parole du modèle, exposition et compétence démontrée, y compris après redémarrage",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_v50_12_knowledge_acquisition.py",
+        "backend/tests/test_knowledge_evidence_strict_validation.py",
+        "backend/tests/test_chat_live_shared_learning_e2e.py"
+      ],
+      "tests": [
+        "backend/tests/test_v50_12_knowledge_acquisition.py",
+        "backend/tests/test_knowledge_evidence_strict_validation.py",
+        "backend/tests/test_chat_live_shared_learning_e2e.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "C6",
+      "description": "Persistance, correction et généralisation",
+      "acceptance": "Appliquer une correction en contexte inédit et s’abstenir si le sens est ambigu",
+      "state": "partiel",
+      "evidence": [
+        "backend/tests/test_language_corrections.py",
+        "backend/tests/test_shared_brain_vocabulary_restart.py",
+        "backend/tests/test_sentence_practice.py"
+      ],
+      "tests": [
+        "backend/tests/test_language_corrections.py",
+        "backend/tests/test_shared_brain_vocabulary_restart.py",
+        "backend/tests/test_sentence_practice.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 615,
+      "human_required": false,
+      "dependencies": "Transfert entre deux phrases vérifié. Évaluer les homonymes et la généralisation sur un corpus indépendant.",
+      "real_world_verified": false
+    },
+    {
+      "id": "D1",
+      "description": "Mesurer les latences",
+      "acceptance": "Présence de mesures locales de démarrage et réponse, avec quantiles et limites explicites",
+      "state": "simulation",
+      "evidence": [
+        "backend/scripts/benchmark_live_recall.py",
+        "backend/tests-js/live-audio-vad.test.mjs"
+      ],
+      "tests": [
+        "backend/tests-js/live-audio-vad.test.mjs"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false,
+      "scope": "Mesures antérieures du banc local documentées sur aa3c077. Aucune nouvelle mesure vocale."
+    },
+    {
+      "id": "D2",
+      "description": "Optimiser le fournisseur vocal",
+      "acceptance": "Comparer le comportement fournisseur avec une référence reproductible",
+      "state": "pause",
+      "evidence": [],
+      "tests": [],
+      "validated_commit": null,
+      "pull_request": 614,
+      "human_required": true,
+      "dependencies": "Attendre la reprise autorisée du fournisseur.",
+      "real_world_verified": false
+    },
+    {
+      "id": "D3",
+      "description": "Découpler audio et cognition",
+      "acceptance": "Transport local simulé libéré avant les traitements différables, interruption protégée",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_live_websocket_bridge_integration.py",
+        "backend/tests/test_live_persistence_failure_gate.py"
+      ],
+      "tests": [
+        "backend/tests/test_live_websocket_bridge_integration.py",
+        "backend/tests/test_live_persistence_failure_gate.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 612,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "D4",
+      "description": "Optimiser les accès au stockage",
+      "acceptance": "Réemploi des connexions et bornes sur les lectures de contexte",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_live_phase.py",
+        "backend/tests/test_causal_context_recall.py"
+      ],
+      "tests": [
+        "backend/tests/test_live_phase.py",
+        "backend/tests/test_causal_context_recall.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "D5",
+      "description": "Comparer local et distant",
+      "acceptance": "Même charge, volumes, résultats et quantiles sur instance isolée et locale",
+      "state": "pause",
+      "evidence": [
+        "backend/scripts/benchmark_live_recall.py"
+      ],
+      "tests": [],
+      "validated_commit": null,
+      "pull_request": 604,
+      "human_required": true,
+      "dependencies": "Instance distante isolée et communication réactivée.",
+      "real_world_verified": false
+    },
+    {
+      "id": "D6",
+      "description": "Conversations prolongées",
+      "acceptance": "Conversation prolongée avec interruptions et reconnexions sans perte ni doublon",
+      "state": "pause",
+      "evidence": [
+        "backend/tests-js/websocket.test.mjs"
+      ],
+      "tests": [
+        "backend/tests-js/websocket.test.mjs"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": true,
+      "dependencies": "Essai prolongé avec fournisseur autorisé.",
+      "real_world_verified": false
+    },
+    {
+      "id": "D7",
+      "description": "Communication naturelle",
+      "acceptance": "Parole intelligible, interruption et reprise satisfaisantes sur téléphone",
+      "state": "pause",
+      "evidence": [],
+      "tests": [],
+      "validated_commit": null,
+      "pull_request": 604,
+      "human_required": true,
+      "dependencies": "Écoute humaine et appareil après reprise.",
+      "real_world_verified": false
+    },
+    {
+      "id": "E1",
+      "description": "Reconnaître et apprendre des objets",
+      "acceptance": "Reconnaître une nouvelle vue d’un objet appris et rejeter un objet différent",
+      "state": "partiel",
+      "evidence": [
+        "backend/tests/test_multimodal_object_memory_retrieval.py",
+        "backend/tests/test_visual_association_shared_learning.py"
+      ],
+      "tests": [
+        "backend/tests/test_multimodal_object_memory_retrieval.py",
+        "backend/tests/test_visual_association_shared_learning.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "Le lien supervisé existe. Évaluer la reconnaissance de nouvelles vues sans dépendre du modèle.",
+      "real_world_verified": false
+    },
+    {
+      "id": "E2",
+      "description": "Reconnaissance supervisée de personnes",
+      "acceptance": "Identification consentie avec inconnu, correction et révocation",
+      "state": "à faire",
+      "evidence": [],
+      "tests": [],
+      "validated_commit": null,
+      "pull_request": 604,
+      "human_required": true,
+      "dependencies": "Définir l’enrôlement volontaire et vérifier la révocation sur des exemples autorisés.",
+      "real_world_verified": false
+    },
+    {
+      "id": "E3",
+      "description": "Percevoir et apprendre des sons",
+      "acceptance": "Apprendre sur preuve, reconnaître une répétition et rejeter un son inconnu",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_sensory.py",
+        "backend/tests/test_simulated_sensory_ingestion.py",
+        "backend/tests/test_tone_memory.py"
+      ],
+      "tests": [
+        "backend/tests/test_sensory.py",
+        "backend/tests/test_simulated_sensory_ingestion.py",
+        "backend/tests/test_tone_memory.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false,
+      "scope": "Tonalités stables isolées sur PCM16 synthétique. Pas de classification de tous les sons ambiants."
+    },
+    {
+      "id": "E4",
+      "description": "Relier les modalités",
+      "acceptance": "Candidats temporels, validation explicite et refus des liens sans preuve",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_perception_fusion.py",
+        "backend/tests/test_perception_promotion.py",
+        "backend/tests/test_multimodal_learning.py"
+      ],
+      "tests": [
+        "backend/tests/test_perception_fusion.py",
+        "backend/tests/test_perception_promotion.py",
+        "backend/tests/test_multimodal_learning.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "E5",
+      "description": "Persistance sensorielle partagée",
+      "acceptance": "Retrouver après reprise les observations des deux capteurs isolées par utilisateur",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_simulated_peripheral_contract.py",
+        "backend/tests/test_simulated_sensory_ingestion.py",
+        "backend/tests/test_cognitive_cycle_multimodal_service.py"
+      ],
+      "tests": [
+        "backend/tests/test_simulated_peripheral_contract.py",
+        "backend/tests/test_simulated_sensory_ingestion.py",
+        "backend/tests/test_cognitive_cycle_multimodal_service.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "F1",
+      "description": "Lieux et environnement",
+      "acceptance": "Comparer aux étiquettes, ne pas confirmer automatiquement, préserver les observations ambiguës et le consentement",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_independent_place_scenarios.py",
+        "backend/tests/test_spatial_match_quality.py",
+        "backend/tests/test_spatial_consent_shared_brain.py"
+      ],
+      "tests": [
+        "backend/tests/test_independent_place_scenarios.py",
+        "backend/tests/test_spatial_match_quality.py",
+        "backend/tests/test_spatial_consent_shared_brain.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "F2",
+      "description": "Objets, propriétés et relations",
+      "acceptance": "Stocker des propriétés corrigibles et restituer les relations sourcées au cerveau partagé",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_world_model_provenance.py",
+        "backend/tests/test_world_model_shared_context.py",
+        "backend/tests/test_object_learning.py"
+      ],
+      "tests": [
+        "backend/tests/test_world_model_provenance.py",
+        "backend/tests/test_world_model_shared_context.py",
+        "backend/tests/test_object_learning.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "F3",
+      "description": "Causes et conséquences",
+      "acceptance": "Classer six scénarios indépendants après reprise, conserver les résultats mixtes",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_independent_causal_scenarios.py",
+        "backend/tests/test_causal_learning.py",
+        "backend/tests/test_shared_brain_causal_restart.py"
+      ],
+      "tests": [
+        "backend/tests/test_independent_causal_scenarios.py",
+        "backend/tests/test_causal_learning.py",
+        "backend/tests/test_shared_brain_causal_restart.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 610,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "F4",
+      "description": "Raisonner dans le doute",
+      "acceptance": "Distinguer preuve absente, contestée ou mixte et rappeler les corrections utiles",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_reasoning_confidence_validation.py",
+        "backend/tests/test_v50_7_correction_guided_reasoning.py",
+        "backend/tests/test_causal_context_recall.py"
+      ],
+      "tests": [
+        "backend/tests/test_reasoning_confidence_validation.py",
+        "backend/tests/test_v50_7_correction_guided_reasoning.py",
+        "backend/tests/test_causal_context_recall.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "F5",
+      "description": "Réutiliser et évaluer les décisions",
+      "acceptance": "Réutiliser une décision évaluée après redémarrage et préserver le premier résultat concurrent",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_development.py",
+        "backend/tests/test_shared_brain_decision_restart.py"
+      ],
+      "tests": [
+        "backend/tests/test_development.py",
+        "backend/tests/test_shared_brain_decision_restart.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "G1",
+      "description": "États émotionnels simulés",
+      "acceptance": "Mises à jour concurrentes durables, aucune valeur absente inventée, aucune dérive passive",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_emotional_state_concurrency_restart.py",
+        "backend/tests/test_affective_preference_evidence.py",
+        "backend/tests/test_maintenance_policy.py"
+      ],
+      "tests": [
+        "backend/tests/test_emotional_state_concurrency_restart.py",
+        "backend/tests/test_affective_preference_evidence.py",
+        "backend/tests/test_maintenance_policy.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "G2",
+      "description": "Curiosité et intérêt",
+      "acceptance": "Sur observations récurrentes, proposer une question fondée, s’abstenir en cas de doute ou d’absence de sujet",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_simulated_initiative.py",
+        "backend/tests/test_v50_8_supervised_learning_agenda.py"
+      ],
+      "tests": [
+        "backend/tests/test_simulated_initiative.py",
+        "backend/tests/test_v50_8_supervised_learning_agenda.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "G3",
+      "description": "Motivations et préférences",
+      "acceptance": "Conserver les préférences et expliquer le choix entre motivations concurrentes",
+      "state": "partiel",
+      "evidence": [
+        "backend/tests/test_affective_preference_evidence.py",
+        "backend/tests/test_v50_10_personal_learning_goals.py"
+      ],
+      "tests": [
+        "backend/tests/test_affective_preference_evidence.py",
+        "backend/tests/test_v50_10_personal_learning_goals.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "Vérifier l’arbitrage lorsque des objectifs admissibles se contredisent.",
+      "real_world_verified": false
+    },
+    {
+      "id": "G4",
+      "description": "Personnalité évolutive",
+      "acceptance": "Stabilité et adaptation sur une période longue, sans confondre état momentané et trait durable",
+      "state": "partiel",
+      "evidence": [
+        "backend/tests/test_simulated_initiative.py"
+      ],
+      "tests": [
+        "backend/tests/test_simulated_initiative.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": true,
+      "dependencies": "La disposition récente reste réversible. Valider longitudinalement le comportement.",
+      "real_world_verified": false
+    },
+    {
+      "id": "G5",
+      "description": "Cohérence après reprise",
+      "acceptance": "Conserver les états et retrouver la même initiative justifiée après fermeture et réouverture",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_simulated_initiative.py",
+        "backend/tests/test_emotional_state_concurrency_restart.py"
+      ],
+      "tests": [
+        "backend/tests/test_simulated_initiative.py",
+        "backend/tests/test_emotional_state_concurrency_restart.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "H1",
+      "description": "Réflexions spontanées",
+      "acceptance": "Déclencher la réflexion due à la reprise et expliciter les incertitudes de sa source",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_maintenance_policy.py"
+      ],
+      "tests": [
+        "backend/tests/test_maintenance_policy.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "H2",
+      "description": "Questions et initiatives pertinentes",
+      "acceptance": "Une seule question liée à une lacune du propriétaire, sans exécuter d’action",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_simulated_initiative.py",
+        "backend/tests/test_v50_8_supervised_learning_agenda.py"
+      ],
+      "tests": [
+        "backend/tests/test_simulated_initiative.py",
+        "backend/tests/test_v50_8_supervised_learning_agenda.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "H3",
+      "description": "Détecter les manques",
+      "acceptance": "Distinguer le savoir non testé, les contradictions et les observations restant à expliquer",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_metacognition_audit_api.py",
+        "backend/tests/test_v50_8_supervised_learning_agenda.py"
+      ],
+      "tests": [
+        "backend/tests/test_metacognition_audit_api.py",
+        "backend/tests/test_v50_8_supervised_learning_agenda.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "H4",
+      "description": "Consolidation autonome",
+      "acceptance": "Traitement différé durable, concurrence sans doublon et récupération après interruption",
+      "state": "auto",
+      "evidence": [
+        "backend/tests/test_conversation_finalization_outbox.py",
+        "backend/tests/test_outbox_concurrent_consolidation_progress.py",
+        "backend/tests/test_outbox_summary_commit_recovery.py"
+      ],
+      "tests": [
+        "backend/tests/test_conversation_finalization_outbox.py",
+        "backend/tests/test_outbox_concurrent_consolidation_progress.py",
+        "backend/tests/test_outbox_summary_commit_recovery.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 604,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "H5",
+      "description": "Objectifs personnels encadrés",
+      "acceptance": "Adoption supervisée, progression atomique, preuves et reprise sur quatre semaines simulées",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_v50_10_personal_learning_goals.py",
+        "backend/tests/test_v50_11_goal_skill_linking.py"
+      ],
+      "tests": [
+        "backend/tests/test_v50_10_personal_learning_goals.py",
+        "backend/tests/test_v50_11_goal_skill_linking.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 616,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "I1",
+      "description": "Interface mobile et ordinateur",
+      "acceptance": "Parcours complet sur téléphone Android et ordinateur avec périphériques réels",
+      "state": "partiel",
+      "evidence": [
+        "backend/tests-js/chat-interaction.test.mjs",
+        "backend/tests-js/media-lifecycle.test.mjs"
+      ],
+      "tests": [
+        "backend/tests-js/chat-interaction.test.mjs",
+        "backend/tests-js/media-lifecycle.test.mjs"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 605,
+      "human_required": true,
+      "dependencies": "Confirmer sur Android et PC réels.",
+      "real_world_verified": false
+    },
+    {
+      "id": "I2",
+      "description": "Simplicité et accessibilité",
+      "acceptance": "Navigation clavier, focus, annonces et absence de perte du brouillon",
+      "state": "partiel",
+      "evidence": [
+        "backend/tests-js/chat-interaction.test.mjs",
+        "backend/tests/test_frontend_privacy.py"
+      ],
+      "tests": [
+        "backend/tests-js/chat-interaction.test.mjs",
+        "backend/tests/test_frontend_privacy.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 605,
+      "human_required": true,
+      "dependencies": "Vérifier les annonces au lecteur d’écran.",
+      "real_world_verified": false
+    },
+    {
+      "id": "I3",
+      "description": "Représentation virtuelle 3D",
+      "acceptance": "Chargement, interaction et repli utilisable en cas de panne du modèle",
+      "state": "partiel",
+      "evidence": [
+        "backend/static/index.html",
+        "backend/tests-js/model-fallback.test.mjs"
+      ],
+      "tests": [
+        "backend/tests-js/model-fallback.test.mjs"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": false,
+      "dependencies": "Repli local testé dans Chromium. Chargement du modèle externe et rendu WebGL réel à valider.",
+      "real_world_verified": false
+    },
+    {
+      "id": "I4",
+      "description": "Contrats des capteurs",
+      "acceptance": "Déconnexion indépendante, reprise numérotée, validation des données et ingestion sans octets bruts",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_simulated_peripheral_contract.py",
+        "backend/tests/test_simulated_sensory_ingestion.py"
+      ],
+      "tests": [
+        "backend/tests/test_simulated_peripheral_contract.py",
+        "backend/tests/test_simulated_sensory_ingestion.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "I5",
+      "description": "Contrat des moteurs et simulateurs",
+      "acceptance": "Actionneur virtuel borné, arrêt explicite, rejet des valeurs invalides et des rejeux",
+      "state": "simulation",
+      "evidence": [
+        "backend/tests/test_simulated_peripheral_contract.py"
+      ],
+      "tests": [
+        "backend/tests/test_simulated_peripheral_contract.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 617,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false
+    },
+    {
+      "id": "I6",
+      "description": "Portabilité et version finale",
+      "acceptance": "Passer la recette sur la machine cible, vérifier le retour arrière et le lot complet",
+      "state": "partiel",
+      "evidence": [
+        "backend/tests/test_sqlite_process_restart.py",
+        "backend/tests/test_storage_connection_factory.py",
+        "backend/tests/test_simulated_peripheral_contract.py"
+      ],
+      "tests": [
+        "backend/tests/test_sqlite_process_restart.py",
+        "backend/tests/test_storage_connection_factory.py",
+        "backend/tests/test_simulated_peripheral_contract.py"
+      ],
+      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
+      "pull_request": 611,
+      "human_required": true,
+      "dependencies": "Machine cible, intégration des autres critères et recette finale.",
+      "real_world_verified": false
+    }
+  ],
+  "official": {
+    "source": "aa3c077dc8c20454a062105e7e87d9ddfe6bbe8e",
+    "rows": [
+      {
+        "title": "1 Fluidité Live",
+        "baseline": 7,
+        "total": 8,
+        "remaining": [
+          "Chronométrer démarrage et première parole sur téléphone avec Gemini"
+        ],
+        "extra": []
+      },
+      {
+        "title": "2 Architecture centrale",
+        "baseline": 9,
+        "total": 10,
+        "remaining": [],
+        "extra": [
+          {
+            "objective": "A4",
+            "result": "Parcours sur service isolé, journal actif, 21 événements et deux sessions avec et sans trame."
+          }
+        ]
+      },
+      {
+        "title": "3 Mémoire autobiographique",
+        "baseline": 11,
+        "total": 13,
+        "remaining": [
+          "Chronométrer les recherches rares et fréquentes sur Turso isolé",
+          "Confirmer un rappel vocal à plusieurs jours d’intervalle"
+        ],
+        "extra": []
+      },
+      {
+        "title": "4 Stockage",
+        "baseline": 5,
+        "total": 6,
+        "remaining": [
+          "Vérifier la livraison des alertes de sauvegarde sur environnement de test"
+        ],
+        "extra": []
+      },
+      {
+        "title": "5 Langage",
+        "baseline": 4,
+        "total": 5,
+        "remaining": [
+          "Vérifier la restitution d’un mot enseigné avec le fournisseur vocal"
+        ],
+        "extra": []
+      },
+      {
+        "title": "6 Perception",
+        "baseline": 5,
+        "total": 6,
+        "remaining": [
+          "Évaluer la synchronisation caméra et microphone réels"
+        ],
+        "extra": []
+      },
+      {
+        "title": "7 Monde et relations",
+        "baseline": 5,
+        "total": 6,
+        "remaining": [],
+        "extra": [
+          {
+            "objective": "F1",
+            "result": "Quatre lieux annotés indépendants, 4/4. Dix-huit paires de non-régression, 18/18 sur chaque pilote."
+          }
+        ]
+      },
+      {
+        "title": "8 Raisonnement",
+        "baseline": 4,
+        "total": 6,
+        "remaining": [
+          "Évaluer la pertinence des réponses vocales réelles"
+        ],
+        "extra": [
+          {
+            "objective": "F3",
+            "result": "Six scénarios causaux indépendants sur six correctement classés après reprise."
+          }
+        ]
+      },
+      {
+        "title": "9 Émotions et préférences",
+        "baseline": 4,
+        "total": 5,
+        "remaining": [
+          "Observer la stabilité longitudinale de la personnalité"
+        ],
+        "extra": []
+      },
+      {
+        "title": "10 Autonomie cognitive",
+        "baseline": 6,
+        "total": 6,
+        "remaining": [],
+        "extra": []
+      },
+      {
+        "title": "11 Interface",
+        "baseline": 5,
+        "total": 7,
+        "remaining": [
+          "Vérifier navigation clavier et lecteur d’écran",
+          "Tester les conversations sur Android et PC avec périphériques réels"
+        ],
+        "extra": []
+      },
+      {
+        "title": "12 Portabilité logicielle",
+        "baseline": 4,
+        "total": 6,
+        "remaining": [
+          "Tester sur la machine cible sans matériel robotique"
+        ],
+        "extra": [
+          {
+            "objective": "I5",
+            "result": "Capteurs et actionneur sur simulateur, séquences, arrêt, rejet et réouverture."
+          }
+        ]
+      }
+    ]
+  }
+}

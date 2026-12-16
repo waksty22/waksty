@@ -382,3 +382,58 @@ def development_statistics(db, user_id: str) -> dict[str, int]:
         "decisions": count("decision_journal"),
         "documented_preferences": count("preference_evidence"),
     }
+
+
+def simulated_disposition(history: list[dict[str, Any]]) -> dict[str, Any]:
+    """Describe recent behavior from newest-first evidence, never fill missing values."""
+    samples = []
+    seen = set()
+    for event in history:
+        state = event.get("state")
+        identifier = event.get("id")
+        if (type(identifier) is not int or identifier <= 0 or identifier in seen
+                or not _valid_affect(state) or not {"curiosity", "fear"} <= state.keys()
+                or not _evidence_text(event.get("source"), 40)
+                or not _evidence_text(event.get("event_label"), 120)):
+            continue
+        seen.add(identifier)
+        samples.append((identifier, state["curiosity"] - state["fear"]))
+        if len(samples) == 12:
+            break
+
+    profile = {
+        "simulated": True, "permanent_trait": False,
+        "evidence_ids": [identifier for identifier, _ in samples],
+        "tendency": "undetermined", "initiative": "wait",
+    }
+    # One event cannot establish a recurring pattern. Require two thirds of
+    # the recent paired measures to point in the same direction.
+    if len(samples) >= 3:
+        if sum(delta > 0 for _, delta in samples) * 3 >= 2 * len(samples):
+            profile.update(tendency="curious", initiative="offer_one_question")
+        elif sum(delta < 0 for _, delta in samples) * 3 >= 2 * len(samples):
+            profile.update(tendency="cautious", initiative="ask_before_exploring")
+        else:
+            profile["tendency"] = "mixed"
+    return profile
+
+
+def suggested_initiative(db, user_id: str) -> dict[str, Any]:
+    """On-demand preview only. Never run an experiment or create a goal."""
+    from learning.causal_learning import suggest_supervised_learning_agenda
+
+    profile = simulated_disposition(list_affective_history(db, user_id, 20))
+    result = {"disposition": profile, "question": None, "read_only": True,
+              "requires_supervisor_approval": True}
+    if profile["initiative"] == "wait":
+        return result
+    agenda = suggest_supervised_learning_agenda(db, user_id, limit=1)["agenda"]
+    if agenda:
+        item = agenda[0]
+        result["question"] = {
+            "source_kind": item["kind"], "source_id": item["source_id"], "topic": item["topic"],
+            "prompt": ("Quelle observation pourrait nous aider à vérifier cette idée ?"
+                       if profile["tendency"] == "curious"
+                       else "Veux-tu examiner ce point ensemble avant de poursuivre ?"),
+        }
+    return result

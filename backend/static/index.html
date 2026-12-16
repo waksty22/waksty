@@ -507,6 +507,14 @@
       background:transparent;
     }
 
+    .robot-stage model-viewer[hidden] { display:none; }
+
+    .robot-stage .model-fallback {
+      width:100%;
+      height:100%;
+      object-fit:contain;
+    }
+
     .robot-stage model-viewer::part(default-progress-bar) {
       background:var(--cyan);
       height:3px;
@@ -1272,7 +1280,6 @@
               poster="/static/chappie-hero.png"
               alt="Modèle 3D de Chappie, robot métallique bleu acier aux yeux cyan"
               camera-controls
-              auto-rotate
               auto-rotate-delay="1800"
               rotation-per-second="12deg"
               interaction-prompt="auto"
@@ -1302,35 +1309,34 @@
               </button>
 
             </model-viewer>
+            <img id="modelFallback" class="model-fallback" src="/static/chappie-hero.png"
+                 alt="Portrait de Chappie" hidden>
 
             <div class="holo-scan"></div>
           </div>
 
-          <div class="row-btns center">
-            <button type="button" onclick="resetRobotView('chappieModelMain')">
+          <div class="row-btns center" id="modelControls">
+            <button type="button" disabled onclick="resetRobotView('chappieModelMain')">
               🎯 Vue de face
             </button>
 
-            <button type="button" class="secondary"
+            <button id="modelRotation" type="button" disabled class="secondary"
                     onclick="toggleRobotRotation('chappieModelMain',this)">
               ⏸ Pause rotation
             </button>
 
-            <button type="button" class="secondary"
+            <button type="button" disabled class="secondary"
                     onclick="enterRobotAR('chappieModelMain')">
               🥽 Réalité augmentée
             </button>
           </div>
 
           <p class="model-help">
-            Le modèle 3D est chargé depuis Hugging Face.
-            Pour améliorer la ressemblance avec le Chappie du film,
-            le modèle devra intégrer une tête détaillée, une visière noire,
-            des yeux lumineux, une mâchoire articulée et une structure
-            métallique bleue.
+            La vue interactive utilise un modèle hébergé sur Hugging Face.
+            En cas de connexion indisponible, le portrait local reste visible.
           </p>
 
-          <p id="modelStatusMain" class="status">
+          <p id="modelStatusMain" class="status" role="status" aria-live="polite">
             En attente du chargement du modèle.
           </p>
 
@@ -2130,7 +2136,7 @@ Sélectionne une catégorie pour consulter les données.
 
       model.cameraOrbit = "0deg 75deg 2.8m";
       model.fieldOfView = "30deg";
-      model.autoRotate = true;
+      // Preserve an explicit pause and the reduced-motion preference.
 
       if (typeof model.jumpCameraToGoal === "function") {
         model.jumpCameraToGoal();
@@ -2185,22 +2191,37 @@ Sélectionne une catégorie pour consulter les données.
 
       if (!model) return;
 
-      model.addEventListener("load",() => {
-        const status = document.getElementById("modelStatusMain");
+      const fallback = document.getElementById("modelFallback");
+      const status = document.getElementById("modelStatusMain");
+      const rotation = document.getElementById("modelRotation");
+      const controls = document.querySelectorAll("#modelControls button");
+      const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+      let timer;
 
-        if (status) {
-          status.textContent = "Modèle 3D chargé avec succès.";
+      function showModel(available) {
+        clearTimeout(timer);
+        model.hidden = !available;
+        fallback.hidden = available;
+        controls.forEach(button => { button.disabled = !available; });
+        status.textContent = available
+          ? "Modèle 3D chargé. Utilise les flèches pour changer de vue."
+          : "Vue 3D indisponible. Le portrait local est affiché.";
+        model.autoRotate = available && !motion.matches;
+        rotation.textContent = model.autoRotate ? "⏸ Pause rotation" : "▶ Reprendre rotation";
+      }
+
+      motion.addEventListener?.("change", (event) => {
+        if (event.matches) {
+          model.autoRotate = false;
+          rotation.textContent = "▶ Reprendre rotation";
         }
       });
-
-      model.addEventListener("error",() => {
-        const status = document.getElementById("modelStatusMain");
-
-        if (status) {
-          status.textContent =
-            "Erreur de chargement du modèle 3D. Vérifie l'adresse du fichier GLB.";
-        }
-      });
+      model.addEventListener("load", () => showModel(true));
+      model.addEventListener("error", () => showModel(false));
+      // The external component may fail to register and never emit error.
+      // Keep listening for a late success after the local fallback appears.
+      if (model.loaded) showModel(true);
+      else timer = setTimeout(() => showModel(false), 15000);
     }
 
     window.addEventListener("DOMContentLoaded",() => {

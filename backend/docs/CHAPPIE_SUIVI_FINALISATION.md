@@ -1,29 +1,169 @@
-# Suivi unique — finalisation avant robot
-État initial vérifié le 15 décembre 2026. Production Render: 9ea4ce1e0967ceeb9dfc48ad50200ee33af680ed (#590), live. PR #591 en validation; ne pas compter ses changements comme acquis.
-## Méthode
-Chaque critère reçoit D (développé), A (preuve automatisée), R (preuve réelle) ou ? (preuve à retrouver). Un critère logiciel est clôturé sur preuve A suffisante; les critères humains sont suivis séparément. Pourcentage mesurable = critères logiciels clôturés / critères logiciels définis, pondération égale, uniquement après inventaire exhaustif et vérification des preuves. Les anciens scores ci-dessous sont des estimations historiques, pas des mesures. Ne pas les augmenter sans preuve. Le robot physique est exclu.
-| Étape | Estimation historique | Critères logiciels à clôturer / preuves à retrouver | Validation humaine |
-|---|---:|---|---|
-| 1 Fluidité | 58% | fin audio, latence post-parole, charge, reprise fournisseur, accès mémoire bornés; #589/#590 CI verte | conversation multi-tours réelle |
-| 2 Architecture | 93% | cycle sept étapes, concurrence, reprise, cohérence Chat/Live/vision; matrice historique #404/#407/#409/#411/#447; #591 en attente | parcours multimodal réel |
-| 3 Mémoire | 88% | provenance, rappel initial, consolidation, isolation, reprise, restauration; #591 batch en attente | rappel sur plusieurs jours |
-| 4 Stockage | 91% | transactions, sauvegarde chiffrée, restauration isolée, alertes; #590 storage CI verte | autorisation si archive réelle nécessaire |
-| 5 Langage | 87% | exposition distincte de maîtrise, apprentissage supervisé, partage, reprise | enseignement réel |
-| 6 Vision/audition | 76% | provenance, fraîcheur, fusion, consentement, absence de promotion automatique | caméra et micro |
-| 7 Monde | 79% | objets, lieux, causalité, expériences contradictoires, reprise; #591 incertitude en attente | observations réelles |
-| 8 Raisonnement | 80% | décisions, résultats, réutilisation, doute, qualité sur cas étiquetés | appréciation de réponses réelles |
-| 9 Émotions | 84% | cohérence, évolution, préférences, persistance | comportement longitudinal |
-| 10 Autonomie | 73% | réflexion, consolidation, objectifs bornés, questions, évolution durable | observation longitudinale |
-| 11 Interface | 88% | parcours, erreurs, synchronisation, accessibilité | Android/PC |
-| 12 Portabilité | 81% | SQLite local, dépendances réseau séparées, export/restauration, interfaces futures | essai local sur machine cible |
-Ancienne moyenne non pondérée: 81,5%. Nouveau score mesurable: non établi (inventaire de preuves incomplet).
-## Références de preuve
-- [Matrice historique](V50_POINT1_MATRICE_ACCEPTATION_2026-11-28.md) : preuves de reprise, isolation, concurrence, provenance et limites.
-- [Architecture cible](V50_ARCHITECTURE_CIBLE.md).
-- [PR #590](https://github.com/waksty22/waksty/pull/590) : quality et storage-tests réussis, production live.
-- [PR #591](https://github.com/waksty22/waksty/pull/591) : prévalidation cycle, batch mémoire, incertitude causale, tests; non fusionnée.
-## Reprise
-1. Vérifier les checks du SHA courant #591, corriger échecs, fusionner seulement si tous verts et SHA identique.
-2. En parallèle, clôturer critères indépendants avec preuve de test exacte; priorité latence et étapes 2/3/7/8. Ne pas répéter les audits acquis.
-3. Décomposer chaque ligne en critères atomiques identifiés, enregistrer test/commit/résultat et calculer les scores mesurables. Conserver les preuves historiques sans les présenter comme nouvelles.
-4. Aucun changement direct des données de production, aucun appel Gemini payant ni abonnement supplémentaire. Déploiements groupés. Les essais humains restent distincts.
+# Chappie — finalisation logicielle avant robot
+
+## Reprise du 16 décembre 2026
+
+Le [registre des 50 objectifs](chappie_objectifs.json) est la source des tableaux.
+Depuis la racine, lancer `python backend/scripts/chappie_progress.py` après édition,
+puis ajouter `--check` pour contrôler la synchronisation.
+Un point par objectif accepté. Les écarts comparent les **compteurs** fournis au départ.
+La répartition initiale par identifiant était inconnue. Une progression peut donc venir
+d’une preuve retrouvée. Les critères de la grille historique sur 84 restent indépendants.
+Les nombres mesurent le logiciel testé, sans présumer de la version déployée.
+
+- **auto** indique une preuve automatisée, **simulation** un scénario synthétique ou un fournisseur remplacé.
+  Les statuts partiels et en pause ne rapportent aucun point. Les sept lignes D sont gelées,
+  dont trois preuves locales antérieures conservées. Aucune certification matérielle.
+- **validated_commit** désigne l’archive de référence pour les tests associés, même
+  lorsqu’ils ne couvrent encore qu’une partie de l’objectif. La PR est la référence
+  de l’apport ou du travail connexe. Le statut réel exige une preuve séparée.
+- Base GitHub `0fd3339ae65ada624fdf2edf36d9854b5df84b2a`, [CI réussie](https://github.com/waksty22/waksty/actions/runs/49924444276).
+  #604, #605, #615, #616, #610 et #611 fusionnées. Les PR #601, #606 et #609 ont été
+  fermées après comparaison de leur arbre de fusion à celui de main
+  `c35bd842a5a981a1c0c8534723c09cf3bc05160f`. Aucune différence.
+- [Lot #617](https://github.com/waksty22/waksty/pull/617) sur cette base.
+  Les contrôles [quality](https://github.com/waksty22/waksty/actions/runs/49926934689)
+  et [storage-tests](https://github.com/waksty22/waksty/actions/runs/49926934728)
+  sont verts sur 392112d5. Ils ne valident pas les ajouts ultérieurs.
+  Archive `27c2e4db3c7c631f421c8094473f81153ef78494`, compilation réussie,
+  2 196 tests Python, 46 sous-tests et 35 tests JS réussis. L’avertissement ZIP
+  est produit par le test de rejet d’une entrée dupliquée. Contrôler la tête
+  actuelle et les revues GitHub avant toute fusion.
+- C4 utilise des relations enseignées ou confirmées et des mots utilisables.
+  Les groupes nominaux sont limités à cinq mots, les relations à trois.
+  `POST /api/language/sentence` prend un champ `text`, par exemple « Le train bleu passe devant ? ».
+  `GET /api/cognition/initiative` renvoie au plus une suggestion, sans exécuter d’action.
+- E3 couvre les tonalités stables de 100 à 3 000 Hz. Les routes authentifiées
+  `POST /api/perception/tones/teach` et `/api/perception/tones/recognize` prennent
+  `sample_rate` et `pcm16_base64` (mono, petit-boutiste, 0,1 à 1 seconde).
+  L’enseignement exige aussi `label`, `evidence` et `supervisor_approved` vrai.
+  Seule la fréquence est mémorisée avec sa preuve. Un son complexe, inconnu ou
+  ambigu ne reçoit aucun nom. La reconnaissance générale de sons reste ouverte.
+- I3 sur bd66965d, Chromium local à 390 et 1 440 pixels. Ressources externes bloquées,
+  événements de chargement simulés, portrait local réellement décodé, activation et
+  désactivation des contrôles vérifiées. Vérification du clavier, du brouillon et
+  du démarrage puis de l’arrêt de la caméra synthétique. Aucun essai de matériel réel.
+- Sur la base jetable, deux échecs initiaux ont mis en évidence des traces résiduelles et
+  une référence incohérente entre comptes. La transaction locale vérifie les propriétaires,
+  nettoie les historiques et les traitements en attente, puis accepte un nouvel apprentissage.
+  Le chemin Turso reste inchangé. Ne jamais utiliser une remise à zéro de production comme test.
+- Les 18 paires de lieux synthétiques comportaient huit fusions indues et trois rapprochements
+  manqués avant correction. Les cas de #610 sont évalués séparément. La précision sur
+  ces petits jeux ne permet pas de prédire une précision en conditions réelles.
+- Versions historiques #595 et #598 en conflit avec le schéma de lecture optimisé sur main.
+  Conserver la résolution actuelle. Les ajouts spatiaux et la vérification multimodale
+  ont été repris isolément. Ne pas réintégrer les anciennes branches en bloc.
+- Render non attesté. Aucun déploiement répertorié dans GitHub Deployments et proxy HTTP 403
+  sur la sonde publique. Contrôler dans Render le SHA, les journaux et les minutes restantes,
+  conserver le dernier déploiement sain pour le retour arrière. Éviter un déploiement en double.
+
+<!-- début des tableaux générés -->
+## Checklist de finalisation
+
+| Étape | Validés | Progression | Évolution |
+|---|---:|---:|---:|
+| Architecture cognitive | 4/5 | 80,0 % | +2 |
+| Mémoire autobiographique | 6/6 | 100,0 % | +2 |
+| Apprentissage et langage | 5/6 | 83,3 % | +2 |
+| Communication et fluidité (pause) | 3/7 | 42,9 % | 0 |
+| Vision et audition | 3/5 | 60,0 % | +2 |
+| Environnement et raisonnement | 5/5 | 100,0 % | +2 |
+| Personnalité et émotions | 3/5 | 60,0 % | +1 |
+| Autonomie cognitive | 5/5 | 100,0 % | +1 |
+| Interface et préparation robotique | 2/6 | 33,3 % | +1 |
+| **GLOBAL CHECKLIST** | **36/50** | **72,0 %** | **+13** |
+
+## Référentiel officiel avant robot
+
+[Preuves du socle de 69 critères](https://github.com/waksty22/waksty/blob/aa3c077dc8c20454a062105e7e87d9ddfe6bbe8e/backend/docs/CHAPPIE_SUIVI_FINALISATION.md). Les compléments ci-dessous sont comptés une seule fois dans ce référentiel.
+
+| Domaine | Validés | Progression | Preuves complémentaires | Reste à valider |
+|---|---:|---:|---|---|
+| 1 Fluidité Live | 7/8 | 87,5 % | — | Chronométrer démarrage et première parole sur téléphone avec Gemini |
+| 2 Architecture centrale | 10/10 | 100,0 % | A4 Parcours sur service isolé, journal actif, 21 événements et deux sessions avec et sans trame. | — |
+| 3 Mémoire autobiographique | 11/13 | 84,6 % | — | Chronométrer les recherches rares et fréquentes sur Turso isolé · Confirmer un rappel vocal à plusieurs jours d’intervalle |
+| 4 Stockage | 5/6 | 83,3 % | — | Vérifier la livraison des alertes de sauvegarde sur environnement de test |
+| 5 Langage | 4/5 | 80,0 % | — | Vérifier la restitution d’un mot enseigné avec le fournisseur vocal |
+| 6 Perception | 5/6 | 83,3 % | — | Évaluer la synchronisation caméra et microphone réels |
+| 7 Monde et relations | 6/6 | 100,0 % | F1 Quatre lieux annotés indépendants, 4/4. Dix-huit paires de non-régression, 18/18 sur chaque pilote. | — |
+| 8 Raisonnement | 5/6 | 83,3 % | F3 Six scénarios causaux indépendants sur six correctement classés après reprise. | Évaluer la pertinence des réponses vocales réelles |
+| 9 Émotions et préférences | 4/5 | 80,0 % | — | Observer la stabilité longitudinale de la personnalité |
+| 10 Autonomie cognitive | 6/6 | 100,0 % | — | — |
+| 11 Interface | 5/7 | 71,4 % | — | Vérifier navigation clavier et lecteur d’écran · Tester les conversations sur Android et PC avec périphériques réels |
+| 12 Portabilité logicielle | 5/6 | 83,3 % | I5 Capteurs et actionneur sur simulateur, séquences, arrêt, rejet et réouverture. | Tester sur la machine cible sans matériel robotique |
+| **TOTAL** | **73/84** | **86,9 %** | **+4** | |
+
+## Décisions par objectif
+
+| ID | Objectif | État | Tests du lot ou source | Dépendance restante |
+|---|---|---|---|---|
+| A1 | Cerveau unifié | auto | [shared_brain.py](../tests/test_shared_brain.py) · [shared_brain_process_restart.py](../tests/test_shared_brain_process_restart.py) | — |
+| A2 | Partage entre modules | simulation | [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) · [shared_brain_vocabulary_restart.py](../tests/test_shared_brain_vocabulary_restart.py) | — |
+| A3 | Réduire redondances et blocages | partiel | [causal_context_recall.py](../tests/test_causal_context_recall.py) · [cognitive_cycle_batch_resume.py](../tests/test_cognitive_cycle_batch_resume.py) | Vérifier sur stockage isolé les opérations restantes de synchronisation et de consolidation. |
+| A4 | Cycle cognitif complet | simulation | [cognitive_cycle_multimodal_service.py](../tests/test_cognitive_cycle_multimodal_service.py) · [cognitive_cycle_evidence_json_integrity.py](../tests/test_cognitive_cycle_evidence_json_integrity.py) | — |
+| A5 | Stabilité et reprise | auto | [cognitive_cycle_stage_failures.py](../tests/test_cognitive_cycle_stage_failures.py) · [cognitive_cycle_concurrency.py](../tests/test_cognitive_cycle_concurrency.py) · [cognitive_cycle_process_restart.py](../tests/test_cognitive_cycle_process_restart.py) · [cognitive_cycle_replay_and_terminal_state.py](../tests/test_cognitive_cycle_replay_and_terminal_state.py) | — |
+| B1 | Mémoire courte et longue | auto | [autobiographical_context_recall.py](../tests/test_autobiographical_context_recall.py) · [autobiographical_full_history_recall.py](../tests/test_autobiographical_full_history_recall.py) | — |
+| B2 | Enregistrer et consolider les expériences | auto | [conversation_save_atomicity.py](../tests/test_conversation_save_atomicity.py) · [conversation_summary_idempotency.py](../tests/test_conversation_summary_idempotency.py) · [outbox_summary_commit_recovery.py](../tests/test_outbox_summary_commit_recovery.py) | — |
+| B3 | Recherche pertinente | auto | [autobiographical_full_history_recall.py](../tests/test_autobiographical_full_history_recall.py) · [autobiographical_recall_integrity.py](../tests/test_autobiographical_recall_integrity.py) · [autobiographical_source_provenance.py](../tests/test_autobiographical_source_provenance.py) | — |
+| B4 | Mémoire commune des modalités | simulation | [cognitive_cycle_multimodal_service.py](../tests/test_cognitive_cycle_multimodal_service.py) · [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) | — |
+| B5 | Sauvegarde et restauration | auto | [daily_encrypted_backup_recovery.py](../tests/test_daily_encrypted_backup_recovery.py) · [logical_restore_atomic_failure.py](../tests/test_logical_restore_atomic_failure.py) · [chappie_schema_logical_backup_restore.py](../tests/test_chappie_schema_logical_backup_restore.py) | — |
+| B6 | Repartir de zéro en sécurité | simulation | [new_life_isolation.py](../tests/test_new_life_isolation.py) · [v50_60_hardening.py](../tests/test_v50_60_hardening.py) · [server_storage_selection.py](../tests/test_server_storage_selection.py) | — |
+| C1 | Apprentissage progressif depuis zéro | auto | [language.py](../tests/test_language.py) · [language_api.py](../tests/test_language_api.py) | — |
+| C2 | Mots et significations | auto | [language.py](../tests/test_language.py) · [language_corrections.py](../tests/test_language_corrections.py) | — |
+| C3 | Objets et concepts par expérience | simulation | [object_learning.py](../tests/test_object_learning.py) · [multimodal_object_memory_retrieval.py](../tests/test_multimodal_object_memory_retrieval.py) · [perception_promotion.py](../tests/test_perception_promotion.py) | — |
+| C4 | Comprendre et construire des phrases | simulation | [sentence_practice.py](../tests/test_sentence_practice.py) | — |
+| C5 | Savoir personnel et savoir externe | auto | [v50_12_knowledge_acquisition.py](../tests/test_v50_12_knowledge_acquisition.py) · [knowledge_evidence_strict_validation.py](../tests/test_knowledge_evidence_strict_validation.py) · [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) | — |
+| C6 | Persistance, correction et généralisation | partiel | [language_corrections.py](../tests/test_language_corrections.py) · [shared_brain_vocabulary_restart.py](../tests/test_shared_brain_vocabulary_restart.py) · [sentence_practice.py](../tests/test_sentence_practice.py) | Transfert entre deux phrases vérifié. Évaluer les homonymes et la généralisation sur un corpus indépendant. |
+| D1 | Mesurer les latences | simulation | [benchmark_live_recall.py](../scripts/benchmark_live_recall.py) · [live-audio-vad.test.mjs](../tests-js/live-audio-vad.test.mjs) | — |
+| D2 | Optimiser le fournisseur vocal | pause | — | Attendre la reprise autorisée du fournisseur. |
+| D3 | Découpler audio et cognition | simulation | [live_websocket_bridge_integration.py](../tests/test_live_websocket_bridge_integration.py) · [live_persistence_failure_gate.py](../tests/test_live_persistence_failure_gate.py) | — |
+| D4 | Optimiser les accès au stockage | auto | [live_phase.py](../tests/test_live_phase.py) · [causal_context_recall.py](../tests/test_causal_context_recall.py) | — |
+| D5 | Comparer local et distant | pause | [benchmark_live_recall.py](../scripts/benchmark_live_recall.py) | Instance distante isolée et communication réactivée. |
+| D6 | Conversations prolongées | pause | [websocket.test.mjs](../tests-js/websocket.test.mjs) | Essai prolongé avec fournisseur autorisé. |
+| D7 | Communication naturelle | pause | — | Écoute humaine et appareil après reprise. |
+| E1 | Reconnaître et apprendre des objets | partiel | [multimodal_object_memory_retrieval.py](../tests/test_multimodal_object_memory_retrieval.py) · [visual_association_shared_learning.py](../tests/test_visual_association_shared_learning.py) | Le lien supervisé existe. Évaluer la reconnaissance de nouvelles vues sans dépendre du modèle. |
+| E2 | Reconnaissance supervisée de personnes | à faire | — | Définir l’enrôlement volontaire et vérifier la révocation sur des exemples autorisés. |
+| E3 | Percevoir et apprendre des sons | simulation | [sensory.py](../tests/test_sensory.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) · [tone_memory.py](../tests/test_tone_memory.py) | — |
+| E4 | Relier les modalités | simulation | [perception_fusion.py](../tests/test_perception_fusion.py) · [perception_promotion.py](../tests/test_perception_promotion.py) · [multimodal_learning.py](../tests/test_multimodal_learning.py) | — |
+| E5 | Persistance sensorielle partagée | simulation | [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) · [cognitive_cycle_multimodal_service.py](../tests/test_cognitive_cycle_multimodal_service.py) | — |
+| F1 | Lieux et environnement | simulation | [independent_place_scenarios.py](../tests/test_independent_place_scenarios.py) · [spatial_match_quality.py](../tests/test_spatial_match_quality.py) · [spatial_consent_shared_brain.py](../tests/test_spatial_consent_shared_brain.py) | — |
+| F2 | Objets, propriétés et relations | auto | [world_model_provenance.py](../tests/test_world_model_provenance.py) · [world_model_shared_context.py](../tests/test_world_model_shared_context.py) · [object_learning.py](../tests/test_object_learning.py) | — |
+| F3 | Causes et conséquences | simulation | [independent_causal_scenarios.py](../tests/test_independent_causal_scenarios.py) · [causal_learning.py](../tests/test_causal_learning.py) · [shared_brain_causal_restart.py](../tests/test_shared_brain_causal_restart.py) | — |
+| F4 | Raisonner dans le doute | auto | [reasoning_confidence_validation.py](../tests/test_reasoning_confidence_validation.py) · [v50_7_correction_guided_reasoning.py](../tests/test_v50_7_correction_guided_reasoning.py) · [causal_context_recall.py](../tests/test_causal_context_recall.py) | — |
+| F5 | Réutiliser et évaluer les décisions | auto | [development.py](../tests/test_development.py) · [shared_brain_decision_restart.py](../tests/test_shared_brain_decision_restart.py) | — |
+| G1 | États émotionnels simulés | auto | [emotional_state_concurrency_restart.py](../tests/test_emotional_state_concurrency_restart.py) · [affective_preference_evidence.py](../tests/test_affective_preference_evidence.py) · [maintenance_policy.py](../tests/test_maintenance_policy.py) | — |
+| G2 | Curiosité et intérêt | simulation | [simulated_initiative.py](../tests/test_simulated_initiative.py) · [v50_8_supervised_learning_agenda.py](../tests/test_v50_8_supervised_learning_agenda.py) | — |
+| G3 | Motivations et préférences | partiel | [affective_preference_evidence.py](../tests/test_affective_preference_evidence.py) · [v50_10_personal_learning_goals.py](../tests/test_v50_10_personal_learning_goals.py) | Vérifier l’arbitrage lorsque des objectifs admissibles se contredisent. |
+| G4 | Personnalité évolutive | partiel | [simulated_initiative.py](../tests/test_simulated_initiative.py) | La disposition récente reste réversible. Valider longitudinalement le comportement. |
+| G5 | Cohérence après reprise | simulation | [simulated_initiative.py](../tests/test_simulated_initiative.py) · [emotional_state_concurrency_restart.py](../tests/test_emotional_state_concurrency_restart.py) | — |
+| H1 | Réflexions spontanées | simulation | [maintenance_policy.py](../tests/test_maintenance_policy.py) | — |
+| H2 | Questions et initiatives pertinentes | simulation | [simulated_initiative.py](../tests/test_simulated_initiative.py) · [v50_8_supervised_learning_agenda.py](../tests/test_v50_8_supervised_learning_agenda.py) | — |
+| H3 | Détecter les manques | auto | [metacognition_audit_api.py](../tests/test_metacognition_audit_api.py) · [v50_8_supervised_learning_agenda.py](../tests/test_v50_8_supervised_learning_agenda.py) | — |
+| H4 | Consolidation autonome | auto | [conversation_finalization_outbox.py](../tests/test_conversation_finalization_outbox.py) · [outbox_concurrent_consolidation_progress.py](../tests/test_outbox_concurrent_consolidation_progress.py) · [outbox_summary_commit_recovery.py](../tests/test_outbox_summary_commit_recovery.py) | — |
+| H5 | Objectifs personnels encadrés | simulation | [v50_10_personal_learning_goals.py](../tests/test_v50_10_personal_learning_goals.py) · [v50_11_goal_skill_linking.py](../tests/test_v50_11_goal_skill_linking.py) | — |
+| I1 | Interface mobile et ordinateur | partiel | [chat-interaction.test.mjs](../tests-js/chat-interaction.test.mjs) · [media-lifecycle.test.mjs](../tests-js/media-lifecycle.test.mjs) | Confirmer sur Android et PC réels. |
+| I2 | Simplicité et accessibilité | partiel | [chat-interaction.test.mjs](../tests-js/chat-interaction.test.mjs) · [frontend_privacy.py](../tests/test_frontend_privacy.py) | Vérifier les annonces au lecteur d’écran. |
+| I3 | Représentation virtuelle 3D | partiel | [index.html](../static/index.html) · [model-fallback.test.mjs](../tests-js/model-fallback.test.mjs) | Repli local testé dans Chromium. Chargement du modèle externe et rendu WebGL réel à valider. |
+| I4 | Contrats des capteurs | simulation | [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) | — |
+| I5 | Contrat des moteurs et simulateurs | simulation | [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) | — |
+| I6 | Portabilité et version finale | partiel | [sqlite_process_restart.py](../tests/test_sqlite_process_restart.py) · [storage_connection_factory.py](../tests/test_storage_connection_factory.py) · [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) | Machine cible, intégration des autres critères et recette finale. |
+<!-- fin des tableaux générés -->
+
+## Protocole de reprise
+
+1. Comparer les têtes GitHub, les fusions, les contrôles et les revues à la version indiquée.
+   Vérifier les tests sur une archive du SHA proposé, avec SQLite temporaire et secrets absents.
+   Recalculer les deux tableaux uniquement sur preuve nouvelle.
+2. Hors voix, vérifier d’abord le transfert lexical en situation inédite, les sons et les
+   objets inconnus. Garder les propositions d’apprentissage supervisées et les capteurs simulés.
+3. Sur Android et PC de test, vérifier au clavier puis avec lecteur d’écran le parcours
+   connexion, édition, envoi, erreur et reprise. Contrôler le focus et la conservation du brouillon.
+   Vérifier la représentation virtuelle avec puis sans accès au fichier 3D.
+4. Sur des données consenties uniquement, tester une personne connue et un inconnu,
+   révoquer le consentement, puis vérifier l’absence de reconnaissance après redémarrage.
+   Consigner les faux rapprochements et abstentions sans publier de données personnelles.
+5. Pour l’étude longitudinale, répéter un même scénario avec historique identique puis
+   modifié, consigner séparément les variations d’état et le choix d’initiative.
+6. Sur service isolé et avec autorisation, vérifier l’arrivée d’une alerte de sauvegarde
+   synthétique et comparer les recherches rares et fréquentes. Après levée explicite de la
+   pause vocale, mesurer sur téléphone, vérifier la restitution différée et noter les erreurs.
+   Aucun appel payant ni donnée de production dans la recette automatique.

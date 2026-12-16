@@ -163,6 +163,7 @@ from learning.curriculum import (
 )
 _boot_import_mark("done:learning.curriculum")
 _boot_import_mark("begin:learning.language")
+from learning.sentences import practice_sentence
 from learning.language import (
     init_language_tables, advance_word, list_vocabulary,
     get_usable_words, get_repeatable_words, gate_spoken_text,
@@ -7290,6 +7291,21 @@ async def api_get_vocabulary(auth=Depends(require_auth)):
             "vocabulary": list_vocabulary(db, user_id),
             "usable_words": sorted(get_usable_words(db, user_id)),
         }
+
+
+class SentenceExercise(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=256)
+
+
+@app.post("/api/language/sentence")
+def api_sentence_exercise(payload: SentenceExercise, auth=Depends(require_auth)):
+    owner = _authenticated_user(auth)
+    try:
+        with db_connection() as db:
+            return practice_sentence(db, owner, payload.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/api/language/teach")

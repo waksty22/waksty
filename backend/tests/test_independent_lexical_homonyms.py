@@ -44,3 +44,34 @@ def test_homonym_context_and_abstention(tmp_path, query, expected, reason):
         assert db.total_changes == before
     finally:
         db.close()
+
+
+def test_corrected_meaning_transfers_to_new_supervised_context(tmp_path):
+    from learning.language import correct_word_definition
+
+    path = tmp_path / "transfer.sqlite"
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    init_language_tables(db)
+    init_world_tables(db)
+    for word in "le bateau la barque flotte sur eau".split():
+        record_heard_word(db, "owner", word)
+        for state in WORD_STATES[1:]:
+            advance_word(db, "owner", word, state, "sens initial", "Leçon supervisée")
+    for key, label in [("boat", "Le bateau"), ("small", "La barque"), ("water", "eau")]:
+        upsert_world_entity(db, "owner", key, "object", {"label": label}, "confirmed")
+    add_world_relation(db, "owner", "boat", "water", "flotte sur", source_type="confirmed")
+    assert practice_sentence(db, "owner", "Le bateau flotte sur ?")["sentence"]
+    correct_word_definition(db, "owner", "flotte", "reste à la surface", "Correction supervisée")
+    add_world_relation(db, "owner", "small", "water", "flotte sur", source_type="confirmed")
+    db.commit()
+    db.close()
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    try:
+        result = practice_sentence(db, "owner", "La barque flotte sur ?")
+        assert result["roles"]["predicate"][0]["meaning"] == "reste à la surface"
+        assert not result["learned"]
+        assert practice_sentence(db, "other", "La barque flotte ?")["sentence"] is None
+    finally:
+        db.close()

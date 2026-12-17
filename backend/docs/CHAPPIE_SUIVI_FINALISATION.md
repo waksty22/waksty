@@ -96,6 +96,29 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
   sur la sonde publique. Contrôler dans Render le SHA, les journaux et les minutes restantes,
   conserver le dernier déploiement sain pour le retour arrière. Éviter un déploiement en double.
 
+### Reprise du 17 décembre 2026 — optimisation et 3D
+
+- [#625](https://github.com/waksty22/waksty/pull/625), fusion `7b60d786` :
+  huit régressions reproduites sur SQLite et libSQL natif, correction de la
+  réparation des liens et neuvième test de budget SQL. Sur 1 000 tours entièrement
+  indexés, environ 5 141 400 → 195 400 instructions VM SQLite, deux SELECT.
+- [#626](https://github.com/waksty22/waksty/pull/626), fusion `fc59e1c1` :
+  six scénarios ajoutés, trois connexions → une pour la finalisation courte,
+  reprise d'une erreur et isolement des propriétaires vérifiés avec les deux
+  moteurs locaux. A3 reste partiel : Turso isolé à confirmer.
+- [#627](https://github.com/waksty22/waksty/pull/627), archive de recette
+  `435e04c8ce70a2dcd47ed96273fbcf681f1b6217`. Chromium 158.0.8127.0,
+  WebGL2 SwiftShader : modèle externe chargé (HTTP 302 puis 200),
+  aucune demande GLB sur l'accueil, rotation souris 0 → −0,704 rad → 0
+  et commandes de rotation réussies. Portrait réellement décodé et commandes
+  désactivées à 390 px, ressources externes bloquées. Script optionnel
+  `backend/scripts/verify_avatar_browser.py` (Playwright et Chromium requis).
+  Python 3.11 : 2 245 tests et 46 sous-tests ; JS : 40 tests.
+  I3 est une validation automatisée du navigateur, sans essai de matériel
+  physique ni AR. La grille historique reste indépendante.
+- Les déploiements Render ne sont pas attestés par ces recettes locales.
+  Aucun déploiement manuel déclenché.
+
 <!-- début des tableaux générés -->
 ## Checklist de finalisation
 
@@ -109,8 +132,8 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | Environnement et raisonnement | 5/5 | 100,0 % | +2 |
 | Personnalité et émotions | 4/5 | 80,0 % | +2 |
 | Autonomie cognitive | 5/5 | 100,0 % | +1 |
-| Interface et préparation robotique | 2/6 | 33,3 % | +1 |
-| **GLOBAL CHECKLIST** | **39/50** | **78,0 %** | **+16** |
+| Interface et préparation robotique | 3/6 | 50,0 % | +2 |
+| **GLOBAL CHECKLIST** | **40/50** | **80,0 %** | **+17** |
 
 ## Référentiel officiel avant robot
 
@@ -138,7 +161,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 |---|---|---|---|---|
 | A1 | Cerveau unifié | auto | [shared_brain.py](../tests/test_shared_brain.py) · [shared_brain_process_restart.py](../tests/test_shared_brain_process_restart.py) | — |
 | A2 | Partage entre modules | simulation | [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) · [shared_brain_vocabulary_restart.py](../tests/test_shared_brain_vocabulary_restart.py) | — |
-| A3 | Réduire redondances et blocages | partiel | [causal_context_recall.py](../tests/test_causal_context_recall.py) · [cognitive_cycle_batch_resume.py](../tests/test_cognitive_cycle_batch_resume.py) · [autobiographical_bounded_link_repair.py](../tests/test_autobiographical_bounded_link_repair.py) | Confirmer les opérations de synchronisation et de consolidation sur Turso isolé ; aucune validation humaine ou distante revendiquée. |
+| A3 | Réduire redondances et blocages | partiel | [causal_context_recall.py](../tests/test_causal_context_recall.py) · [cognitive_cycle_batch_resume.py](../tests/test_cognitive_cycle_batch_resume.py) · [autobiographical_bounded_link_repair.py](../tests/test_autobiographical_bounded_link_repair.py) · [consolidation_connection_budget.py](../tests/test_consolidation_connection_budget.py) | Confirmer les opérations de synchronisation et de consolidation sur Turso isolé ; aucune validation humaine ou distante revendiquée. |
 | A4 | Cycle cognitif complet | simulation | [cognitive_cycle_multimodal_service.py](../tests/test_cognitive_cycle_multimodal_service.py) · [cognitive_cycle_evidence_json_integrity.py](../tests/test_cognitive_cycle_evidence_json_integrity.py) | — |
 | A5 | Stabilité et reprise | auto | [cognitive_cycle_stage_failures.py](../tests/test_cognitive_cycle_stage_failures.py) · [cognitive_cycle_concurrency.py](../tests/test_cognitive_cycle_concurrency.py) · [cognitive_cycle_process_restart.py](../tests/test_cognitive_cycle_process_restart.py) · [cognitive_cycle_replay_and_terminal_state.py](../tests/test_cognitive_cycle_replay_and_terminal_state.py) | — |
 | B1 | Mémoire courte et longue | auto | [autobiographical_context_recall.py](../tests/test_autobiographical_context_recall.py) · [autobiographical_full_history_recall.py](../tests/test_autobiographical_full_history_recall.py) | — |
@@ -182,7 +205,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | H5 | Objectifs personnels encadrés | simulation | [v50_10_personal_learning_goals.py](../tests/test_v50_10_personal_learning_goals.py) · [v50_11_goal_skill_linking.py](../tests/test_v50_11_goal_skill_linking.py) | — |
 | I1 | Interface mobile et ordinateur | partiel | [chat-interaction.test.mjs](../tests-js/chat-interaction.test.mjs) · [media-lifecycle.test.mjs](../tests-js/media-lifecycle.test.mjs) | Confirmer sur Android et PC réels. |
 | I2 | Simplicité et accessibilité | partiel | [chat-interaction.test.mjs](../tests-js/chat-interaction.test.mjs) · [frontend_privacy.py](../tests/test_frontend_privacy.py) · [goal-priorities.test.mjs](../tests-js/goal-priorities.test.mjs) | Vérifier les annonces au lecteur d’écran. |
-| I3 | Représentation virtuelle 3D | partiel | [index.html](../static/index.html) · [model-fallback.test.mjs](../tests-js/model-fallback.test.mjs) | Repli local testé dans Chromium. Chargement du modèle externe et rendu WebGL réel à valider. |
+| I3 | Représentation virtuelle 3D | auto | [index.html](../static/index.html) · [model-fallback.test.mjs](../tests-js/model-fallback.test.mjs) · [verify_avatar_browser.py](../scripts/verify_avatar_browser.py) | — |
 | I4 | Contrats des capteurs | simulation | [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) | — |
 | I5 | Contrat des moteurs et simulateurs | simulation | [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) | — |
 | I6 | Portabilité et version finale | partiel | [sqlite_process_restart.py](../tests/test_sqlite_process_restart.py) · [storage_connection_factory.py](../tests/test_storage_connection_factory.py) · [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) | Machine cible, intégration des autres critères et recette finale. |

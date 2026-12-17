@@ -9,7 +9,12 @@ const code = html.slice(html.indexOf('function resetRobotView('),
 
 function page(loaded, reduced) {
     const events = {}, buttons = [{}, {}, {}];
-    const model = { loaded, addEventListener(name, cb) { events[name] = cb; } };
+    const model = {
+        loaded, requests: [],
+        getAttribute(name) { return name === 'data-model-src' ? 'model.glb' : null; },
+        setAttribute(name, value) { if (name === 'src') this.requests.push(value); },
+        addEventListener(name, cb) { events[name] = cb; }
+    };
     const nodes = { chappieModelMain: model, modelFallback: {}, modelStatusMain: {}, modelRotation: buttons[1] };
     const context = {
         document: { getElementById: id => nodes[id], querySelectorAll: () => buttons },
@@ -28,7 +33,8 @@ test('offline component and unavailable asset use a local portrait and allow lat
     assert.match(html, /id="modelControls"/);
     assert.match(html, /id="modelFallback"[^>]+src="\/static\/chappie-hero.png"/);
     for (const failure of ['timeout', 'error']) {
-        const { events, nodes, buttons, model } = page(false, false);
+        const { events, nodes, buttons, model, context } = page(false, false);
+        context.startRobotModel();
         events[failure]();
         assert.equal(model.hidden, true);
         assert.equal(nodes.modelFallback.hidden, false);
@@ -64,4 +70,20 @@ test('manual pause survives model error and late recovery', () => {
     events.load();
     assert.equal(model.autoRotate, false);
     assert.match(buttons[1].textContent, /Reprendre/);
+});
+
+test('the large GLB and fallback timer start only when opening the 3D tab', () => {
+    const tag = html.match(/<model-viewer\s+id="chappieModelMain"[\s\S]*?>/)[0];
+    assert.match(tag, /data-model-src="https:\/\/[^"]+model\.glb"/);
+    assert.doesNotMatch(tag, /\ssrc=/);
+    const {events, model, context} = page(false, false);
+    assert.deepEqual(model.requests, []);
+    assert.equal(events.timeout, undefined);
+    context.startRobotModel();
+    assert.deepEqual(model.requests, ['model.glb']);
+    const timeout = events.timeout;
+    assert.equal(typeof timeout, 'function');
+    context.startRobotModel();
+    assert.deepEqual(model.requests, ['model.glb']);
+    assert.equal(events.timeout, timeout);
 });

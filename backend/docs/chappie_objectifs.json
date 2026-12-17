@@ -57,19 +57,21 @@
       "evidence": [
         "backend/tests/test_causal_context_recall.py",
         "backend/tests/test_cognitive_cycle_batch_resume.py",
-        "backend/tests/test_autobiographical_bounded_link_repair.py"
+        "backend/tests/test_autobiographical_bounded_link_repair.py",
+        "backend/tests/test_consolidation_connection_budget.py"
       ],
       "tests": [
         "backend/tests/test_causal_context_recall.py",
         "backend/tests/test_cognitive_cycle_batch_resume.py",
-        "backend/tests/test_autobiographical_bounded_link_repair.py"
+        "backend/tests/test_autobiographical_bounded_link_repair.py",
+        "backend/tests/test_consolidation_connection_budget.py"
       ],
-      "validated_commit": "15812f977d1c8c2a4d7e8939cc793eb2a39b5a83",
-      "pull_request": 625,
+      "validated_commit": "a15638f2e412f1ec12922e2faa57861e2480baae",
+      "pull_request": 626,
       "human_required": true,
       "dependencies": "Confirmer les opérations de synchronisation et de consolidation sur Turso isolé ; aucune validation humaine ou distante revendiquée.",
       "real_world_verified": false,
-      "scope": "Synchronisation : réparation des liens bornée et vérifiée sur SQLite et libSQL natif isolés, sans requête vers Turso. Budget d’instructions SQLite mesuré sur 1 000 tours ; aucun temps réseau revendiqué."
+      "scope": "Synchronisation : réparation des liens bornée et vérifiée sur SQLite et libSQL natif isolés, sans requête vers Turso. Budget d’instructions SQLite mesuré sur 1 000 tours (PR 625). Consolidation courte : une connexion au lieu de trois, reprise d’une erreur et isolement du propriétaire vérifiés sur les deux moteurs locaux (PR 626). Aucun temps réseau revendiqué."
     },
     {
       "id": "A4",
@@ -918,19 +920,22 @@
       "id": "I3",
       "description": "Représentation virtuelle 3D",
       "acceptance": "Chargement, interaction et repli utilisable en cas de panne du modèle",
-      "state": "partiel",
+      "state": "auto",
       "evidence": [
         "backend/static/index.html",
-        "backend/tests-js/model-fallback.test.mjs"
+        "backend/tests-js/model-fallback.test.mjs",
+        "backend/scripts/verify_avatar_browser.py"
       ],
       "tests": [
-        "backend/tests-js/model-fallback.test.mjs"
+        "backend/tests-js/model-fallback.test.mjs",
+        "backend/scripts/verify_avatar_browser.py"
       ],
-      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
-      "pull_request": 617,
+      "validated_commit": "435e04c8ce70a2dcd47ed96273fbcf681f1b6217",
+      "pull_request": 627,
       "human_required": false,
-      "dependencies": "Repli local testé dans Chromium. Chargement du modèle externe et rendu WebGL réel à valider.",
-      "real_world_verified": false
+      "dependencies": "",
+      "real_world_verified": false,
+      "scope": "Recette réelle dans Chromium 158.0.8127.0 local (WebGL2 via SwiftShader), modèle externe HTTP 302/200 chargé, glissement souris, retour à la vue initiale et pause/reprise vérifiés à 1440 px. Aucun transfert GLB avant l’ouverture de l’onglet. À 390 px, portrait local décodé et commandes désactivées avec réseau externe bloqué. Aucun téléphone physique ni réalité augmentée testés."
     },
     {
       "id": "I4",

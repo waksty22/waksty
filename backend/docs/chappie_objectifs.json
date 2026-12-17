@@ -53,25 +53,29 @@
       "id": "A3",
       "description": "Réduire redondances et blocages",
       "acceptance": "Lectures regroupées, aucune attente évitable sur les parcours cognitifs instrumentés",
-      "state": "partiel",
+      "state": "auto",
       "evidence": [
         "backend/tests/test_causal_context_recall.py",
         "backend/tests/test_cognitive_cycle_batch_resume.py",
         "backend/tests/test_autobiographical_bounded_link_repair.py",
-        "backend/tests/test_consolidation_connection_budget.py"
+        "backend/tests/test_consolidation_connection_budget.py",
+        "backend/scripts/verify_a3_isolated_turso.py",
+        "backend/tests/test_a3_isolated_turso_guard.py"
       ],
       "tests": [
         "backend/tests/test_causal_context_recall.py",
         "backend/tests/test_cognitive_cycle_batch_resume.py",
         "backend/tests/test_autobiographical_bounded_link_repair.py",
-        "backend/tests/test_consolidation_connection_budget.py"
+        "backend/tests/test_consolidation_connection_budget.py",
+        "backend/scripts/verify_a3_isolated_turso.py",
+        "backend/tests/test_a3_isolated_turso_guard.py"
       ],
-      "validated_commit": "a15638f2e412f1ec12922e2faa57861e2480baae",
-      "pull_request": 626,
-      "human_required": true,
-      "dependencies": "Confirmer les opérations de synchronisation et de consolidation sur Turso isolé ; aucune validation humaine ou distante revendiquée.",
+      "validated_commit": "9baea9050a77fadc7f644eb4f8103063989fd579",
+      "pull_request": 628,
+      "human_required": false,
+      "dependencies": "",
       "real_world_verified": false,
-      "scope": "Synchronisation : réparation des liens bornée et vérifiée sur SQLite et libSQL natif isolés, sans requête vers Turso. Budget d’instructions SQLite mesuré sur 1 000 tours (PR 625). Consolidation courte : une connexion au lieu de trois, reprise d’une erreur et isolement du propriétaire vérifiés sur les deux moteurs locaux (PR 626). Aucun temps réseau revendiqué."
+      "scope": "Synchronisation et consolidation vérifiées sur SQLite, libSQL local natif et la vraie instance Turso isolée autorisée. PR 625 : budget d’instructions SQLite sur 1 000 tours ; PR 626 : finalisation courte en une connexion au lieu de trois. PR 628 : six sources synthétiques, deux pages de réparation, rejeu en deux SELECT sans écriture (470,21 ms observés), finalisation courte en une connexion (1 705,8 ms observés), erreur durable et reprise, 85 messages consolidés en deux pages, un seul acquittement, isolation et nettoyage vide vérifiés. Les nombres mesurent les appels adaptateur et non les paquets réseau ; les durées sont des observations uniques sur l’instance de test, pas une garantie de latence en production. Aucun essai humain ni fournisseur vocal nécessaire."
     },
     {
       "id": "A4",

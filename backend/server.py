@@ -2091,7 +2091,7 @@ def update_skill(
         "updated": True,  
     }
 
-def analyze_user_intent(user_id: str, message: str) -> dict[str, Any]:
+def _classify_user_intent(message: str) -> dict[str, Any]:
     msg = message.casefold()
 
     intent = "discussion libre"  
@@ -2127,30 +2127,32 @@ def analyze_user_intent(user_id: str, message: str) -> dict[str, Any]:
         confidence = 0.9  
         details = "Besoin d'assistance ciblée ou correction technique."  
 
-    now = utc_now()  
-
-    with db_connection() as db:  
-        db.execute(  
-            """  
-            INSERT INTO user_intentions(  
-                user_id, current_intent, confidence, details, updated_at  
-            )  
-            VALUES(?,?,?,?,?)  
-            ON CONFLICT(user_id) DO UPDATE SET  
-                current_intent=excluded.current_intent,  
-                confidence=excluded.confidence,  
-                details=excluded.details,  
-                updated_at=excluded.updated_at  
-            """,  
-            (user_id, intent, confidence, details, now),  
-        )  
-        db.commit()  
-
     return {  
         "current_intent": intent,  
         "confidence": confidence,  
         "details": details,  
     }
+
+def _write_user_intent(db, user_id, result, now):
+    db.execute(
+        """INSERT INTO user_intentions(user_id, current_intent, confidence, details, updated_at)
+        VALUES(?,?,?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET
+            current_intent=excluded.current_intent,
+            confidence=excluded.confidence,
+            details=excluded.details,
+            updated_at=excluded.updated_at""",
+        (user_id, result["current_intent"], result["confidence"], result["details"], now),
+    )
+
+
+def analyze_user_intent(user_id: str, message: str) -> dict[str, Any]:
+    result = _classify_user_intent(message)
+    with db_connection() as db:
+        _write_user_intent(db, user_id, result, utc_now())
+        db.commit()
+    return result
+
 
 def update_emotions_once(
     user_id: str,
@@ -2158,7 +2160,7 @@ def update_emotions_once(
 ) -> dict[str, float]:
     ensure_user_state_initialized(user_id)
     user_id = valid_user(user_id)
-    analyze_user_intent(user_id, message)
+    intent_result = _classify_user_intent(message)
 
     msg = message.casefold()
 
@@ -2337,6 +2339,8 @@ def update_emotions_once(
             )
             if cursor.rowcount != 1:
                 continue
+
+            _write_user_intent(db, user_id, intent_result, now)
 
             db.execute(
                 """

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from accelerated_runtime_guard import validate_runtime_environment
 from accelerated_dialogue import respond
-from accelerated_visual_recipe import recall_visual, silhouette, teach_visual
+from accelerated_visual_recipe import UnusableSilhouette, recall_visual, silhouette, teach_visual
 
 class Lesson(BaseModel):
     word: str = Field(min_length=1, max_length=100)
@@ -93,8 +93,10 @@ def create_recipe_app(env: dict[str, str], assistant: Callable) -> FastAPI:
             label = unquote(x_recipe_object, errors="strict")
             mask = await visual_frame(request, width, height)
             return await run_in_threadpool(teach_visual, workspace, label, mask, confirmed=True)
+        except UnusableSilhouette as exc:
+            raise HTTPException(status_code=422, detail={"silhouette_reason": exc.reason}) from None
         except ValueError:
-            raise HTTPException(status_code=422, detail="Invalid or ambiguous visual lesson") from None
+            raise HTTPException(status_code=422, detail="Invalid visual label") from None
 
     @app.post("/recipe/camera/recall")
     async def recall_image(request: Request, width: int = Query(ge=8, le=96),
@@ -104,8 +106,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable) -> FastAPI:
         try:
             mask = await visual_frame(request, width, height)
             return await run_in_threadpool(recall_visual, workspace, mask)
-        except ValueError:
-            raise HTTPException(status_code=422, detail="Invalid or ambiguous silhouette") from None
+        except UnusableSilhouette as exc:
+            raise HTTPException(status_code=422, detail={"silhouette_reason": exc.reason}) from None
 
     @app.post("/recipe/chat")
     def chat(turn: Turn, authorization: str = Header(default="")):

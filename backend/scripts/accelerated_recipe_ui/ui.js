@@ -55,6 +55,55 @@ const cameraStop = field("camera-stop");
 const cameraSend = field("camera-send");
 const cameraTeach = field("camera-teach");
 const cameraRecall = field("camera-recall");
+const voiceButton = field("camera-read");
+const voiceStatus = field("camera-voice-status");
+let lastVisualResult = "";
+let utterance = null;
+const silhouetteHints = new Map([
+  ["busy_border", "Le fond touche le contour. Éloigne l’objet des bords et choisis un fond uni."],
+  ["low_contrast", "Je ne distingue pas l’objet du fond. Essaie un fond d’une autre couleur."],
+  ["multiple_shapes", "Je vois plusieurs formes séparées. Montre un seul objet."],
+  ["object_too_large", "L’objet occupe presque tout le cadre. Recule un peu."],
+  ["object_too_small", "L’objet est trop petit ou trop fin. Rapproche-le."],
+  ["invalid_frame", "L’image est trop petite ou incomplète."],
+]);
+
+function stopSpeech() {
+  if (!utterance) return;
+  utterance = null;
+  window.speechSynthesis.cancel();
+}
+
+function visualResult(message) {
+  stopSpeech();
+  lastVisualResult = message;
+  cameraResult.textContent = message;
+  voiceStatus.textContent = "";
+  voiceButton.disabled = !message;
+}
+
+voiceButton.addEventListener("click", () => {
+  const synth = window.speechSynthesis;
+  const french = synth?.getVoices().find((voice) =>
+    voice.localService === true && /^fr(?:[-_]|$)/i.test(voice.lang));
+  if (!french || typeof window.SpeechSynthesisUtterance !== "function") {
+    voiceStatus.textContent = "Pas de voix française locale disponible. Le résultat reste affiché.";
+    return;
+  }
+  stopSpeech();
+  voiceStatus.textContent = "";
+  const reading = new SpeechSynthesisUtterance(lastVisualResult);
+  reading.voice = french;
+  reading.lang = french.lang;
+  utterance = reading;
+  reading.onend = () => { if (utterance === reading) utterance = null; };
+  reading.onerror = () => {
+    if (utterance !== reading) return;
+    utterance = null;
+    voiceStatus.textContent = "Lecture locale indisponible. Le résultat reste affiché.";
+  };
+  synth.speak(reading);
+});
 function allowCameraActions(enabled) {
   [cameraSend, cameraTeach, cameraRecall].forEach((button) => { button.disabled = !enabled; });
 }
@@ -63,6 +112,7 @@ let generation = 0;
 let upload = null;
 
 function stopCamera(message = "") {
+  stopSpeech();
   generation += 1;
   if (upload) upload.abort();
   upload = null;
@@ -124,6 +174,7 @@ async function sendFrame(mode) {
     }
     headers["X-Recipe-Object"] = encodeURIComponent(word);
   }
+  visualResult("");
   const active = generation;
   const controller = new AbortController();
   upload = controller;
@@ -150,22 +201,26 @@ async function sendFrame(mode) {
       return;
     }
     if (!response.ok) {
-      cameraResult.textContent = mode === "check" ? "Réception de l’image non confirmée."
-        : "Silhouette non exploitable. Place un seul objet devant un fond uni et laisse une marge.";
+      const error = await response.json().catch(() => null);
+      if (active !== generation) return;
+      visualResult(mode === "check" ? "Réception de l’image non confirmée."
+        : silhouetteHints.get(error?.detail?.silhouette_reason) ??
+          (mode === "teach" && response.status === 422 ? "Indique un seul nom valide pour l’objet."
+            : "Silhouette non exploitable. Vérifie le cadrage."));
       return;
     }
     const result = await response.json();
     if (active !== generation) return;
     if (mode === "teach") {
-      cameraResult.textContent = result.learned ? "Silhouette enseignée : " + result.word + "." : "Enseignement non confirmé.";
+      visualResult(result.learned ? "Silhouette enseignée : " + result.word + "." : "Enseignement non confirmé.");
       field("visual-confirmed").checked = false;
       field("visual-word").value = "";
       return;
     }
     if (mode === "recall") {
-      cameraResult.textContent = result.candidate ? "Ressemblance avec « " + result.candidate + " » (à confirmer)."
-        : result.conflict ? "Plusieurs silhouettes correspondent. Aucun nom proposé."
-        : "Je ne retrouve pas cette silhouette.";
+      visualResult(result.candidate ? "Ressemblance avec « " + result.candidate + " » (à confirmer)."
+        : result.conflict ? "Ce contour ressemble à plusieurs objets appris. Je ne peux pas choisir un nom."
+        : "Je ne retrouve pas cette silhouette. Montre le même côté sur un fond uni.");
       return;
     }
     if (result.received !== true || result.analyzed !== false || result.learned !== false) {

@@ -64,3 +64,5 @@ lui redonner de nom. Le résultat est une proposition à confirmer ; une
 forme inconnue ou plusieurs correspondances ne doivent produire aucun
 nom. Les photos ordinaires, d'autres angles, la biométrie et Android
 réel ne sont pas validés par cet exercice hors ligne.
+
+Le bouton « Lire le résultat à voix haute » utilise uniquement une voix française annoncée locale par le navigateur. Sans voix locale, seul le texte est affiché. Cela ne déclenche ni appel Gemini ni écoute du microphone.

@@ -141,8 +141,14 @@ def test_visual_recipes_roundtrip_and_abstention(tmp_path):
     with TestClient(create_recipe_app(primary, no_provider)) as c:
         assert c.post(endpoint+"teach"+args, headers=headers, content=pixels(shape)).status_code == 422
         assert c.post(endpoint+"recall"+args, headers=headers, content=pixels(shape)).json()["candidate"] is None
-        assert c.post(endpoint+"teach"+args+"&confirmed=true", headers=headers,
-                      content=bytes([255])*4096).status_code == 422
+        blank = c.post(endpoint+"teach"+args+"&confirmed=true", headers=headers,
+                       content=bytes([255])*4096)
+        assert blank.status_code == 422
+        assert blank.json()["detail"]["silhouette_reason"] == "low_contrast"
+        two_shapes = ["11000011"] * 8
+        ambiguous = c.post(endpoint+"recall"+args, headers=headers, content=pixels(two_shapes))
+        assert ambiguous.status_code == 422
+        assert ambiguous.json()["detail"]["silhouette_reason"] == "multiple_shapes"
         assert db.read_bytes() == before
         taught = c.post(endpoint+"teach"+args+"&confirmed=true", headers=headers, content=pixels(shape))
         assert taught.status_code == 200, taught.text

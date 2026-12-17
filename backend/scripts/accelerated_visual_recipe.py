@@ -14,10 +14,16 @@ UNKNOWN = {"candidate": None, "observation_id": None, "conflict": False,
            "requires_confirmation": True, "read_only": True}
 
 
+class UnusableSilhouette(ValueError):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
 def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
     """Segment one contrasting object against a matte, uniform border."""
     if not (8 <= width <= 96 and 8 <= height <= 96 and len(rgba) == width * height * 4):
-        raise ValueError("Invalid visual sample.")
+        raise UnusableSilhouette("invalid_frame")
     def rgb(x, y):
         start = (y * width + x) * 4
         return rgba[start:start + 3]
@@ -29,12 +35,14 @@ def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
         + [(x, y) for y in range(1, height - 1) for x in (0, width - 1)]
     )
     if any(distance(x, y) > 24 for x, y in border):
-        raise ValueError("Object must be surrounded by a plain background.")
+        raise UnusableSilhouette("busy_border")
     mask = ["".join("1" if distance(x, y) >= 55 else "0" for x in range(width))
             for y in range(height)]
     points = {(x, y) for y, row in enumerate(mask) for x, bit in enumerate(row) if bit == "1"}
-    if not points or len(points) > width * height * .8:
-        raise ValueError("One distinct object required.")
+    if not points:
+        raise UnusableSilhouette("low_contrast")
+    if len(points) > width * height * .8:
+        raise UnusableSilhouette("object_too_large")
     visited = set()
     queue = [next(iter(points))]
     visited.add(queue[0])
@@ -45,8 +53,11 @@ def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
                 visited.add(point)
                 queue.append(point)
     if len(visited) != len(points):
-        raise ValueError("One connected silhouette required.")
-    describe_mask(mask)
+        raise UnusableSilhouette("multiple_shapes")
+    try:
+        describe_mask(mask)
+    except ValueError:
+        raise UnusableSilhouette("object_too_small") from None
     return mask
 
 

@@ -96,3 +96,27 @@ réessai automatique. La réponse ne crée aucun acquis et le serveur ne
 conserve ni l'audio ni une transcription. Le test ne transmet aucune image.
 Ce parcours utilise Gemini Live par tours courts, pas un flux vocal
 continu. Voir le [guide Gemini Live](https://aistudio.google.com/docs/live-api/capabilities).
+
+
+## Hébergement de recette séparé pour Android
+
+Utiliser un service HTTPS dédié, jamais `chappie-chub`. Sur Render, choisir
+la branche de recette, `backend` comme dossier racine, désactiver le déploiement
+automatique, déployer un commit dont la CI est verte, et vérifier le quota et
+la limite de dépenses du workspace avant de lancer un build.
+
+- Build : `pip install -r requirements-accelerated-hosted.txt`
+- Démarrage : `python scripts/run_accelerated_hosted_recipe.py`
+- Contrôle : `/healthz` ; page de recette : `/recipe`
+- Valeurs à définir uniquement sur le service isolé :
+  `CHAPPIE_RECIPE_HOSTED=isolated-ephemeral` et
+  `CHAPPIE_RECIPE_ACCESS_TOKEN` (nouveau jeton d'au moins 32 caractères).
+- Live est coupé par défaut. Pour un essai choisi, configurer seulement sur
+  ce service `CHAPPIE_RECIPE_ENABLE_LIVE=one-turn`, `CHAPPIE_RECIPE_GEMINI_TEST_KEY`
+  (clé dédiée, jamais dans le chat) et `CHAPPIE_RECIPE_LIVE_MODEL`.
+  Un tour peut commencer par processus ; une relance réinitialise ce plafond
+  local. Arrêter/désactiver l'option après l'essai. Ne pas réutiliser les
+  secrets ou les bases de production.
+- SQLite est jetable : l'expérience hébergée permet un essai immédiat, pas
+  une preuve de persistance après arrêt Render. Utiliser uniquement des
+  objets et mots fictifs. Le test après redémarrage reste une recette locale.

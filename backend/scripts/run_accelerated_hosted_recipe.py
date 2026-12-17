@@ -1,0 +1,56 @@
+"""Explicit entry point for an isolated, temporary HTTPS test deployment."""
+from collections.abc import Mapping
+from pathlib import Path
+import os
+import sys
+import tempfile
+
+import uvicorn
+from starlette.responses import Response
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from accelerated_live_turn import make_gemini_live_turn
+from accelerated_recipe_api import create_recipe_app
+from accelerated_recipe_environment import build_environment
+from accelerated_recipe_workspace import initialize_workspace
+from run_accelerated_browser_recipe import offline_assistant
+
+
+def create_hosted_recipe(env: Mapping[str, str], parent: Path):
+    # Fail closed if pointed at any normal service, or given a production secret.
+    if env.get("CHAPPIE_RECIPE_HOSTED") != "isolated-ephemeral":
+        raise ValueError("An explicit isolated deployment is required")
+    if any(v for k, v in env.items() if k.startswith(("TURSO_", "LIBSQL_")) or
+           k in {"GEMINI_API_KEY", "GOOGLE_API_KEY", "DATABASE_URL", "CHAPPIE_API_TOKEN"}):
+        raise ValueError("Production-style credentials are not allowed in hosted recipe")
+    token = env.get("CHAPPIE_RECIPE_ACCESS_TOKEN", "").strip()
+    if len(token) < 32 or not token.isascii():
+        raise ValueError("Set a new independent recipe access token in the hosting dashboard")
+    key = env.get("CHAPPIE_RECIPE_GEMINI_TEST_KEY", "").strip()
+    model = env.get("CHAPPIE_RECIPE_LIVE_MODEL", "").strip()
+    live_enabled = env.get("CHAPPIE_RECIPE_ENABLE_LIVE") == "one-turn"
+    if live_enabled != bool(key and model) or (not live_enabled and (key or model)):
+        raise ValueError("Live needs explicit one-turn mode, a separate test key and a model")
+    work = Path(tempfile.mkdtemp(prefix="chappie-hosted-recipe-", dir=parent)) / "recipe"
+    initialize_workspace(work)
+    isolated = build_environment(work, {})
+    isolated.update(CHAPPIE_PROFILE="ultra_intelligent_recipe", CHAPPIE_API_TOKEN=token)
+    live_turn = make_gemini_live_turn(key, model) if live_enabled else None
+    app = create_recipe_app(isolated, offline_assistant, live_turn=live_turn, live_turn_limit=1)
+
+    @app.get("/healthz")
+    def health():
+        return Response(status_code=204)
+
+    return app
+
+
+def main():
+    app = create_hosted_recipe(os.environ, Path(tempfile.gettempdir()))
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "10000")),
+                access_log=False, proxy_headers=False)
+
+
+if __name__ == "__main__":
+    main()

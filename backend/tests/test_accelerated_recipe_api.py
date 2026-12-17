@@ -260,3 +260,24 @@ def test_sdk_exchange_sends_pcm_and_ends_the_turn_without_network():
     assert asyncio.run(collect_live_pcm(Session(), types, b"xyz")) == b"abcd"
     assert sent == [{"audio": {"data": b"xyz", "mime_type": "audio/pcm;rate=16000"}},
                     {"audio_stream_end": True}]
+
+
+def test_hosted_recipe_defaults_offline_and_refuses_production_environment(tmp_path):
+    import pytest
+    from run_accelerated_hosted_recipe import create_hosted_recipe
+    env = {"CHAPPIE_RECIPE_HOSTED": "isolated-ephemeral",
+           "CHAPPIE_RECIPE_ACCESS_TOKEN": "independent-recipe-only-" + "x" * 24}
+    for configuration in ({}, {**env, "TURSO_AUTH_TOKEN": "forbidden"},
+                          {**env, "GEMINI_API_KEY": "forbidden"},
+                          {**env, "CHAPPIE_RECIPE_ENABLE_LIVE": "one-turn"}):
+        with pytest.raises(ValueError):
+            create_hosted_recipe(configuration, tmp_path)
+    assert not list(tmp_path.iterdir())
+    headers = {"Authorization": "Bearer " + env["CHAPPIE_RECIPE_ACCESS_TOKEN"]}
+    with TestClient(create_hosted_recipe(env, tmp_path)) as app:
+        assert app.get("/healthz").status_code == 204
+        assert app.get("/recipe").status_code == 200
+        assert app.get("/recipe/live/status").status_code == 401
+        assert app.get("/recipe/live/status", headers=headers).json() == {"enabled": False, "remaining": 0}
+        assert app.post("/recipe/chat", headers=headers, json={"message": "zibou"}).status_code == 200
+    assert len(list(tmp_path.glob("chappie-hosted-recipe-*/recipe/recipe.sqlite3"))) == 1

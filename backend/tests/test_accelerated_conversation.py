@@ -512,3 +512,19 @@ def test_natural_identity_dialogue_without_provider(env):
         assert "Chappie" in response.json()["reply"]
         assert not response.json()["personal_learning"]
     assert not api.get("/recipe/knowledge").json()["definitions"]
+
+
+
+def test_conversational_lesson_confirmation(env):
+    api = client(env)
+    def say(message):
+        response = api.post("/recipe/chat", json=turn(message))
+        response.raise_for_status()
+        return response.json()
+    assert not say("zibou signifie un jeu")["personal_learning"]
+    assert not api.get("/recipe/knowledge").json()["definitions"]
+    assert say("je confirme")["personal_learning"]
+    assert "un jeu" in say("Que signifie zibou ?")["reply"]
+    assert not say("zibou signifie un chat")["personal_learning"]
+    assert not say("je confirme")["personal_learning"]
+    assert "un jeu" in say("Que signifie zibou ?")["reply"]

@@ -270,6 +270,46 @@ def _identity_reply(db, key, message, *, can_teach):
     return None
 
 
+def _lesson_offer(message):
+    if "?" in message:
+        return None
+    match = re.fullmatch(
+        r"([\w-]{1,48})\s+(?:désigne|signifie|veut dire)\s+(.{1,500})",
+        message.strip().rstrip(".!"), flags=re.IGNORECASE,
+    )
+    if not match:
+        return None
+    return normalize_word(match[1]), match[2].strip()
+
+
+def _lesson_prompt(word, meaning):
+    return f"Tu veux que je retienne que « {word} » désigne {meaning} ? Réponds « je confirme » ou « non »."
+
+
+def _conversational_lesson(db, message):
+    text = _identity_text(message)
+    if text in _NAME_CONFIRM | {"non", "annule", "j'annule"}:
+        recent = _history(db, limit=2)
+        if len(recent) == 2 and all(r["channel"] == "chat" for r in recent):
+            offer = _lesson_offer(recent[0]["content"])
+            if offer and recent[1]["content"] == _lesson_prompt(*offer):
+                if text not in _NAME_CONFIRM:
+                    return "D’accord, je ne retiens pas cette définition.", False
+                word, meaning = offer
+                existing = db.execute(
+                    "SELECT meaning FROM personal_vocabulary WHERE user_id=? AND word=?",
+                    (OWNER, word),
+                ).fetchone()
+                if existing and existing[0]:
+                    return "Ce mot est déjà appris. Utilise la correction confirmée pour le modifier.", False
+                teach_in_transaction(db, f"{word} désigne {meaning}", word, meaning)
+                return f"J’ai retenu que « {word} » désigne {meaning}.", True
+    offer = _lesson_offer(message)
+    if offer:
+        return _lesson_prompt(*offer), False
+    return None
+
+
 def _local_reply(message, ctx):
     text = message.casefold().replace("’", "'").strip(" ?!.")
     if text in (
@@ -498,5 +538,10 @@ def converse(
                 if identity is not None:
                     reply, learned = identity
                     return _store(db, key, digest, message, reply, channel, learned)
+                if not local_speech:
+                    proposed = _conversational_lesson(db, message)
+                    if proposed is not None:
+                        reply, learned = proposed
+                        return _store(db, key, digest, message, reply, channel, learned)
                 reply = _local_reply(message, ctx)
         return _store(db, key, digest, message, reply, channel, bool(lesson))

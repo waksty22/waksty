@@ -3,21 +3,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chappie · recette isolée</title>
 <main>
-<h1>Chappie · recette isolée</h1>
+<h1>Chappie · enfant ultra-intelligent</h1>
 <p>Recette isolée. La dictée écrite reste locale. Gemini Live est une option séparée. La mémoire naturelle n'est pas utilisée.</p>
 <form id="turn" autocomplete="off">
 <p><label>Jeton de cette recette <input id="token" type="password" required autocomplete="off"></label></p>
-<p><label>Mot ou question à rappeler <input id="message" maxlength="1000"></label></p>
+<section aria-label="Conversation"><h2>Discussion avec Chappie</h2><div id="conversation" role="log" aria-live="polite" aria-relevant="additions"></div></section>
+<p><label>Ton message <input id="message" maxlength="1000" placeholder="Parle à Chappie…"></label></p>
 <p><button id="speech-start" type="button">Dicter une question</button>
 <button id="speech-stop" type="button" disabled>Annuler la dictée</button>
 <button id="speech-prepare" type="button" hidden>Installer le français hors ligne</button></p>
 <p id="speech-status" role="status" aria-live="polite"></p>
-<fieldset>
+<details><summary>Enseignement explicite (facultatif)</summary><fieldset>
 <legend>Enseignement facultatif</legend>
 <p><label>Mot <input id="word" maxlength="100"></label></p>
 <p><label>Définition <input id="meaning" maxlength="500"></label></p>
 <p><label><input id="confirmed" type="checkbox"> Je confirme cet enseignement</label></p>
-</fieldset>
+</fieldset></details>
 <p><button id="submit" type="submit">Envoyer</button></p>
 </form>
 <p id="result" role="status" aria-live="polite"></p>

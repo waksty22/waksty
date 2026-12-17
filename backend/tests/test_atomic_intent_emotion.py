@@ -46,3 +46,28 @@ def test_mood_failure_rolls_back_intent_and_emotions(isolated_state):
     with pytest.raises(sqlite3.DatabaseError, match="test mood failure"):
         server.update_emotions_once("creator", "merci, explique")
     assert snapshot(path) == before
+
+
+def test_concurrent_turns_preserve_both_mood_events(isolated_state):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    server, path = isolated_state
+    before = snapshot(path)
+    barrier = Barrier(2)
+
+    def update(message):
+        barrier.wait(timeout=5)
+        return server.update_emotions_once("creator", message)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(update, "merci")
+        second = pool.submit(update, "explique")
+        first.result(timeout=15)
+        second.result(timeout=15)
+
+    after = snapshot(path)
+    assert len(after[3]) == len(before[3]) + 2
+    assert server.get_user_intention("creator")["current_intent"] in {
+        "discussion libre", "enseigner / transmettre"
+    }

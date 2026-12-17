@@ -20,12 +20,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m pip install pytest fastapi==0.110.1 httpx==0.28.1 uvicorn google-genai==3.11.1
-      - run: python -m pytest -q tests/test_accelerated_recipe_workspace.py tests/test_accelerated_recipe_environment.py tests/test_accelerated_lexical_exercise.py tests/test_accelerated_dialogue_context.py tests/test_accelerated_confirmed_teaching.py tests/test_accelerated_runtime_guard.py tests/test_accelerated_dialogue.py tests/test_accelerated_recipe_api.py tests/test_accelerated_gemini_assistant.py
+      - run: python -m pip install pytest httpx==0.28.1 -r requirements-accelerated-hosted.txt playwright
+      - run: python -m pytest -q tests/test_accelerated*.py
+      - name: Exercise desktop and mobile layouts against loopback with synthetic media
+        run: |
+          if ! command -v google-chrome && ! command -v chromium; then
+            python -m playwright install --with-deps chromium
+          fi
+          python scripts/verify_accelerated_browser.py
       - name: Check standalone entry point and browser script
         run: |
           python scripts/run_accelerated_browser_recipe.py --help
           node --check scripts/accelerated_recipe_ui/ui.js
+          node --input-type=module --check < scripts/accelerated_recipe_ui/stream.js
           node --check scripts/accelerated_recipe_ui/live-worklet.js
           python -c 'from google.genai import types; types.LiveConnectConfig(response_modalities=["AUDIO"], max_output_tokens=350, system_instruction="offline contract")'
       - name: Verify recall across separate processes

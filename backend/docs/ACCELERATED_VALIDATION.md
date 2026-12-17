@@ -1,6 +1,6 @@
 # Recette accélérée isolée
 
-Statut : contrat de développement, aucune validation acquise.
+La page `/recipe` propose la conversation, la mémoire et les activités de recette. Voir le [parcours de prise en main](#conversation-sur-android-et-pc).
 
 ## Isolation obligatoire
 Instance de recette séparée, base SQLite neuve sur disque, identifiants distincts, aucun accès Turso production, aucun changement de secrets ni de mémoire naturelle. Refuser le démarrage du mode accéléré si isolation non démontrée. Aucun appel fournisseur automatisé payant.
@@ -120,3 +120,18 @@ la limite de dépenses du workspace avant de lancer un build.
 - SQLite est jetable : l'expérience hébergée permet un essai immédiat, pas
   une preuve de persistance après arrêt Render. Utiliser uniquement des
   objets et mots fictifs. Le test après redémarrage reste une recette locale.
+
+## Conversation sur Android et PC
+
+Utiliser Python 3.11 et les versions de `requirements-accelerated-hosted.txt`. Conserver un seul processus. La branche de test est `work/accelerated-validation-diagnostics`, le service autorisé est `chappie-recette-mobile`. Vérifier le SHA déployé dans Render, le statut 204 de `/healthz` et le chargement de `/recipe` avant tout essai. Si la recette échoue, couper les options de fournisseur et revenir au dernier déploiement testé de ce service. Aucun accès au serveur naturel.
+
+1. Coller la clé de recette dans le champ protégé. Elle reste dans la page jusqu’à la déconnexion. Les détenteurs de cette clé partagent le même historique. Utiliser un espace et une clé par testeur indépendant. Se limiter aux exemples fictifs. L’historique SQLite hébergé est temporaire, celui du lanceur local se rouvre avec son dossier.
+2. Écrire « zibou désigne un jeu », ouvrir **M’apprendre** et confirmer. Demander « Que signifie zibou ? » puis corriger via **Mémoire**. Recharger et vérifier la nouvelle valeur et l’ancien échange. Une transcription complète permet aussi de revoir une leçon et de la confirmer sans la redicter. La réponse locale utilise les définitions, les silhouettes et les souvenirs du dialogue. Elle ne fournit pas une conversation générale.
+3. Dans **Caméra**, viser un objet contrasté sur fond uni, lui donner le même nom et confirmer. Tester le rappel du contour et demander par écrit « Que t’ai-je montré ? ». Une erreur ou une ambiguïté doit rester visible. Cette reconnaissance se limite aux silhouettes.
+4. Si les appels sont autorisés, définir sur le service de test une clé dédiée `CHAPPIE_RECIPE_GEMINI_TEST_KEY`. Pour le texte, renseigner `CHAPPIE_RECIPE_TEXT_MODEL` et cocher l’assistance pour un message. Pour plusieurs tours à la suite, sélectionner `CHAPPIE_RECIPE_ENABLE_LIVE=conversation`, `CHAPPIE_RECIPE_LIVE_MODEL` et `CHAPPIE_RECIPE_LIVE_LIMIT` entre 2 et 5. Le lanceur PC accepte `--live-model MODELE --conversation --live-turns 2`. Le mode historique `one-turn` reste distinct. Les limites texte (`CHAPPIE_RECIPE_TEXT_LIMIT`) et voix sont de 1 par défaut, au maximum 5 chacune par processus, réinitialisées au redémarrage. Elles ne plafonnent pas la facture du compte.
+5. Avec des écouteurs, consentir dans **Voix**, attendre « Je t’écoute », parler moins de six secondes. Vérifier la restitution du mot corrigé puis, caméra active, joindre volontairement une photo d’objet au prochain tour. Seuls les choix explicites envoient le message ou le son, jusqu’à douze définitions et douze noms d’objets, huit messages récents et éventuellement la photo au fournisseur. Aucun profil de comparaison n’est joint. La session alterne écoute et lecture, jusqu’à 150 s, 30 s d’attente entre tours. En quittant l’écran vérifier l’arrêt des captures. Les durées de programmation audio et de stockage sont consultables sous **Voix**. Chronométrer séparément la sortie réellement audible et noter toute coupure.
+6. Pour l’essai facultatif de comparaison individuelle, activer `CHAPPIE_RECIPE_ENABLE_IDENTITY=consented` ou `--identity` en local. Obtenir les accords réels du volontaire et du superviseur avant **chaque** prise. La double déclaration à l’écran ne vérifie pas l’identité des signataires. Cadrer un seul visage éclairé ou répéter la même phrase. Comparer à nouveau, puis avec un autre volontaire consentant, noter les erreurs et révoquer chaque modalité. La comparaison expérimentale de similarité ne prouve aucune identité et ne protège pas contre un enregistrement. L’image grise ou les échantillons audio sont traités sur le serveur de test, sans sauvegarde. Les empreintes restent en mémoire vive pendant dix minutes maximum, liées à un identifiant aléatoire détenu dans l’onglet. Révoquer avant de fermer la page. Si la connexion est coupée, l’expiration serveur reste active.
+
+### Vérification hors ligne
+
+Depuis `backend`, installer les dépendances de recette, pytest, httpx 0.28.1 et Playwright avec Chromium ou Chrome. Lancer `python -m pytest -q tests/test_accelerated*.py` puis `python scripts/verify_accelerated_browser.py`. Le navigateur utilise la boucle locale, une caméra et un micro synthétiques et un fournisseur simulé. Le test du SDK remplace uniquement son transport. Aucun de ces parcours ne valide la voix Gemini réelle, les performances sur téléphone ou la fiabilité biométrique.

@@ -1,0 +1,160 @@
+"""Opt-in, short-lived one-to-one similarity trials. Never an authentication factor."""
+
+import hashlib
+import threading
+
+from fastapi import Header, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
+
+
+def _face_patch(image):
+    import cv2
+
+    detector = cv2.CascadeClassifier(
+        cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+    )
+    faces = detector.detectMultiScale(image, 1.1, 5, minSize=(72, 72))
+    if len(faces) != 1:
+        raise ValueError("One face required")
+    x, y, w, h = faces[0]
+    return image[y : y + h, x : x + w]
+
+
+def _face(raw):
+    import cv2
+    import numpy as np
+
+    if len(raw) != 240 * 240:
+        raise ValueError("Invalid frame")
+    patch = _face_patch(np.frombuffer(raw, np.uint8).reshape((240, 240)))
+    if patch.std() < 15:
+        raise ValueError("Poor contrast")
+    small = cv2.resize(cv2.equalizeHist(patch), (32, 32), interpolation=cv2.INTER_AREA)
+    # Low spatial frequencies of the detected face, excluding illumination.
+    return cv2.dct(small.astype(np.float32))[:12, :12].ravel()[1:]
+
+
+def _voice(raw):
+    import numpy as np
+
+    if not 48000 <= len(raw) <= 96000 or len(raw) % 2:
+        raise ValueError("Invalid sample")
+    signal = np.frombuffer(raw, "<i2").astype(float) / 32768
+    frames = np.lib.stride_tricks.sliding_window_view(signal, 400)[::160]
+    frames = frames[frames.std(axis=1) > 0.008]
+    if len(frames) < 70:
+        raise ValueError("Too little speech")
+    power = abs(np.fft.rfft(frames * np.hanning(400), 512)) ** 2
+    hz = np.geomspace(780, 8300, 28) - 700
+    bins = np.fft.rfftfreq(512, 1 / 16000)
+    slopes = bins[None, :] - hz[:, None]
+    filters = np.maximum(
+        0,
+        np.minimum(
+            slopes[:-2] / np.diff(hz)[:-1, None], -slopes[2:] / np.diff(hz)[1:, None]
+        ),
+    )
+    logmel = np.log(1e-6 + power @ filters.T)
+    cosine = np.cos(np.pi * (np.arange(26)[:, None] + 0.5) * np.arange(2, 15) / 26)
+    features = logmel @ cosine
+    return np.concatenate([part.mean(axis=0) for part in np.array_split(features, 4)])
+
+
+class Profiles:
+    """One instance per workspace. Revocation invalidates late uploads for the same handle."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.entries = {}
+
+    def erase(self, key):
+        with self.lock:
+            old = self.entries.pop(key, None)
+            if old is not None:
+                old.fill(0)
+
+    def apply(self, key, mode, action, raw):
+        import numpy as np
+
+        sample = _face(raw) if mode == "face" else _voice(raw)
+        norm = np.linalg.norm(sample)
+        if norm < 1e-5:
+            raise ValueError("Insufficient signal")
+        sample /= norm
+        with self.lock:
+            if action == "enroll":
+                if key not in self.entries or self.entries[key] is not None:
+                    raise ValueError("Expired or already enrolled")
+                self.entries[key] = sample
+                return "enrolled"
+            reference = self.entries.get(key)
+            if reference is None:
+                return "unknown"
+            score = np.dot(reference, sample)
+            return (
+                "similar" if score >= (0.94 if mode == "face" else 0.96) else "unknown"
+            )
+
+    def reserve(self, key):
+        with self.lock:
+            if len(self.entries) >= 8 or key in self.entries:
+                raise ValueError("Busy")
+            self.entries[key] = None
+            timer = threading.Timer(600, self.erase, args=(key,))
+            timer.daemon = True
+            timer.start()
+
+
+def register_identity(app, authorize):
+    import secrets
+
+    profiles = Profiles()
+
+    @app.post("/recipe/identity/{mode}/{action}")
+    async def compare(
+        mode: str,
+        action: str,
+        request: Request,
+        authorization: str = Header(default=""),
+        x_profile: str = Header(default=""),
+        x_participant: str = Header(default=""),
+        x_supervisor: str = Header(default=""),
+    ):
+        authorize(authorization)
+        if mode not in ("face", "voice") or action not in (
+            "reserve",
+            "enroll",
+            "verify",
+            "revoke",
+        ):
+            raise HTTPException(404)
+        if action != "revoke" and (x_participant != "yes" or x_supervisor != "yes"):
+            raise HTTPException(403)
+        if action == "reserve":
+            x_profile = secrets.token_urlsafe(32)
+        if len(x_profile) != 43:
+            raise HTTPException(422)
+        key = (mode, hashlib.sha256(x_profile.encode()).digest())
+        if action == "revoke":
+            profiles.erase(key)
+            return {"result": "revoked"}
+        if action == "reserve":
+            try:
+                profiles.reserve(key)
+            except ValueError:
+                raise HTTPException(429) from None
+            return {"profile": x_profile}
+        if request.headers.get("content-type") != "application/octet-stream":
+            raise HTTPException(415)
+        raw = bytearray()
+        async for part in request.stream():
+            if len(raw) + len(part) > 96000:
+                raise HTTPException(413)
+            raw.extend(part)
+        try:
+            result = await run_in_threadpool(profiles.apply, key, mode, action, raw)
+            return {"result": result}
+        except ValueError:
+            raise HTTPException(422, "Capture inutilisable ou profil expiré") from None
+        finally:
+            raw[:] = bytes(len(raw))

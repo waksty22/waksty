@@ -1108,10 +1108,14 @@
         "baseline": 11,
         "total": 13,
         "remaining": [
-          "Chronométrer les recherches rares et fréquentes sur Turso isolé",
           "Confirmer un rappel vocal à plusieurs jours d’intervalle"
         ],
-        "extra": []
+        "extra": [
+          {
+            "objective": "B3",
+            "result": "[#636, 7252af00](https://github.com/waksty22/waksty/actions/runs/50083531407/job/154410361871), Turso isolé, 2 048 épisodes, 20 recherches par terme. P50 et p95 en ms de 839,05 et 976,98 pour astrolabe, 844,49 et 956,02 pour atelier. Quatre requêtes SQL au maximum."
+          }
+        ]
       },
       {
         "title": "4 Stockage",

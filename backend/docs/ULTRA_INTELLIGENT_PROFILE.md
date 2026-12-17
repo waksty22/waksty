@@ -14,4 +14,4 @@ Un enseignement explicite confirmé peut suffire à acquérir une définition. U
 6. Comparer les modes naturel et accéléré, vérifier absence de modification de la mémoire naturelle et absence de fuite des réponses fournisseur vers les acquis.
 7. Mesurer les délais par phase, sans appels payants automatisés.
 
-Ce document ne constitue pas une implémentation ni une validation. Le mode accéléré ne doit être activable que dans une instance isolée dont les protections ont été testées.
+Le [parcours de recette isolé](ACCELERATED_VALIDATION.md#conversation-sur-android-et-pc) précise les fonctions accessibles et les essais à réaliser. Le mode naturel et les données de production restent séparés.

@@ -3,6 +3,9 @@ on:
   push:
     branches:
       - work/accelerated-validation-diagnostics
+  pull_request:
+    branches:
+      - work/accelerated-validation-diagnostics
 permissions:
   contents: read
 jobs:

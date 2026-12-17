@@ -72,3 +72,27 @@ Le bouton « Lire le résultat à voix haute » utilise uniquement une voix fran
 Dans un navigateur compatible, « Dicter une question » demande exclusivement le français traité sur l’appareil. Si le navigateur propose un pack à installer, l’installation exige le bouton dédié et n’active pas le micro. Après dictée, vérifie le texte puis clique sur Envoyer : la dictée n’envoie rien seule et ne peut pas confirmer un enseignement. Cette intégration ne fournit ni Gemini Live, ni identification du locuteur. Le texte reste disponible sans dictée.
 
 Après un enseignement visuel, « Tu connais la chaise ? » rappelle l’annotation confirmée de la mémoire isolée. Cela ne veut pas dire que Chappie reconnaît une nouvelle image de chaise sans avoir vérifié son contour.
+
+
+## Gemini Live isolé, facultatif
+
+Le chat écrit n'utilise pas Gemini et reste indépendant. Pour activer un
+essai vocal sur PC, installer en plus `google-genai`, puis sélectionner
+un modèle Live compatible avec la clé dédiée à la recette :
+
+```sh
+python backend/scripts/run_accelerated_browser_recipe.py ../chappie-recette-privee --live-model MODELE_LIVE --live-turns 1
+```
+
+Saisir séparément le jeton local et la clé Gemini dédiée à la recette.
+La clé n'est pas envoyée au navigateur. Enregistrer une phrase, confirmer
+l'envoi de son audio et d'un court extrait des acquis de la recette à
+Gemini, puis appuyer sur « Envoyer à Gemini Live ». Le tour est limité à
+six secondes d'entrée, dix-huit secondes de traitement et douze secondes
+de son reçu ; par défaut un seul appel peut commencer par lancement du
+serveur. Il ne s'agit pas d'une estimation du coût fournisseur. Une
+tentative refusée par le fournisseur compte comme un tour ; pas de
+réessai automatique. La réponse ne crée aucun acquis et le serveur ne
+conserve ni l'audio ni une transcription. Le test ne transmet aucune image.
+Ce parcours utilise Gemini Live par tours courts, pas un flux vocal
+continu. Voir le [guide Gemini Live](https://aistudio.google.com/docs/live-api/capabilities).

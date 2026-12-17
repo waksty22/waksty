@@ -178,3 +178,85 @@ def test_visual_recipes_roundtrip_and_abstention(tmp_path):
         other = {**headers, "Authorization": "Bearer " + independent["CHAPPIE_API_TOKEN"]}
         assert c.post(endpoint+"recall"+args, headers=other, content=pixels(shape)).json()["candidate"] is None
         assert other_db.read_bytes() == independent_before
+
+
+def test_live_never_calls_unless_enabled_confirmed_and_within_limit(tmp_path):
+    import io
+    import wave
+    workspace = tmp_path / "live"
+    database = initialize_workspace(workspace)
+    before = database.read_bytes()
+    env = build_environment(workspace, {})
+    env["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"
+    auth = {"Authorization": "Bearer " + env["CHAPPIE_API_TOKEN"]}
+    mime = {**auth, "Content-Type": "application/octet-stream"}
+    confirmed = {**mime, "X-Recipe-Live": "confirmed"}
+    audio = bytes(3200)
+    calls = []
+
+    async def fake_turn(pcm, context):
+        calls.append((pcm, context["profile"]))
+        return bytes(4800)
+
+    chat_payload = {"message": "bonjour"}
+    with TestClient(create_recipe_app(env, lambda text, context: "écrit")) as c:
+        assert c.get("/recipe/live/status", headers=auth).json() == {"enabled": False, "remaining": 0}
+        assert c.post("/recipe/live/turn", headers=confirmed, content=audio).status_code == 503
+        assert c.post("/recipe/chat", headers=auth, json=chat_payload).json()["reply"] == "écrit"
+
+    with TestClient(create_recipe_app(env, lambda text, context: "écrit", live_turn=fake_turn)) as c:
+        assert c.post("/recipe/live/turn", content=audio).status_code == 401
+        assert c.post("/recipe/live/turn", headers=mime, content=audio).status_code == 403
+        assert c.post("/recipe/live/turn", headers=confirmed, content=bytes(192001)).status_code == 413
+        assert c.post("/recipe/live/turn", headers=confirmed, content=b"").status_code == 422
+        assert calls == []
+        assert c.get("/recipe/live/worklet.js").status_code == 200
+        response = c.post("/recipe/live/turn", headers=confirmed, content=audio)
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "no-store"
+        with wave.open(io.BytesIO(response.content), "rb") as wav:
+            assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (24000, 1, 2)
+        assert calls == [(audio, "ultra_intelligent_recipe")]
+        assert c.post("/recipe/live/turn", headers=confirmed, content=audio).status_code == 429
+        assert len(calls) == 1
+        assert c.post("/recipe/chat", headers=auth, json=chat_payload).json()["reply"] == "écrit"
+    assert database.read_bytes() == before
+
+
+def test_live_provider_error_does_not_break_text_or_echo_secrets(tmp_path):
+    workspace = tmp_path / "offline"
+    initialize_workspace(workspace)
+    env = build_environment(workspace, {})
+    env["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"
+    auth = {"Authorization": "Bearer " + env["CHAPPIE_API_TOKEN"]}
+
+    async def failing(pcm, context):
+        raise RuntimeError("private-provider-details")
+
+    with TestClient(create_recipe_app(env, lambda text, context: "écrit", live_turn=failing)) as c:
+        headers = {**auth, "X-Recipe-Live": "confirmed", "Content-Type": "application/octet-stream"}
+        response = c.post("/recipe/live/turn", headers=headers, content=bytes(3200))
+        assert response.status_code == 502 and "private-provider-details" not in response.text
+        assert c.post("/recipe/live/turn", headers=headers, content=bytes(3200)).status_code == 429
+        assert c.post("/recipe/chat", headers=auth, json={"message": "bonjour"}).json()["reply"] == "écrit"
+
+
+def test_sdk_exchange_sends_pcm_and_ends_the_turn_without_network():
+    import asyncio
+    from types import SimpleNamespace
+    from accelerated_live_turn import collect_live_pcm
+    sent = []
+
+    class Session:
+        async def send_realtime_input(self, **args):
+            sent.append(args)
+
+        async def receive(self):
+            yield SimpleNamespace(data=b"ab", server_content=None)
+            yield SimpleNamespace(data=b"cd", server_content=SimpleNamespace(
+                interrupted=False, turn_complete=True))
+
+    types = SimpleNamespace(Blob=lambda **kwargs: kwargs)
+    assert asyncio.run(collect_live_pcm(Session(), types, b"xyz")) == b"abcd"
+    assert sent == [{"audio": {"data": b"xyz", "mime_type": "audio/pcm;rate=16000"}},
+                    {"audio_stream_end": True}]

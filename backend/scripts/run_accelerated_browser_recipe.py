@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from accelerated_recipe_api import create_recipe_app
 from accelerated_recipe_environment import build_environment
+from accelerated_live_turn import make_gemini_live_turn
 
 
 def offline_assistant(message, context):
@@ -32,11 +33,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--live-model", help="Opt in to Gemini Live with a test-only API key")
+    parser.add_argument("--live-turns", type=int, choices=range(1, 6), default=1)
     args = parser.parse_args()
     env = build_environment(args.workspace, {})
     env["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"
     env["CHAPPIE_API_TOKEN"] = getpass("Jeton privé propre à cette recette (32 caractères minimum) : ").strip()
-    app = create_recipe_app(env, offline_assistant)
+    live = None
+    if args.live_model:
+        try:
+            from google import genai  # Verify optional SDK is installed before prompting for its key.
+        except ImportError:
+            parser.error("Gemini Live requires the optional google-genai package")
+        key = getpass("Clé Gemini dédiée aux essais Live (ne pas utiliser un secret de production) : ").strip()
+        live = make_gemini_live_turn(key, args.live_model)
+    app = create_recipe_app(env, offline_assistant, live_turn=live, live_turn_limit=args.live_turns)
     print(f"Ouvre http://127.0.0.1:{args.port}/recipe sur ce PC.")
     uvicorn.run(app, host="127.0.0.1", port=args.port)
 

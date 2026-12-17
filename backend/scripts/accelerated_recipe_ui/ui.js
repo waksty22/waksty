@@ -349,3 +349,180 @@ speechStart.addEventListener("click", async () => {
     speechStatus.textContent = "Impossible de démarrer la dictée locale. Tu peux écrire.";
   }
 });
+
+const liveRecord = field("live-record");
+const liveStop = field("live-stop");
+const liveCancel = field("live-cancel");
+const liveSend = field("live-send");
+const liveConsent = field("live-consent");
+const livePlayer = field("live-player");
+const liveStatus = field("live-status");
+let liveVersion = 0;
+let liveAudio = null;
+let liveStream = null;
+let liveWorklet = null;
+let liveTimer = null;
+let livePCM = null;
+let liveRequest = null;
+let liveAudioURL = null;
+
+function releaseLiveCapture() {
+  clearTimeout(liveTimer);
+  liveTimer = null;
+  if (liveWorklet) {
+    liveWorklet.port.onmessage = null;
+    liveWorklet.disconnect();
+  }
+  if (liveStream) liveStream.getTracks().forEach((track) => track.stop());
+  if (liveAudio) void liveAudio.close().catch(() => {});
+  liveWorklet = liveStream = liveAudio = null;
+  liveStop.disabled = true;
+}
+
+function clearLiveResponse() {
+  livePlayer.pause();
+  livePlayer.removeAttribute("src");
+  livePlayer.hidden = true;
+  if (liveAudioURL) URL.revokeObjectURL(liveAudioURL);
+  liveAudioURL = null;
+}
+function resetLive(message = "") {
+  liveVersion += 1;
+  releaseLiveCapture();
+  liveRequest?.abort();
+  liveRequest = livePCM = null;
+  clearLiveResponse();
+  liveRecord.disabled = false;
+  liveCancel.disabled = true;
+  liveSend.disabled = true;
+  liveConsent.checked = false;
+  if (message) liveStatus.textContent = message;
+}
+liveCancel.addEventListener("click", () => resetLive("Vocal annulé. Le chat écrit reste disponible."));
+window.addEventListener("pagehide", () => resetLive());
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && !liveCancel.disabled) {
+    resetLive("Vocal arrêté en quittant l’écran.");
+  }
+});
+
+function downsamplePCM(samples, rate) {
+  const size = Math.min(96000, Math.floor(samples.length * 16000 / rate));
+  const result = new DataView(new ArrayBuffer(size * 2));
+  for (let i = 0; i < size; i += 1) {
+    const first = Math.floor(i * rate / 16000);
+    const last = Math.min(samples.length, Math.max(first + 1, Math.floor((i + 1) * rate / 16000)));
+    let level = 0;
+    for (let j = first; j < last; j += 1) level += samples[j];
+    level = Math.max(-1, Math.min(1, level / (last - first)));
+    result.setInt16(i * 2, Math.round(level * (level < 0 ? 32768 : 32767)), true);
+  }
+  return result.buffer;
+}
+
+liveRecord.addEventListener("click", async () => {
+  const token = field("token").value.trim();
+  if (!token || !window.AudioContext || !window.AudioWorkletNode || !navigator.mediaDevices?.getUserMedia) {
+    liveStatus.textContent = "Jeton ou capture audio locale indisponible. Le chat écrit reste disponible.";
+    return;
+  }
+  resetLive();
+  stopSpeech();
+  clearDictation();
+  const version = liveVersion;
+  liveRecord.disabled = true;
+  liveCancel.disabled = false;
+  try {
+    const status = await fetch("/recipe/live/status", {
+      credentials: "omit", cache: "no-store", headers: {"Authorization": "Bearer " + token},
+    });
+    if (version !== liveVersion) return;
+    if (!status.ok) throw new Error("Status rejected");
+    const config = await status.json();
+    if (version !== liveVersion) return;
+    if (!config.enabled || config.remaining < 1) {
+      resetLive("Gemini Live n’est pas activé ou le plafond est atteint. Aucun micro activé.");
+      return;
+    }
+    const mic = await navigator.mediaDevices.getUserMedia({video: false, audio: {channelCount: 1}});
+    if (version !== liveVersion) {
+      mic.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    liveStream = mic;
+    liveTimer = setTimeout(() => {
+      if (version === liveVersion) resetLive("Le micro n’a pas démarré. Aucune phrase n’a été envoyée.");
+    }, 8000);
+    const audio = new AudioContext();
+    liveAudio = audio;
+    await audio.audioWorklet.addModule("/recipe/live/worklet.js");
+    if (version !== liveVersion) return;
+    const worklet = new AudioWorkletNode(audio, "recipe-capture", {channelCount: 1});
+    liveWorklet = worklet;
+    worklet.port.onmessage = ({data}) => {
+      if (version !== liveVersion) return;
+      livePCM = downsamplePCM(data.captured, data.rate);
+      releaseLiveCapture();
+      if (livePCM.byteLength < 3200) {
+        resetLive("Phrase trop courte. Rien n’a été envoyé.");
+        return;
+      }
+      liveSend.disabled = false;
+      liveStatus.textContent = "Phrase prête. Confirme puis envoie-la, ou annule.";
+    };
+    audio.createMediaStreamSource(mic).connect(worklet);
+    worklet.connect(audio.destination); // The worklet outputs silence, not microphone monitoring.
+    await audio.resume();
+    if (version !== liveVersion || !liveWorklet) return;
+    clearTimeout(liveTimer);
+    liveStop.disabled = false;
+    liveStatus.textContent = "Enregistrement local en cours…";
+    liveTimer = setTimeout(() => liveWorklet?.port.postMessage("stop"), 6000);
+  } catch {
+    if (version === liveVersion) resetLive("Micro ou Gemini Live indisponible. Le chat écrit reste disponible.");
+  }
+});
+liveStop.addEventListener("click", () => liveWorklet?.port.postMessage("stop"));
+liveSend.addEventListener("click", async () => {
+  if (!livePCM || !liveConsent.checked) {
+    liveStatus.textContent = "Confirme d’abord cet envoi vocal à Gemini.";
+    return;
+  }
+  const token = field("token").value.trim();
+  if (!token) {
+    liveStatus.textContent = "Saisis le jeton de recette avant l’envoi.";
+    return;
+  }
+  const controller = new AbortController();
+  liveRequest = controller;
+  const version = liveVersion;
+  const audio = livePCM;
+  livePCM = null;
+  liveSend.disabled = true;
+  liveConsent.checked = false;
+  liveStatus.textContent = "Gemini Live prépare sa réponse…";
+  try {
+    const response = await fetch("/recipe/live/turn", {
+      method: "POST", cache: "no-store", credentials: "omit", signal: controller.signal,
+      headers: {"Authorization": "Bearer " + token, "Content-Type": "application/octet-stream",
+                "X-Recipe-Live": "confirmed"},
+      body: audio,
+    });
+    if (!response.ok) throw new Error("Live unavailable");
+    const blob = await response.blob();
+    if (version !== liveVersion) return;
+    clearLiveResponse();
+    liveAudioURL = URL.createObjectURL(blob);
+    livePlayer.src = liveAudioURL;
+    livePlayer.hidden = false;
+    liveStatus.textContent = "Réponse prête. Appuie sur Lecture pour l’écouter.";
+  } catch {
+    if (version === liveVersion) liveStatus.textContent = "Pas de réponse vocale. Le chat écrit reste disponible.";
+  } finally {
+    if (version === liveVersion) {
+      liveRequest = null;
+      liveRecord.disabled = false;
+      liveCancel.disabled = true;
+    }
+  }
+});

@@ -4,7 +4,7 @@
 <title>Chappie · recette isolée</title>
 <main>
 <h1>Chappie · recette isolée</h1>
-<p>Recette isolée. La dictée facultative reste locale ; aucun appel Gemini. La mémoire naturelle n'est pas utilisée.</p>
+<p>Recette isolée. La dictée écrite reste locale. Gemini Live est une option séparée. La mémoire naturelle n'est pas utilisée.</p>
 <form id="turn" autocomplete="off">
 <p><label>Jeton de cette recette <input id="token" type="password" required autocomplete="off"></label></p>
 <p><label>Mot ou question à rappeler <input id="message" maxlength="1000"></label></p>
@@ -39,5 +39,16 @@
 <p id="camera-result" role="status" aria-live="polite"></p>
 <p><button id="camera-read" type="button" disabled>Lire le résultat à voix haute</button></p>
 <p id="camera-voice-status" role="status"></p>
+</section>
+<section aria-labelledby="live-title">
+<h2 id="live-title">Gemini Live · un échange à la fois</h2>
+<p>Enregistre une phrase de six secondes maximum. Rien n’est envoyé automatiquement.</p>
+<p><button id="live-record" type="button">Enregistrer une phrase</button>
+<button id="live-stop" type="button" disabled>Finir l’enregistrement</button>
+<button id="live-cancel" type="button" disabled>Annuler le vocal</button></p>
+<p><label><input id="live-consent" type="checkbox"> Envoyer cette phrase et un extrait de mes acquis de test à Gemini. Cet appel peut utiliser des crédits.</label></p>
+<p><button id="live-send" type="button" disabled>Envoyer à Gemini Live</button></p>
+<audio id="live-player" controls hidden aria-label="Réponse Gemini Live"></audio>
+<p id="live-status" role="status" aria-live="polite"></p>
 </section>
 </main><script src="/recipe/ui.js" defer></script></html>

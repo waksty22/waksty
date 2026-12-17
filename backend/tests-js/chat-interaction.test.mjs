@@ -129,3 +129,20 @@ test('dictation respects new typing and cannot cross a credential change', () =>
     assert.equal(nodes.msg.value, '');
     assert.ok(mics.every(mic => mic.stopped));
 });
+
+test('keyboard send keeps a retry target without stealing focus on a late failure', async () => {
+    const { win, nodes, calls } = page();
+    nodes.msg.value = 'brouillon';
+    win.document.activeElement = nodes.sendBtn;
+    nodes.msg.focus = () => { win.document.activeElement = nodes.msg; };
+    const pending = win.sendMessage();
+    assert.equal(win.document.activeElement, nodes.msg);
+    assert.equal(nodes.sendBtn.disabled, true);
+    win.document.activeElement = nodes.token;
+    calls[0].resolve({detail: 'indisponible'});
+    await pending;
+    assert.equal(win.document.activeElement, nodes.token);
+    assert.equal(nodes.msg.value, 'brouillon');
+    assert.match(nodes.out.textContent, /indisponible/);
+    assert.equal(nodes.sendBtn.disabled, false);
+});

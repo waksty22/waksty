@@ -1,0 +1,7 @@
+# Lightweight Python 3.11 offline acceptance on SQLite. No production changes.
+fastapi==0.168.1
+pydantic==2.14.4
+cryptography==51.0.1
+python-dotenv==1.2.4
+httpx==0.29.0
+websockets==15.0.1

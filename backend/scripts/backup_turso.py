@@ -125,7 +125,7 @@ def create_backup_archive(
     }
 
 
-def main() -> int:
+def _run_backup() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", default="backup-output")
     args = parser.parse_args()
@@ -180,6 +180,40 @@ def main() -> int:
                 client.close()
             except Exception:
                 pass
+
+
+def _notify_backup_failure(endpoint: str, code: int) -> bool:
+    """One optional HTTPS POST, without redirects, cookies or database context."""
+    from http.client import HTTPSConnection
+    from urllib.parse import urlsplit
+
+    try:
+        url = urlsplit(endpoint)
+        if (url.scheme != "https" or not url.hostname or url.username is not None
+                or url.fragment or any(ord(char) < 33 for char in endpoint)):
+            return False
+        path = (url.path or "/") + ("?" + url.query if url.query else "")
+        data = {"event": "backup_failed", "reason": "configuration" if code == 2 else "export"}
+        connection = HTTPSConnection(url.hostname, port=url.port, timeout=3)
+        try:
+            connection.request("POST", path, json.dumps(data).encode(), {"Content-Type": "application/json"})
+            with connection.getresponse() as response:
+                return 200 <= response.status < 300
+        finally:
+            connection.close()
+    except Exception:
+        # Even an invalid endpoint may contain private routing tokens.
+        return False
+
+
+def main() -> int:
+    code = _run_backup()
+    endpoint = os.getenv("CHAPPIE_BACKUP_ALERT_URL", "")
+    if code and endpoint:
+        # _run_backup has already attempted rollback and released its connection.
+        accepted = _notify_backup_failure(endpoint, code)
+        print("Backup alert accepted." if accepted else "Backup alert delivery failed.", file=sys.stderr)
+    return code
 
 
 if __name__ == "__main__":

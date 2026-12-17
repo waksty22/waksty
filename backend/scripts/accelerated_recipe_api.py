@@ -1,12 +1,16 @@
 """Separate recipe API factory; no production server or provider imports."""
 import asyncio
 import secrets
+from threading import Lock
+from uuid import UUID
+import accelerated_brain as brain
+from accelerated_stream import register_stream
 from pathlib import Path
 from typing import Callable
 from urllib.parse import unquote
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from starlette.concurrency import run_in_threadpool
 from accelerated_runtime_guard import validate_runtime_environment
 from accelerated_dialogue import respond
@@ -17,17 +21,28 @@ from accelerated_visual_recipe import UnusableSilhouette, recall_visual, silhoue
 class Lesson(BaseModel):
     word: str = Field(min_length=1, max_length=100)
     meaning: str = Field(min_length=1, max_length=500)
-    confirmed: bool = False
+    confirmed: StrictBool = False
 
 class Turn(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
     lesson: Lesson | None = None
+    request_id: UUID | None = None
+    previous: str | None = Field(default=None, max_length=500)
+    use_assistance: StrictBool = False
 
-def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int = 1) -> FastAPI:
-    if live_turn is not None and not 1 <= live_turn_limit <= 5:
+def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int = 1, stream=None, text_provider=None, text_limit=1, identity=False) -> FastAPI:
+    if not 1 <= live_turn_limit <= 5 or not 1 <= text_limit <= 5:
         raise ValueError('Live limit must be between 1 and 5 turns')
     live_lock = asyncio.Lock()
-    live_remaining = live_turn_limit if live_turn is not None else 0
+    live_remaining = live_turn_limit if live_turn or stream else 0
+    text_calls = set()
+    text_lock = Lock()
+
+    def spend():
+        nonlocal live_remaining
+        if live_remaining <= 0:
+            raise ValueError("No remaining turn")
+        live_remaining -= 1
     workspace = validate_runtime_environment(env)
     token = env.get("CHAPPIE_API_TOKEN", "")
     if len(token) < 32:
@@ -37,12 +52,37 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
     assets = Path(__file__).with_name("accelerated_recipe_ui")
     page_headers = {
         "Cache-Control": "no-store",
-        "Content-Security-Policy": "default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+        "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'self'; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer",
         "Permissions-Policy": "camera=(self), microphone=(self), on-device-speech-recognition=(self), geolocation=()",
     }
 
+    register_stream(app, workspace, token, stream, live_lock, lambda: live_remaining, spend)
+
+    @app.middleware("http")
+    async def private_responses(request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/recipe/style.css")
+    def style():
+        return FileResponse(assets / "style.css", media_type="text/css", headers=page_headers)
+
+    @app.get("/recipe/avatar.png")
+    def avatar():
+        return FileResponse(assets.parents[1] / "static" / "chappie-hero.png", headers=page_headers)
+
+    @app.get("/recipe/stream.js")
+    def stream_js():
+        return FileResponse(assets / "stream.js", media_type="text/javascript", headers=page_headers)
+
+    @app.get("/recipe/live-audio-vad.js")
+    def activity():
+        return FileResponse(assets.parents[1] / "static/js/live-audio-vad.js", media_type="text/javascript", headers=page_headers)
+
+    @app.get("/")
     @app.get("/recipe")
     def recipe_page():
         return FileResponse(assets / "index.html", media_type="text/html", headers=page_headers)
@@ -54,6 +94,10 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
     def require_recipe_token(authorization: str) -> None:
         if not secrets.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
             raise HTTPException(status_code=401, detail="Recipe authentication required")
+
+    if identity:
+        from accelerated_identity import register_identity
+        register_identity(app, require_recipe_token)
 
     @app.post("/recipe/camera/check")
     async def check_frame(request: Request, width: int = Query(ge=1, le=320),
@@ -157,7 +201,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
         async with live_lock:
             if live_remaining <= 0:
                 raise HTTPException(status_code=429, detail="Local Live turn cap reached")
-            live_remaining -= 1
+            spend()
             async def answer():
                 context = await run_in_threadpool(personal_context, workspace)
                 return wav_bytes(await live_turn(bytes(raw), context))
@@ -182,6 +226,19 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
                 disconnected.cancel()
                 await asyncio.gather(task, disconnected, return_exceptions=True)
 
+    @app.get("/recipe/history")
+    def load(authorization: str = Header(default=""), before: int | None = Query(None, ge=1, le=2**63-1)):
+        require_recipe_token(authorization)
+        return {"messages": brain.history(workspace, before),
+                "identity":identity, "continuous": bool(stream), "live_remaining":live_remaining,
+                "one_turn": bool(live_turn), "assisted_remaining":text_limit-len(text_calls) if text_provider else 0}
+
+    @app.get("/recipe/knowledge")
+    def knowledge(authorization: str = Header(default=""), query: str = Query("",max_length=100)):
+        require_recipe_token(authorization)
+        ctx = brain.context(workspace, query)
+        return {"definitions":ctx["personal_definitions"], "objects":ctx["personal_visual_labels"]}
+
     @app.post("/recipe/chat")
     def chat(turn: Turn, authorization: str = Header(default="")):
         require_recipe_token(authorization)
@@ -189,7 +246,28 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             raise HTTPException(status_code=422, detail="Explicit lesson confirmation required")
         lesson = (turn.lesson.word, turn.lesson.meaning) if turn.lesson else None
         try:
-            return respond(workspace, turn.message, assistant, lesson=lesson)
+            if turn.previous is not None and not lesson:
+                raise ValueError("Correction requires confirmation")
+            if turn.request_id is None:
+                if turn.previous is not None or turn.use_assistance:
+                    raise ValueError("Missing id")
+                return respond(workspace, turn.message, assistant, lesson=lesson)
+            key = str(turn.request_id)
+
+            def assist(message, ctx):
+                with text_lock:
+                    if not text_provider or len(text_calls) >= text_limit or key in text_calls:
+                        raise HTTPException(429, "Assistance indisponible")
+                    text_calls.add(key)
+                try:
+                    return text_provider(message, ctx)
+                except Exception:
+                    raise HTTPException(502, "Assistance indisponible") from None
+
+            return brain.converse(workspace, key, turn.message, lesson=lesson, previous=turn.previous,
+                                  assistant=assist if turn.use_assistance and not lesson else None)
+        except brain.Conflict:
+            raise HTTPException(409, "Relire la mémoire avant de corriger") from None
         except ValueError:
             raise HTTPException(status_code=422, detail="Invalid recipe turn") from None
     return app

@@ -1,0 +1,328 @@
+"""One private workspace per recipe owner. No production bootstrap or network."""
+
+import hashlib
+import json
+import re
+import sqlite3
+from contextlib import closing, contextmanager
+
+from accelerated_confirmed_teaching import teach_in_transaction
+from accelerated_recipe_environment import build_environment
+
+from cognition.shared_brain import get_shared_brain_snapshot
+from learning.language import (
+    correct_word_definition,
+    init_language_tables,
+    normalize_word,
+    utc_now,
+)
+from learning.sensory import init_sensory_tables, record_observation
+from memory.autobiographical import (
+    init_autobiographical_tables,
+    sync_autobiographical_events,
+)
+from world.world_model import init_world_tables
+
+OWNER = "creator"
+
+
+class Conflict(ValueError):
+    pass
+
+
+@contextmanager
+def database(workspace):
+    path = build_environment(workspace, {})["CHAPPIE_SQLITE_PATH"]
+    with closing(sqlite3.connect(path, timeout=4)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recipe_turns'"
+        ).fetchone():
+            init_language_tables(db)
+            init_sensory_tables(db)
+            init_world_tables(db)
+            db.execute("""CREATE TABLE IF NOT EXISTS conversations (
+                id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, role TEXT NOT NULL,
+                content TEXT NOT NULL, created_at TEXT NOT NULL)""")
+            init_autobiographical_tables(db)
+            db.execute("""CREATE TABLE IF NOT EXISTS recipe_turns (
+                request_id TEXT PRIMARY KEY, digest TEXT NOT NULL, channel TEXT NOT NULL,
+                first_id INTEGER NOT NULL REFERENCES conversations(id),
+                last_id INTEGER NOT NULL REFERENCES conversations(id),
+                learned INTEGER NOT NULL)""")
+            db.commit()
+        with db:
+            yield db
+
+
+def _history(db, before=None, limit=40):
+    rows = db.execute(
+        """SELECT c.id,c.role,c.content,c.created_at,t.channel
+         FROM conversations c JOIN recipe_turns t ON c.id IN (t.first_id,t.last_id)
+         WHERE c.user_id=? AND (? IS NULL OR c.id<?) ORDER BY c.id DESC LIMIT ?""",
+        (OWNER, before, before, limit),
+    ).fetchall()
+    return [dict(row) for row in reversed(rows)]
+
+
+def history(workspace, before=None):
+    with database(workspace) as db:
+        return _history(db, before)
+
+
+def _context(db, query):
+    snapshot = get_shared_brain_snapshot(db, OWNER, limit=12, query=query[:200])
+    # Include exact matches even when the owner has taught hundreds of words.
+    tokens = list(dict.fromkeys(re.findall(r"[\w-]+", query.casefold())))[:64]
+    placeholders = ",".join("?" for _ in tokens) or "NULL"
+    definitions = db.execute(
+        f"""SELECT word,meaning,updated_at,evidence
+        FROM personal_vocabulary WHERE user_id=? AND state='usable' AND meaning<>''
+        ORDER BY word IN ({placeholders}) DESC, updated_at DESC,id DESC LIMIT 48""",
+        (OWNER, *tokens),
+    ).fetchall()
+    visual = db.execute(
+        f"""SELECT DISTINCT v.word FROM personal_vocabulary v
+        JOIN word_visual_associations a ON a.user_id=v.user_id AND a.word=v.word
+        JOIN sensory_observations o ON o.observation_id=a.observation_id AND o.user_id=a.user_id
+        JOIN world_entities e ON e.id='object:' || v.word AND e.user_id=v.user_id
+        WHERE v.user_id=? AND v.state IN ('recognized','understood','usable')
+        AND e.entity_type='object' AND o.modality='vision'
+        AND o.source='recipe_supervised_visual_annotation' AND length(trim(a.evidence))>0
+        ORDER BY v.word IN ({placeholders}) DESC,v.updated_at DESC LIMIT 48""",
+        (OWNER, *tokens),
+    )
+    return {
+        "personal_definitions": [dict(row) for row in definitions],
+        "personal_visual_labels": [row[0] for row in visual],
+        "recent": _history(db, limit=12),
+        "episodes": snapshot["autobiographical_events"],
+    }
+
+
+def context(workspace, query=""):
+    with database(workspace) as db:
+        db.execute("BEGIN")
+        return _context(db, query)
+
+
+def provider_context(ctx):
+    """Send only the bounded, explicitly disclosed subset. Never include identity data."""
+    return {
+        "personal_definitions": [
+            {"word": d["word"], "meaning": d["meaning"][:500]}
+            for d in ctx["personal_definitions"][:12]
+        ],
+        "personal_visual_labels": ctx["personal_visual_labels"][:12],
+        "recent": [
+            {"role": r["role"], "content": r["content"][:500]}
+            for r in ctx["recent"][-8:]
+        ],
+    }
+
+
+def _local_reply(message, ctx):
+    text = message.casefold().replace("’", "'").strip(" ?!.")
+    if text in (
+        "bonjour",
+        "salut",
+        "coucou",
+        "bonsoir",
+        "bonjour chappie",
+        "salut chappie",
+    ):
+        return "Salut ! Tu veux me raconter quelque chose ou me montrer un objet ?"
+    if "qui es-tu" in text or "comment tu t'appelles" in text:
+        return "Je suis Chappie. Je découvre ton monde à travers ce que tu m’apprends."
+    if text in ("merci", "merci chappie"):
+        return "Avec plaisir ! Qu’est-ce qu’on découvre ensuite ?"
+    if "dernier message" in text or "qu'est-ce que je viens de dire" in text:
+        last = next(
+            (r["content"] for r in reversed(ctx["recent"]) if r["role"] == "user"), None
+        )
+        return (
+            f"Tu viens de me dire « {last} »."
+            if last
+            else "C’est notre premier échange ici."
+        )
+    if "montré" in text and ctx["personal_visual_labels"]:
+        return "Tu m’as montré " + ", ".join(ctx["personal_visual_labels"][:8]) + "."
+    words = set(re.findall(r"[\w-]+", text))
+    if text in ("et ça", "et lui", "et elle", "tu peux répéter", "tu t'en souviens"):
+        last = next(
+            (r["content"] for r in reversed(ctx["recent"]) if r["role"] == "user"), ""
+        )
+        words = set(re.findall(r"[\w-]+", last.casefold()))
+    for item in ctx["personal_definitions"]:
+        word = item["word"]
+        if word in words or text == word:
+            visual = (
+                " Tu m’as aussi montré sa silhouette."
+                if word in ctx["personal_visual_labels"]
+                else ""
+            )
+            return (
+                f"Tu m’as appris que « {word} » désigne {item['meaning'].rstrip('.')}."
+                + visual
+            )
+    for word in ctx["personal_visual_labels"]:
+        if word in words or text == word:
+            return f"Tu m’as montré une silhouette appelée « {word} ». À quoi sert cet objet ?"
+    if any(
+        cue in text
+        for cue in (
+            "souviens",
+            "rappelle",
+            "souvenir",
+            "avons parlé",
+            "ai dit",
+            "ai parlé",
+        )
+    ):
+        terms = {w for w in words if len(w) >= 3} - {
+            "que",
+            "est",
+            "souviens",
+            "souviens-tu",
+            "rappelle",
+            "rappelle-moi",
+            "souvenir",
+            "avons",
+            "parlé",
+            "dit",
+            "mon",
+            "des",
+            "dans",
+            "une",
+            "sur",
+            "avec",
+            "les",
+            "pour",
+        }
+        for event in ctx["episodes"]:
+            content = event["content"]
+            if event["actor"] != "user" or content.rstrip().endswith("?"):
+                continue
+            if terms.intersection(re.findall(r"[\w-]+", content.casefold())):
+                return f"Dans notre échange du {event['happened_at'][:10]}, tu m’as dit « {content[:500]} »."
+    if re.search(r"\b(désigne|signifie|veut dire)\b", text):
+        return (
+            "Je peux retenir cette définition si tu la confirmes avec « M’apprendre »."
+        )
+    return (
+        "Je ne le sais pas encore. Peux-tu me donner un exemple ou m’apprendre le mot ?"
+    )
+
+
+def _existing(db, request_id, digest):
+    row = db.execute(
+        """SELECT t.digest,t.learned,c.content FROM recipe_turns t
+        JOIN conversations c ON c.id=t.last_id WHERE t.request_id=?""",
+        (request_id,),
+    ).fetchone()
+    if row:
+        if row["digest"] != digest:
+            raise Conflict("Identifiant déjà utilisé.")
+        return {"reply": row["content"], "personal_learning": bool(row["learned"])}
+
+
+def _store(db, key, digest, message, reply, channel, learned):
+    now = utc_now()
+    ids = [
+        db.execute(
+            "INSERT INTO conversations(user_id,role,content,created_at) VALUES (?,?,?,?)",
+            (OWNER, role, content, now),
+        ).lastrowid
+        for role, content in (("user", message), ("assistant", reply))
+    ]
+    sync_autobiographical_events(
+        db, OWNER, commit=False, conversation_ids=ids, include_counts=False
+    )
+    db.execute(
+        "INSERT INTO recipe_turns VALUES (?,?,?,?,?,?)",
+        (key, digest, channel, *ids, learned),
+    )
+    return {"reply": reply, "personal_learning": learned}
+
+
+def converse(
+    workspace,
+    key,
+    message,
+    *,
+    lesson=None,
+    previous=None,
+    assistant=None,
+    live_reply=None,
+):
+    message = message.strip()
+    if not message or len(message) > 4000 or "\x00" in message:
+        raise ValueError("Invalid message")
+    channel = "voice" if live_reply is not None else "chat"
+    digest = hashlib.sha256(
+        json.dumps(
+            [channel, message, lesson, previous, live_reply, bool(assistant)]
+        ).encode()
+    ).hexdigest()
+    with database(workspace) as db:
+        db.execute("BEGIN IMMEDIATE")
+        cached = _existing(db, key, digest)
+        if cached:
+            return cached
+        if live_reply is not None:
+            if lesson or not live_reply.strip() or len(live_reply) > 4000:
+                raise ValueError("Incomplete turn")
+            record_observation(
+                db,
+                OWNER,
+                "audio",
+                message,
+                "gemini_live_transcription",
+                confidence=0.8,
+                metadata={"session_turn": key},
+            )
+            reply = live_reply.strip()
+        elif lesson:
+            word, meaning = normalize_word(lesson[0]), lesson[1].strip()
+            if not meaning or "\x00" in meaning:
+                raise ValueError("Invalid meaning")
+            if (
+                previous is not None
+                and message != f"{lesson[0].strip()} désigne {meaning}"
+            ):
+                raise ValueError("Inconsistent correction")
+            if previous is None:
+                teach_in_transaction(db, message, word, meaning)
+                reply = f"J’ai retenu que « {word} » désigne {meaning.rstrip('.')}."
+            else:
+                current = db.execute(
+                    "SELECT meaning FROM personal_vocabulary WHERE user_id=? AND word=?",
+                    (OWNER, word),
+                ).fetchone()
+                if not current or current[0] != previous:
+                    raise Conflict("Relis la définition avant de la corriger.")
+                correct_word_definition(
+                    db, OWNER, word, meaning, "Correction confirmée en recette " + key
+                )
+                reply = f"Je me corrige. « {word} » désigne maintenant {meaning.rstrip('.')}."
+        else:
+            ctx = _context(db, message)
+            if assistant:
+                # Never wait for a provider under a SQLite write lock.
+                db.rollback()
+                reply = assistant(message, provider_context(ctx))
+                if not isinstance(reply, str) or not reply.strip():
+                    raise ValueError("Invalid answer")
+                reply = reply.strip()[:4000]
+                db.execute("BEGIN IMMEDIATE")
+                cached = _existing(db, key, digest)
+                if cached:
+                    return cached
+                if _context(db, message) != ctx:
+                    raise Conflict("La mémoire a changé pendant la réponse.")
+                channel = "assisted"
+            else:
+                reply = _local_reply(message, ctx)
+        return _store(db, key, digest, message, reply, channel, bool(lesson))

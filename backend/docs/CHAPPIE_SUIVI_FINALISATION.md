@@ -203,7 +203,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 |---|---:|---:|---|---|
 | 1 Fluidité Live | 7/8 | 87,5 % | — | Chronométrer démarrage et première parole sur téléphone avec Gemini |
 | 2 Architecture centrale | 10/10 | 100,0 % | A4 Parcours sur service isolé, journal actif, 21 événements et deux sessions avec et sans trame. | — |
-| 3 Mémoire autobiographique | 11/13 | 84,6 % | — | Chronométrer les recherches rares et fréquentes sur Turso isolé · Confirmer un rappel vocal à plusieurs jours d’intervalle |
+| 3 Mémoire autobiographique | 12/13 | 92,3 % | B3 [#636, 7252af00](https://github.com/waksty22/waksty/actions/runs/50083531407/job/154410361871), Turso isolé, 2 048 épisodes, 20 recherches par terme. P50 et p95 en ms de 839,05 et 976,98 pour astrolabe, 844,49 et 956,02 pour atelier. Quatre requêtes SQL au maximum. | Confirmer un rappel vocal à plusieurs jours d’intervalle |
 | 4 Stockage | 6/6 | 100,0 % | B5 Alerte HTTPS de sauvegarde reçue sur serveur TLS local isolé (202). Redirection, erreur 503 et certificat non approuvé rejetés. Aucun canal de production activé. | — |
 | 5 Langage | 4/5 | 80,0 % | — | Vérifier la restitution d’un mot enseigné avec le fournisseur vocal |
 | 6 Perception | 5/6 | 83,3 % | — | Évaluer la synchronisation caméra et microphone réels |
@@ -213,7 +213,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | 10 Autonomie cognitive | 6/6 | 100,0 % | — | — |
 | 11 Interface | 5/7 | 71,4 % | — | Vérifier navigation clavier et lecteur d’écran · Tester les conversations sur Android et PC avec périphériques réels |
 | 12 Portabilité logicielle | 5/6 | 83,3 % | I5 Capteurs et actionneur sur simulateur, séquences, arrêt, rejet et réouverture. | Tester sur la machine cible sans matériel robotique |
-| **TOTAL** | **74/84** | **88,1 %** | **+5** | |
+| **TOTAL** | **75/84** | **89,3 %** | **+6** | |
 
 ## Décisions par objectif
 

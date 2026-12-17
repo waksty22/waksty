@@ -1,62 +1,186 @@
 "use strict";
-const field = (id) => document.getElementById(id);
-function appendMessage(speaker, message) {
+const field = id => document.getElementById(id);
+const transcript = field("conversation");
+const auth = () => ({Authorization:"Bearer " + field("token").value.trim()});
+let before = null, loading = 0, pending = null, previous = null;
+function appendMessage(speaker, message, channel = "") {
   const line = document.createElement("p");
   const label = document.createElement("strong");
-  label.textContent = speaker + " : ";
+  label.textContent = speaker + (channel === "voice" ? " · voix" : channel === "assisted" ? " · assisté" : "");
+  if (speaker === "Toi") line.className = "mine";
   line.append(label, document.createTextNode(message));
-  field("conversation").append(line);
-  line.scrollIntoView({block: "nearest"});
+  if (speaker === "Toi") {
+    const lesson = message.trim().match(/^(?:le mot )?([\p{L}\-’']+) (?:désigne|signifie|veut dire|correspond à) ([^.!?;\n]{2,500})\.?$/iu);
+    if (lesson) {
+      const button = document.createElement("button");
+      button.textContent = "Revoir cette leçon";
+      button.onclick = () => {
+        clearLesson();
+        field("word").value = lesson[1];
+        field("meaning").value = lesson[2];
+        openPanel("teaching");
+      };
+      line.append(document.createElement("br"),button);
+    }
+  }
+  return line;
 }
-field("turn").addEventListener("submit", async (event) => {
+async function loadHistory(older=false) {
+  const serial = ++loading;
+  const response = await fetch("/recipe/history" + (older && before ? "?before="+before : ""), {headers:auth(), credentials:"omit"});
+  if (!response.ok) throw new Error("Accès refusé");
+  const data = await response.json();
+  if (loading !== serial) return;
+  const lines = data.messages.map(m => appendMessage(m.role === "user" ? "Toi":"Chappie", m.content, m.channel));
+  before = data.messages[0]?.id || null;
+  field("older").hidden = lines.length < 40;
+  if (older) {
+    const height = transcript.scrollHeight;
+    transcript.prepend(...lines);
+    transcript.scrollTop += transcript.scrollHeight - height;
+    return;
+  }
+  transcript.replaceChildren(...lines);
+  if (!lines.length) transcript.append(appendMessage("Chappie", "Bonjour ! Qu’est-ce que tu aimerais m’apprendre aujourd’hui ?"));
+  transcript.scrollTop = transcript.scrollHeight;
+  field("assist-box").hidden = !data.assisted_remaining;
+  field("identity").hidden = !data.identity;
+  field("continuous").hidden = !data.continuous;
+  field("one-turn").hidden = !data.one_turn;
+  field("availability").textContent = data.live_remaining ? data.live_remaining + " échange(s) Gemini Live disponibles. Parle jusqu’à six secondes par tour." : "Gemini Live indisponible ou plafond atteint. Tu peux toujours écrire.";
+  field("mode").textContent = data.assisted_remaining ? "Assistance sur demande · " + data.assisted_remaining : "Mémoire locale de recette";
+}
+field("login").onsubmit = async event => {
   event.preventDefault();
-  const result = field("result");
-  const button = field("submit");
-  const payload = {message: field("message").value.trim()};
-  const word = field("word").value.trim();
-  const meaning = field("meaning").value.trim();
-  if (word || meaning || field("confirmed").checked) {
+  field("login-status").textContent = "Ouverture…";
+  try {
+    await loadHistory();
+    field("login").hidden = true;
+    document.querySelector("main").hidden = false;
+    transcript.scrollTop = transcript.scrollHeight;
+    if (matchMedia("(min-width:761px)").matches) field("message").focus();
+  } catch {
+    field("login-status").textContent = "Accès impossible. Vérifie la clé et la connexion.";
+  }
+};
+field("logout").onclick = () => {
+  window.dispatchEvent(new Event("recipe-logout"));
+  document.querySelector("main").hidden = true;
+  field("token").value = "";
+  stopCamera(); clearDictation(); resetLive();
+  window.dispatchEvent(new Event("recipe-stop"));
+  location.replace("/recipe");
+};
+field("older").onclick = () => loadHistory(true).catch(()=>field("result").textContent="Historique indisponible.");
+function openPanel(id) {
+  const panel = field(id);
+  panel.open = true;
+  panel.scrollIntoView({block:"nearest"});
+  panel.querySelector("summary").focus();
+}
+document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{
+  if (b.dataset.open === "teaching" && previous === null) {
+    const match = field("message").value.trim().match(/^(?:le mot )?([\p{L}\-’']+) (?:désigne|signifie|veut dire) ([^!?;]+?)\.?$/iu);
+    if (match) {field("word").value = match[1]; field("meaning").value = match[2];}
+  }
+  openPanel(b.dataset.open);
+});
+function clearLesson() {
+  field("word").value = field("meaning").value = field("old-meaning").textContent = "";
+  field("word").readOnly = field("confirmed").checked = false;
+  previous = null;
+  field("teaching").open = false;
+}
+field("discard").onclick = clearLesson;
+async function knowledge() {
+  const box = field("knowledge");
+  const resp = await fetch("/recipe/knowledge?query="+encodeURIComponent(field("lookup").value),{headers:auth(),credentials:"omit"});
+  if (!resp.ok) throw new Error("Mémoire indisponible");
+  const data = await resp.json();
+  box.replaceChildren();
+  const labels = document.createElement("p");
+  labels.textContent = data.objects.length ? "Objets montrés · "+data.objects.join(", ") : "Aucune silhouette apprise.";
+  box.append(labels);
+  for (const entry of data.definitions) {
+    const p = document.createElement("p"), edit = document.createElement("button");
+    p.textContent = entry.word+" — "+entry.meaning+" ";
+    edit.textContent = "Corriger";
+    edit.onclick = ()=>{
+      field("word").value = entry.word; field("word").readOnly = true;
+      field("old-meaning").textContent = "Définition actuelle · " + entry.meaning;
+      previous = entry.meaning;
+      field("meaning").value = "";
+      field("confirmed").checked = false;
+      openPanel("teaching");
+      field("meaning").focus();
+    };
+    p.append(edit);
+    box.append(p);
+  }
+}
+field("refresh").onclick = ()=>knowledge().catch(()=>field("knowledge").textContent="Mémoire indisponible.");
+field("memory").ontoggle = ()=>{if(field("memory").open) field("refresh").click();};
+field("message").onkeydown = event => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !matchMedia("(pointer:coarse)").matches) {
+    event.preventDefault(); field("turn").requestSubmit();
+  }
+};
+field("turn").onsubmit = event => {event.preventDefault(); sendTurn(false);};
+field("teach").onclick = () => sendTurn(true);
+async function sendTurn(teaching) {
+  if (field("submit").disabled) return;
+  const result = teaching ? field("old-meaning") : field("result");
+  const original = field("message").value;
+  const payload = {message: original.trim()};
+  if (teaching) {
+    const word = field("word").value.trim(), meaning = field("meaning").value.trim().replace(/\.$/,"");
     if (!word || !meaning || !field("confirmed").checked) {
       result.textContent = "Renseigne le mot, sa définition et confirme l’enseignement.";
       return;
     }
     payload.message = word + " désigne " + meaning;
-    payload.lesson = {word, meaning, confirmed: true};
-  } else if (!payload.message) {
-    result.textContent = "Saisis le mot que tu veux rappeler.";
-    return;
+    payload.lesson = {word, meaning, confirmed:true};
+    payload.previous = previous;
+  } else {
+    if (!payload.message) return;
+    payload.use_assistance = !field("assist-box").hidden && field("assistance").checked;
   }
-  button.disabled = true;
-  appendMessage("Toi", payload.message);
+  const key = JSON.stringify(payload);
+  if (pending?.key !== key) pending = {key, id:crypto.randomUUID()};
+  payload.request_id = pending.id;
+  field("submit").disabled = field("teach").disabled = true;
   result.textContent = "Chappie réfléchit…";
   try {
     const response = await fetch("/recipe/chat", {
-      method: "POST",
-      credentials: "omit",
-      cache: "no-store",
-      headers: {"Content-Type": "application/json",
-                "Authorization": "Bearer " + field("token").value.trim()},
-      body: JSON.stringify(payload)
+      method:"POST", credentials:"omit", cache:"no-store",
+      headers:{"Content-Type":"application/json", ...auth()}, body:JSON.stringify(payload)
     });
     if (!response.ok) {
-      result.textContent = response.status === 401
-        ? "Le jeton de recette n’est pas reconnu."
-        : "Le tour a échoué. Vérifie le rappel avant de renvoyer un enseignement.";
+      result.textContent = response.status === 409 ? "La mémoire a changé. Relis la définition dans Mémoire."
+        : response.status === 422 ? "Vérifie la formulation ou utilise Corriger dans Mémoire pour un mot connu."
+        : "Envoi impossible. Vérifie la connexion et les limites de l’assistance.";
       return;
     }
     const turn = await response.json();
-    appendMessage("Chappie", turn.reply || (turn.personal_learning ? "Enseignement enregistré." : "Réponse indisponible."));
-    result.textContent = turn.personal_learning ? "Enseignement enregistré." : "";
-    field("message").value = "";
-    field("word").value = "";
-    field("meaning").value = "";
-    field("confirmed").checked = false;
+    if (!turn.reply) throw new Error("Réponse vide");
+    pending = null;
+    result.textContent = "";
+    if (!teaching && field("message").value===original) field("message").value = "";
+    if (teaching) {
+      if (original.trim()===payload.message) field("message").value = "";
+      clearLesson();
+      field("refresh").click();
+      field("discussion").scrollIntoView({block:"nearest"});
+    }
+    await loadHistory().catch(()=>field("result").textContent="Réponse enregistrée. Rouvre la conversation.");
   } catch {
-    result.textContent = "Connexion interrompue. Vérifie le rappel avant de réessayer.";
+    result.textContent = "Connexion interrompue. Tu peux réessayer sans dupliquer le message.";
   } finally {
-    button.disabled = false;
+    field("assistance").checked = false;
+    field("submit").disabled = field("teach").disabled = false;
+    if (!teaching) field("message").focus();
   }
-});
+}
 
 const camera = field("camera-preview");
 const cameraResult = field("camera-result");
@@ -122,6 +246,7 @@ let generation = 0;
 let upload = null;
 
 function stopCamera(message = "") {
+  window.dispatchEvent(new Event("camera-stop"));
   stopSpeech();
   generation += 1;
   if (upload) upload.abort();
@@ -149,7 +274,7 @@ cameraStart.addEventListener("click", async () => {
   cameraStart.disabled = true;
   cameraStop.disabled = false;
   try {
-    const acquired = await navigator.mediaDevices.getUserMedia({video: true, audio: false});
+    const acquired = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:field("facing").value}},audio:false});
     if (attempt !== generation) {
       acquired.getTracks().forEach((track) => track.stop());
       return;
@@ -223,6 +348,7 @@ async function sendFrame(mode) {
     if (active !== generation) return;
     if (mode === "teach") {
       visualResult(result.learned ? "Silhouette enseignée : " + result.word + "." : "Enseignement non confirmé.");
+      field("refresh").click();
       field("visual-confirmed").checked = false;
       field("visual-word").value = "";
       return;
@@ -525,7 +651,9 @@ liveSend.addEventListener("click", async () => {
     liveAudioURL = URL.createObjectURL(blob);
     livePlayer.src = liveAudioURL;
     livePlayer.hidden = false;
-    liveStatus.textContent = "Réponse prête. Appuie sur Lecture pour l’écouter.";
+    liveStatus.textContent = "Réponse prête.";
+    livePlayer.play().catch(()=>{if(version===liveVersion) liveStatus.textContent="Appuie sur Lecture pour écouter.";});
+    loadHistory().catch(()=>{});
   } catch {
     if (version === liveVersion) liveStatus.textContent = "Pas de réponse vocale. Le chat écrit reste disponible.";
   } finally {

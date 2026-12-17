@@ -1,33 +1,50 @@
 <!doctype html>
-<html lang="fr"><meta charset="utf-8">
+<html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chappie · recette isolée</title>
-<main>
-<h1>Chappie · enfant ultra-intelligent</h1>
-<p>Recette isolée. La dictée écrite reste locale. Gemini Live est une option séparée. La mémoire naturelle n'est pas utilisée.</p>
-<form id="turn" autocomplete="off">
-<p><label>Jeton de cette recette <input id="token" type="password" required autocomplete="off"></label></p>
-<section aria-label="Conversation"><h2>Discussion avec Chappie</h2><div id="conversation" role="log" aria-live="polite" aria-relevant="additions"></div></section>
-<p><label>Ton message <input id="message" maxlength="1000" placeholder="Parle à Chappie…"></label></p>
-<p><button id="speech-start" type="button">Dicter une question</button>
-<button id="speech-stop" type="button" disabled>Annuler la dictée</button>
-<button id="speech-prepare" type="button" hidden>Installer le français hors ligne</button></p>
-<p id="speech-status" role="status" aria-live="polite"></p>
-<details><summary>Enseignement explicite (facultatif)</summary><fieldset>
-<legend>Enseignement facultatif</legend>
-<p><label>Mot <input id="word" maxlength="100"></label></p>
-<p><label>Définition <input id="meaning" maxlength="500"></label></p>
-<p><label><input id="confirmed" type="checkbox"> Je confirme cet enseignement</label></p>
-</fieldset></details>
-<p><button id="submit" type="submit">Envoyer</button></p>
+<link rel="icon" href="/recipe/avatar.png"><title>Chappie · Conversation</title><link rel="stylesheet" href="/recipe/style.css"></head>
+<body>
+<form id="login">
+<img src="/recipe/avatar.png" width="104" alt="">
+<h1>Bonjour, je suis Chappie.</h1>
+<p>Raconte-moi ton monde. On peut discuter, apprendre un mot ou regarder un objet ensemble.</p>
+<label for="token">Clé de la recette mobile</label>
+<input id="token" type="password" autocomplete="current-password" required placeholder="Colle ta clé privée">
+<button class="primary">Ouvrir la conversation</button><p role="status" id="login-status"></p>
+<small>Espace de test partagé par les détenteurs de cette clé. Utilise des exemples fictifs. La mémoire hébergée est effacée au redémarrage du service.</small>
 </form>
-<p id="result" role="status" aria-live="polite"></p>
-<section aria-labelledby="camera-title">
-<h2 id="camera-title">Caméra de test</h2>
-<p>Seule la photo que tu choisis d’envoyer arrive au serveur de recette. Les pixels ne sont pas conservés. Le diagnostic ne fait aucun apprentissage.</p>
+<main hidden>
+<header><img src="/recipe/avatar.png" alt="" width="50"><div><h1>Chappie</h1><small id="mode">Mémoire de recette</small></div>
+<button id="logout">Quitter</button></header>
+<div id="layout">
+<section id="discussion" aria-label="Conversation">
+<button id="older" hidden>Messages précédents</button>
+<div id="conversation" role="log" tabindex="0" aria-label="Historique" aria-live="polite" aria-relevant="additions"></div>
+<form id="turn" autocomplete="off">
+<p id="result" role="status"></p>
+<div id="assist-box" hidden><label><input id="assistance" type="checkbox"> Pour ce message, partager avec Gemini les acquis et huit messages récents (crédits).</label></div>
+<div class="composer"><textarea aria-label="Ton message" rows="2" id="message" maxlength="1000" placeholder="Écris à Chappie…"></textarea>
+<button id="submit" class="primary" type="submit">Envoyer</button></div>
+<div class="features">
+<button type="button" data-open="teaching">M’apprendre</button>
+<button type="button" data-open="vision">Caméra</button>
+<button type="button" data-open="voice">Voix</button>
+<button type="button" data-open="memory">Mémoire</button>
+</div></form></section>
+<aside aria-label="Activités">
+<details id="teaching"><summary>M’apprendre un mot</summary>
+<p>Une explication confirmée suffit. Pour rectifier un mot, ouvre Mémoire.</p>
+<label>Mot <input id="word" maxlength="80" form="turn"></label>
+<label>Définition <input id="meaning" maxlength="500" form="turn"></label>
+<p id="old-meaning"></p>
+<label><input id="confirmed" type="checkbox" form="turn"> Je confirme cette définition</label>
+<p><button id="teach" class="primary">Enregistrer</button> <button id="discard">Annuler</button></p>
+</details>
+<details id="vision"><summary>Caméra</summary>
+<p>Seules les images choisies sont transmises. Chappie conserve les contours enseignés, sans photo brute.</p>
+<label>Objectif <select id="facing"><option value="environment">Arrière</option><option value="user">Avant</option></select></label>
 <video id="camera-preview" width="300" playsinline muted autoplay hidden aria-label="Aperçu de la caméra"></video>
 <p><button id="camera-start" type="button">Activer la caméra</button>
-<button id="camera-send" type="button" disabled>Envoyer une image test</button>
+<button id="camera-send" type="button" disabled>Tester le cadrage</button>
 <button id="camera-stop" type="button" disabled>Arrêter la caméra</button></p>
 <fieldset>
 <legend>Apprendre une silhouette</legend>
@@ -40,10 +57,19 @@
 <p id="camera-result" role="status" aria-live="polite"></p>
 <p><button id="camera-read" type="button" disabled>Lire le résultat à voix haute</button></p>
 <p id="camera-voice-status" role="status"></p>
-</section>
-<section aria-labelledby="live-title">
-<h2 id="live-title">Gemini Live · un échange à la fois</h2>
-<p>Enregistre une phrase de six secondes maximum. Rien n’est envoyé automatiquement.</p>
+
+</details>
+<details id="voice"><summary>Conversation vocale</summary>
+<p id="availability"></p>
+<div id="continuous" hidden>
+<label><input type="checkbox" id="stream-consent"> J’accepte d’envoyer ma voix, mes acquis et huit messages récents à Gemini pour cette session. Utilise des crédits. Les transcriptions complètes rejoignent l’historique.</label>
+<p><button id="start-stream" class="primary">Parler à Chappie</button>
+<button id="stop-stream" disabled>Arrêter</button></p>
+<button id="share-photo" disabled>Joindre une photo au prochain tour Gemini</button>
+<p id="stream-status" role="status"></p>
+<details><summary>Durées du dernier tour</summary><small id="timings">En attente d’un échange.</small></details>
+</div>
+<div id="one-turn" hidden><p>Enregistre une phrase de six secondes maximum. Rien n’est envoyé automatiquement.</p>
 <p><button id="live-record" type="button">Enregistrer une phrase</button>
 <button id="live-stop" type="button" disabled>Finir l’enregistrement</button>
 <button id="live-cancel" type="button" disabled>Annuler le vocal</button></p>
@@ -51,5 +77,27 @@
 <p><button id="live-send" type="button" disabled>Envoyer à Gemini Live</button></p>
 <audio id="live-player" controls hidden aria-label="Réponse Gemini Live"></audio>
 <p id="live-status" role="status" aria-live="polite"></p>
-</section>
-</main><script src="/recipe/ui.js" defer></script></html>
+</div>
+<h2>Dictée sur cet appareil</h2><p><button id="speech-start" type="button">Dicter une question</button>
+<button id="speech-stop" type="button" disabled>Annuler la dictée</button>
+<button id="speech-prepare" type="button" hidden>Installer le français hors ligne</button></p>
+<p id="speech-status" role="status" aria-live="polite"></p>
+</details>
+<details id="memory"><summary>Mémoire partagée</summary>
+<label>Retrouver un mot <input id="lookup" maxlength="80"></label>
+<button id="refresh">Afficher les acquis</button>
+<div id="knowledge"></div></details>
+<details id="identity" hidden><summary>Reconnaissance volontaire</summary>
+<p>Comparaison expérimentale avec ton profil temporaire dans cet onglet, sans identification automatique. Utilise la caméra avant ou prononce deux fois la même phrase. Échantillon traité sur le serveur de test. Empreinte en mémoire vive pendant dix minutes maximum, révocable ici.</p>
+<label>Modalité <select id="modality"><option value="face">Visage</option><option value="voice">Voix</option></select></label>
+<p><label><input type="checkbox" id="participant"> Je suis la personne concernée et je consens à cette capture et à cette comparaison.</label></p>
+<p><label><input type="checkbox" id="supervisor"> Le superviseur approuve cet essai.</label></p>
+<button id="enroll">Enregistrer mon profil</button>
+<button id="verify">Comparer</button>
+<button id="revoke">Révoquer et effacer</button>
+<p role="status" id="identity-status"></p></details>
+<p class="hint">Les réponses générées restent dans l’historique. Seul ton accord transforme une explication en acquis.</p>
+</aside>
+</div></main>
+<script src="/recipe/ui.js" defer></script><script type="module" src="/recipe/stream.js"></script>
+</body></html>

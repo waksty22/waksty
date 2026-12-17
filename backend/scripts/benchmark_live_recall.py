@@ -53,7 +53,7 @@ async def measure(samples: int, directory: Path) -> dict:
     async def chat_provider(contents, user_id, query=""):
         return {"parts": [{"text": "zorbital"}]}
 
-    startup, response = [], []
+    startup, response, complete = [], [], []
     with patch.object(server, "supervised_gemini_connection", live_provider), \
             patch.object(server, "call_gemini", chat_provider):
         for _ in range(samples):
@@ -69,6 +69,7 @@ async def measure(samples: int, directory: Path) -> dict:
                 raise AssertionError("Missing completed turn")
             startup.append(client.times["connected"] - start)
             response.append(client.times["audio_stream"] - client.times["pcm"])
+            complete.append(time.perf_counter() - start)
         await asyncio.gather(*server._conversation_finalization_tasks)
 
     with sqlite3.connect(server.DB_PATH) as db:
@@ -84,7 +85,8 @@ async def measure(samples: int, directory: Path) -> dict:
                 for p in (50, 95)}
 
     return {"samples": samples, "cycles": turns, "messages": messages,
-            "startup_ms": summary(startup), "pcm_to_first_audio_ms": summary(response)}
+            "startup_ms": summary(startup), "pcm_to_first_audio_ms": summary(response),
+            "chat_live_completion_ms": summary(complete)}
 
 
 if __name__ == "__main__":

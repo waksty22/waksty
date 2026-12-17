@@ -56,3 +56,12 @@ class CompareLiveBenchmarksTests(unittest.TestCase):
                 local["samples"] = value
                 with self.assertRaises(ValueError):
                     module.compare(local, report())
+
+    def test_completion_metric(self):
+        local, remote = report(), report()
+        local["chat_live_completion_ms"] = {"p50": 50, "p95": 80}
+        with self.assertRaises(ValueError):
+            module.compare(local, remote)
+        remote["chat_live_completion_ms"] = {"p50": 100, "p95": 160}
+        result = module.compare(local, remote)
+        self.assertEqual(result["comparison"]["chat_live_completion_ms"]["p95"]["remote_over_local"], 2)

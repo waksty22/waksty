@@ -103,14 +103,14 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 |---|---:|---:|---:|
 | Architecture cognitive | 4/5 | 80,0 % | +2 |
 | Mémoire autobiographique | 6/6 | 100,0 % | +2 |
-| Apprentissage et langage | 5/6 | 83,3 % | +2 |
+| Apprentissage et langage | 6/6 | 100,0 % | +3 |
 | Communication et fluidité (pause) | 3/7 | 42,9 % | 0 |
 | Vision et audition | 4/5 | 80,0 % | +3 |
 | Environnement et raisonnement | 5/5 | 100,0 % | +2 |
 | Personnalité et émotions | 4/5 | 80,0 % | +2 |
 | Autonomie cognitive | 5/5 | 100,0 % | +1 |
 | Interface et préparation robotique | 2/6 | 33,3 % | +1 |
-| **GLOBAL CHECKLIST** | **38/50** | **76,0 %** | **+15** |
+| **GLOBAL CHECKLIST** | **39/50** | **78,0 %** | **+16** |
 
 ## Référentiel officiel avant robot
 
@@ -152,7 +152,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | C3 | Objets et concepts par expérience | simulation | [object_learning.py](../tests/test_object_learning.py) · [multimodal_object_memory_retrieval.py](../tests/test_multimodal_object_memory_retrieval.py) · [perception_promotion.py](../tests/test_perception_promotion.py) | — |
 | C4 | Comprendre et construire des phrases | simulation | [sentence_practice.py](../tests/test_sentence_practice.py) · [goal-priorities.test.mjs](../tests-js/goal-priorities.test.mjs) | — |
 | C5 | Savoir personnel et savoir externe | auto | [v50_12_knowledge_acquisition.py](../tests/test_v50_12_knowledge_acquisition.py) · [knowledge_evidence_strict_validation.py](../tests/test_knowledge_evidence_strict_validation.py) · [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) | — |
-| C6 | Persistance, correction et généralisation | partiel | [language_corrections.py](../tests/test_language_corrections.py) · [shared_brain_vocabulary_restart.py](../tests/test_shared_brain_vocabulary_restart.py) · [sentence_practice.py](../tests/test_sentence_practice.py) | Transfert entre deux phrases vérifié. Évaluer les homonymes et la généralisation sur un corpus indépendant. |
+| C6 | Persistance, correction et généralisation | simulation | [language_corrections.py](../tests/test_language_corrections.py) · [shared_brain_vocabulary_restart.py](../tests/test_shared_brain_vocabulary_restart.py) · [sentence_practice.py](../tests/test_sentence_practice.py) · [independent_lexical_homonyms.py](../tests/test_independent_lexical_homonyms.py) | — |
 | D1 | Mesurer les latences | simulation | [benchmark_live_recall.py](../scripts/benchmark_live_recall.py) · [live-audio-vad.test.mjs](../tests-js/live-audio-vad.test.mjs) | — |
 | D2 | Optimiser le fournisseur vocal | pause | — | Attendre la reprise autorisée du fournisseur. |
 | D3 | Découpler audio et cognition | simulation | [live_websocket_bridge_integration.py](../tests/test_live_websocket_bridge_integration.py) · [live_persistence_failure_gate.py](../tests/test_live_persistence_failure_gate.py) | — |

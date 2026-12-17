@@ -121,6 +121,8 @@ def main():
                 )
                 print(f"Ouvre http://127.0.0.1:{args.port}/recipe {target}.")
                 uvicorn.Server(config).run(sockets=[sock])
+        except KeyboardInterrupt:
+            print("Serveur de recette arrêté.")
         except RuntimeError as error:
             parser.error(str(error))
 

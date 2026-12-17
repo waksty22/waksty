@@ -1,0 +1,51 @@
+name: Chappie A3 isolated Turso acceptance
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/scripts/verify_a3_isolated_turso.py"
+      - ".github/workflows/chappie-a3-isolated-turso.yml"
+      - "backend/tests/test_a3_isolated_turso_guard.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The same approved test database is shared by the existing isolated E2Es.
+# Never cancel a job which might be cleaning its own fixtures.
+concurrency:
+  group: chappie-isolated-turso-backup-restore
+  cancel-in-progress: false
+
+jobs:
+  isolated-a3:
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'test/a3-isolated-turso-'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+
+      - name: Install only the existing quality-test dependencies
+        run: python -m pip install --disable-pip-version-check pytest libsql cryptography fastapi uvicorn python-dotenv pydantic httpx "websockets>=12,<16" google-genai edge-tts
+
+      - name: Verify the guards and native local recipe without credentials
+        run: |
+          python -m pytest -q backend/tests/test_a3_isolated_turso_guard.py
+          python backend/scripts/verify_a3_isolated_turso.py --local
+
+      - name: Run synchronization and consolidation against the approved isolated database
+        # The production URL is only used for identity comparison. No
+        # production token is available to this job and no provider is called.
+        env:
+          CHAPPIE_TEST_TURSO_DATABASE_URL: ${{ secrets.CHAPPIE_TEST_TURSO_DATABASE_URL }}
+          CHAPPIE_TEST_TURSO_AUTH_TOKEN: ${{ secrets.CHAPPIE_TEST_TURSO_AUTH_TOKEN }}
+          CHAPPIE_PRODUCTION_TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+        run: python backend/scripts/verify_a3_isolated_turso.py --remote

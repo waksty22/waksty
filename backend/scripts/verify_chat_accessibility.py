@@ -96,7 +96,7 @@ def exercise(browser, width, height, mobile, origin):
     page.keyboard.press("Tab")
     assert active() == "sendBtn"
     page.keyboard.press("Enter")
-    page.wait_for_function("document.getElementById('out').textContent.includes('Erreur')")
+    page.locator("#out").filter(has_text="Erreur de recette simulée").wait_for()
     assert text.input_value() == "Une ligne\nSuite"
     assert active() == "msg", (width, "focus after failed send", active())
     # Read the browser's accessibility tree rather than only testing HTML attributes.
@@ -104,11 +104,12 @@ def exercise(browser, width, height, mobile, origin):
     nodes = session.send("Accessibility.getFullAXTree")["nodes"]
     assert any(node["role"]["value"] == "log" and node["name"]["value"] == "Conversation écrite"
                for node in nodes)
-    assert any(node["role"]["value"] == "status" and
-               any(p["name"] == "live" and p["value"]["value"] == "polite"
-                   for p in node.get("properties", [])) for node in nodes)
-    assert any(node["role"]["value"] == "StaticText" and "Erreur" in node["name"]["value"]
-               for node in nodes)
+    error = next(node for node in nodes if node["role"]["value"] == "StaticText"
+                 and "Erreur de recette simulée" in node["name"]["value"])
+    status = next(node for node in nodes if node["nodeId"] == error["parentId"])
+    assert status["role"]["value"] == "status"
+    assert any(p["name"] == "live" and p["value"]["value"] == "polite"
+               for p in status.get("properties", []))
     page.keyboard.press("Control+Enter")
     page.get_by_role("log").get_by_text("Chappie : Bien reçu").wait_for()
     assert active() == "msg" and not text.input_value()

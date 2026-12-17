@@ -2810,21 +2810,25 @@ def finalize_conversation_turn(
     try:
         # Startup already has an exact page. Re-reading the oldest jobs here
         # can retry a failed page forever while starving later pages.
-        if pending_job_ids is None:
-            with db_connection() as db:
+        if pending_job_ids is not None:
+            job_ids = pending_job_ids
+            if not job_ids:
+                return {"pending": 0, "completed": 0}
+
+        # Most turns have fewer than ten new messages. Reuse this connection
+        # for the pending page, progress check and short acknowledgement.
+        # Release it before running any potentially long consolidation.
+        with db_connection() as db:
+            if pending_job_ids is None:
                 pending = list_pending_conversation_finalizations(
                     db, limit=500, user_id=user_id
                 )
-            job_ids = [job["id"] for job in pending]
-        else:
-            job_ids = pending_job_ids
-        if not job_ids:
-            return {"pending": 0, "completed": 0}
-
-        # Count this user's last ten new messages, not the difference
-        # between global IDs. Capture a finite watermark for this pass so a
-        # busy stream cannot keep the worker chasing new turns indefinitely.
-        with db_connection() as db:
+                job_ids = [job["id"] for job in pending]
+            if not job_ids:
+                return {"pending": 0, "completed": 0}
+            # Count this user's last ten new messages, not the difference
+            # between global IDs. Capture a finite watermark for this pass so a
+            # busy stream cannot keep the worker chasing new turns indefinitely.
             progress = db.execute(
                 """WITH prior AS (
                        SELECT COALESCE(MAX(through_conversation_id), 0) AS cursor
@@ -2838,27 +2842,30 @@ def finalize_conversation_turn(
                           COUNT(*) AS new_count, MAX(id) AS latest_id FROM recent""",
                 (user_id, user_id),
             ).fetchone()
-        if progress["new_count"] >= 10:
-            through = int(progress["through_id"])
-            latest = int(progress["latest_id"])
-            # Consolidation reads at most 80 source messages per page. Drain
-            # every page before completing the durable outbox markers; otherwise
-            # a long offline backlog could be marked complete after only page 1.
-            while through < latest:
-                result = consolidate_conversation(user_id)
-                next_through = result.get("through_id", through)
-                if (
-                    isinstance(next_through, bool)
-                    or not isinstance(next_through, int)
-                    or next_through <= through
-                ):
-                    raise RuntimeError(
-                        "La consolidation mémoire n'a pas avancé le curseur."
-                    )
-                # A concurrent worker may have inserted this exact summary
-                # cursor first. Its durable cursor is still forward progress;
-                # only a non-advancing result is a failed consolidation.
-                through = next_through
+            if progress["new_count"] < 10:
+                completed = mark_conversation_finalizations(db, user_id, job_ids)
+                db.commit()
+                return {"pending": 0, "completed": completed}
+        through = int(progress["through_id"])
+        latest = int(progress["latest_id"])
+        # Consolidation reads at most 80 source messages per page. Drain
+        # every page before completing the durable outbox markers; otherwise
+        # a long offline backlog could be marked complete after only page 1.
+        while through < latest:
+            result = consolidate_conversation(user_id)
+            next_through = result.get("through_id", through)
+            if (
+                isinstance(next_through, bool)
+                or not isinstance(next_through, int)
+                or next_through <= through
+            ):
+                raise RuntimeError(
+                    "La consolidation mémoire n'a pas avancé le curseur."
+                )
+            # A concurrent worker may have inserted this exact summary
+            # cursor first. Its durable cursor is still forward progress;
+            # only a non-advancing result is a failed consolidation.
+            through = next_through
 
         with db_connection() as db:
             completed = mark_conversation_finalizations(

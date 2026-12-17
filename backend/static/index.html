@@ -1276,7 +1276,7 @@
 
             <model-viewer
               id="chappieModelMain"
-              src="https://huggingface.co/datasets/wakstyprod/Chappie3D/resolve/main/model.glb"
+              data-model-src="https://huggingface.co/datasets/wakstyprod/Chappie3D/resolve/main/model.glb"
               poster="/static/chappie-hero.png"
               alt="Modèle 3D de Chappie, robot métallique bleu acier aux yeux cyan"
               camera-controls
@@ -2121,6 +2121,8 @@ Sélectionne une catégorie pour consulter les données.
         title.focus({ preventScroll: true });
       }
 
+      if (tabId === "chappie-3d") startRobotModel();
+
       if (tabId === "world" && window.loadWorldMap) {
         window.loadWorldMap();
       }
@@ -2200,10 +2202,17 @@ Sélectionne une catégorie pour consulter les données.
       }
     }
 
+    function startRobotModel() {
+      const model = document.getElementById("chappieModelMain");
+      if (!model) return;
+      if (!model.chappieStartLoading) setupRobotModel();
+      model.chappieStartLoading?.();
+    }
+
     function setupRobotModel() {
       const model = document.getElementById("chappieModelMain");
 
-      if (!model) return;
+      if (!model || model.chappieStartLoading) return;
 
       const fallback = document.getElementById("modelFallback");
       const status = document.getElementById("modelStatusMain");
@@ -2211,6 +2220,7 @@ Sélectionne une catégorie pour consulter les données.
       const controls = document.querySelectorAll("#modelControls button");
       const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
       let timer;
+      let requested = false;
 
       function showModel(available) {
         clearTimeout(timer);
@@ -2233,10 +2243,25 @@ Sélectionne une catégorie pour consulter les données.
       });
       model.addEventListener("load", () => showModel(true));
       model.addEventListener("error", () => showModel(false));
-      // The external component may fail to register and never emit error.
-      // Keep listening for a late success after the local fallback appears.
+      // The GLB is large: request it only when the user enters the 3D tab.
+      // If the external component never registers, start the fallback clock
+      // at that moment; keep listening for late success.
+      model.chappieStartLoading = () => {
+        if (requested) return;
+        requested = true;
+        if (model.loaded) {
+          showModel(true);
+          return;
+        }
+        status.textContent = "Chargement du modèle 3D…";
+        model.hidden = false;
+        fallback.hidden = true;
+        timer = setTimeout(() => showModel(false), 15000);
+        const source = model.getAttribute("data-model-src");
+        if (source) model.setAttribute("src", source);
+        else showModel(false);
+      };
       if (model.loaded) showModel(true);
-      else timer = setTimeout(() => showModel(false), 15000);
     }
 
     window.addEventListener("DOMContentLoaded",() => {

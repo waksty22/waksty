@@ -66,6 +66,11 @@ def database(workspace):
                 db.execute(
                     "CREATE INDEX IF NOT EXISTS recipe_last ON recipe_turns(last_id)"
                 )
+        db.execute("""CREATE TABLE IF NOT EXISTS recipe_conversational_names (
+            role TEXT PRIMARY KEY CHECK(role IN ('assistant','user')),
+            name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
+            source_key TEXT NOT NULL REFERENCES recipe_turns(request_id)
+                DEFERRABLE INITIALLY DEFERRED)""")
         with db:
             yield db
 
@@ -157,6 +162,112 @@ def provider_context(ctx):
     }
 
 
+
+_NAME_ATOM = r"[^\W\d_]+(?:[-'][^\W\d_]+)*"
+_NAME_CLAIMS = (
+    ("user", r"(?:je m'appelle|mon prénom est|mon nom est)"),
+    ("assistant", r"(?:tu t'appelles?|ton prénom est|ton nom est|je (?:vais |veux )?t'appeler|je décide de t'appeler)"),
+)
+_NAME_EXCLUSIONS = {"pas", "plus", "personne", "rien", "comme", "ça", "ceci", "prêt", "prête"}
+_NAME_CONFIRM = {"oui", "je confirme", "oui je confirme", "oui, je confirme", "oui c'est ça", "oui, c'est ça"}
+
+
+def _identity_text(message):
+    return " ".join(message.strip().replace("’", "'").casefold().rstrip(" ?!.").split())
+
+
+def _name_claim(message):
+    message = message.strip().replace("’", "'")
+    if "?" in message:
+        return None
+    phrase = message.rstrip(" .!")
+    for role, prefix in _NAME_CLAIMS + (("assistant", r"tu es"),):
+        match = re.fullmatch(rf"{prefix}\s+({_NAME_ATOM})", phrase, flags=re.IGNORECASE)
+        if not match:
+            continue
+        name = match[1]
+        if len(name) > 48 or name.casefold() in _NAME_EXCLUSIONS:
+            return None
+        # « Tu es drôle » is not a naming command; a capitalized candidate
+        # still needs a separate confirmation before it becomes an acquired fact.
+        if prefix == r"tu es" and not name[0].isupper():
+            return None
+        return role, name
+    return None
+
+
+def _name_prompt(role, name):
+    owner = "ton prénom" if role == "user" else "mon surnom"
+    return f"Tu veux que je retienne « {name} » comme {owner} ? Réponds « je confirme » ou « non »."
+
+
+def _previous_name_offer(db, limit=1):
+    rows = db.execute(
+        """SELECT a.content AS message,b.content AS reply,t.channel
+           FROM recipe_turns t JOIN conversations a ON a.id=t.first_id
+           JOIN conversations b ON b.id=t.last_id
+           WHERE a.user_id=? ORDER BY t.last_id DESC LIMIT ?""",
+        (OWNER, limit),
+    ).fetchall()
+    if not rows or rows[0]["channel"] != "chat":
+        return None
+    last = rows[0]
+    claim = _name_claim(last["message"])
+    if claim is None and len(rows) == 2 and rows[1]["channel"] == "chat":
+        if _identity_text(last["message"]) in (
+            "j'ai décidé de t'appeler comme ça", "j'ai décidé de t'appeler comme sa"
+        ):
+            candidate = _name_claim(rows[1]["message"])
+            if candidate and candidate[0] == "assistant" and rows[1]["reply"] == _name_prompt(*candidate):
+                claim = candidate
+    return claim if claim and last["reply"] == _name_prompt(*claim) else None
+
+
+def _identity_reply(db, key, message, *, can_teach):
+    text = _identity_text(message)
+    intent = " ".join(re.sub(r"[-']", " ", text).split())
+    if can_teach and text in _NAME_CONFIRM | {"non", "annule", "j'annule"}:
+        claim = _previous_name_offer(db, limit=2)
+        if claim:
+            if text not in _NAME_CONFIRM:
+                return "D’accord, je ne change aucun prénom.", False
+            role, name = claim
+            db.execute(
+                """INSERT INTO recipe_conversational_names(role,name,source_key) VALUES (?,?,?)
+                   ON CONFLICT(role) DO UPDATE SET name=excluded.name,source_key=excluded.source_key""",
+                (role, name, key),
+            )
+            if role == "user":
+                return f"J’ai retenu que ton prénom est « {name} ».", True
+            return f"J’ai retenu « {name} » comme surnom.", True
+    if can_teach:
+        claim = _name_claim(message)
+        if claim:
+            return _name_prompt(*claim), False
+        if text in ("j'ai décidé de t'appeler comme ça", "j'ai décidé de t'appeler comme sa"):
+            candidate = _previous_name_offer(db)
+            if candidate and candidate[0] == "assistant":
+                return _name_prompt(*candidate), False
+    if intent in {"qui es tu", "tu es qui"}:
+        return "Je suis Chappie. Je découvre ton monde à travers ce que tu m’apprends.", False
+    if intent in {
+        "comment tu t appelles", "comment tu t appelle", "comment t appelles tu",
+        "quel est ton prénom", "quel est ton nom", "c est quoi ton prénom",
+        "c est quoi ton nom", "tu t appelles comment", "quel est ton surnom",
+    }:
+        row = db.execute("SELECT name FROM recipe_conversational_names WHERE role='assistant'").fetchone()
+        return ((f"Tu m’as donné le surnom « {row[0]} »." if row else
+                 "Mon nom de départ est Chappie. Tu ne m’as pas encore donné de surnom."), False)
+    if intent in {
+        "qui suis je", "comment je m appelle", "comment est ce que je m appelle",
+        "quel est mon prénom", "quel est mon nom", "et moi",
+    }:
+        row = db.execute("SELECT name FROM recipe_conversational_names WHERE role='user'").fetchone()
+        return ((f"Tu m’as dit que ton prénom est « {row[0]} »." if row else
+                 "Je ne connais pas encore ton prénom. Comment t’appelles-tu ?"), False)
+    return None
+
+
 def _local_reply(message, ctx):
     text = message.casefold().replace("’", "'").strip(" ?!.")
     if text in (
@@ -168,26 +279,6 @@ def _local_reply(message, ctx):
         "salut chappie",
     ):
         return "Salut ! Tu veux me raconter quelque chose ou me montrer un objet ?"
-    # Interpret common identity questions independently of lexical definitions.
-    identity = re.sub(r"[-’']", " ", text)
-    identity = " ".join(identity.split())
-    if identity in (
-        "qui es tu", "tu es qui", "comment tu t appelles",
-        "comment tu t appelle", "comment t appelles tu",
-        "quel est ton prénom", "quel est ton nom", "c est quoi ton prénom",
-        "c est quoi ton nom", "tu t appelles comment",
-    ):
-        return "Je suis Chappie. Je découvre ton monde à travers ce que tu m’apprends."
-    if identity in ("tu es chappie", "tu t appelles chappie", "tu t appelle chappie"):
-        return "Oui, je m’appelle Chappie."
-    if identity in ("j ai décidé de t appeler comme sa", "j ai décidé de t appeler comme ça"):
-        last = next(
-            (r["content"] for r in reversed(ctx["recent"]) if r["role"] == "user"), ""
-        )
-        if "chappie" in last.casefold():
-            return "D’accord, tu as choisi de m’appeler Chappie."
-    if identity in ("qui suis je", "comment je m appelle", "quel est mon prénom", "quel est mon nom"):
-        return "Je ne connais pas encore ton prénom avec certitude. Comment t’appelles-tu ?"
     if text in ("merci", "merci chappie"):
         return "Avec plaisir ! Qu’est-ce qu’on découvre ensuite ?"
     if "dernier message" in text or "qu'est-ce que je viens de dire" in text:
@@ -401,5 +492,9 @@ def converse(
                         "browser_local_transcription",
                         metadata={"session_turn": key, "confirmed": False},
                     )
+                identity = _identity_reply(db, key, message, can_teach=not local_speech)
+                if identity is not None:
+                    reply, learned = identity
+                    return _store(db, key, digest, message, reply, channel, learned)
                 reply = _local_reply(message, ctx)
         return _store(db, key, digest, message, reply, channel, bool(lesson))

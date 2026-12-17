@@ -119,12 +119,38 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 - Les déploiements Render ne sont pas attestés par ces recettes locales.
   Aucun déploiement manuel déclenché.
 
+### Clôture A3 — recette Turso isolée
+
+- [PR #628](https://github.com/waksty22/waksty/pull/628), archive de recette
+  `9baea9050a77fadc7f644eb4f8103063989fd579`.
+  [Job isolé réussi](https://github.com/waksty22/waksty/actions/runs/50041629341/job/154264994883)
+  et [contrôle qualité réussi](https://github.com/waksty22/waksty/actions/runs/50041629230).
+- Recette native locale puis réelle sur la base Turso isolée autorisée, avec
+  refus d'une identité inattendue, prévol vide, marqueur de fixture, contrôle
+  d'isolement et nettoyage vérifié vide. Aucun accès à la production, aucun
+  fournisseur vocal. Seul l'identifiant de la base de production sert à
+  refuser une cible égale ; aucun jeton de production disponible dans le job.
+- Six sources synthétiques indexées, deux pages de réparation, rejeu à jour en
+  deux SELECT sans écriture (470,21 ms observés sur Turso) ; finalisation
+  courte en une connexion (1 705,8 ms observés sur Turso), échec de stockage
+  injecté puis repris, 85 messages consolidés en deux pages, quatre connexions
+  au total et un acquittement, isolation du propriétaire confirmée.
+  Les compteurs mesurent les appels adaptateur et connexions, pas les
+  allers-retours réseau exacts. Ces mesures uniques ne sont ni un benchmark
+  de latence réseau générale ni une garantie de latence en production.
+- A3 est accepté automatiquement sur un stockage réel isolé. Ce n'est pas
+  une validation humaine simulée : son critère restant exigeait la
+  vérification de synchronisation et de consolidation sur cette cible.
+  La grille historique reste indépendante.
+- Python 3.11 : 2 261 tests et 46 sous-tests verts, dont 16 nouveaux tests de
+  garde. Aucun déploiement Render manuel.
+
 <!-- début des tableaux générés -->
 ## Checklist de finalisation
 
 | Étape | Validés | Progression | Évolution |
 |---|---:|---:|---:|
-| Architecture cognitive | 4/5 | 80,0 % | +2 |
+| Architecture cognitive | 5/5 | 100,0 % | +3 |
 | Mémoire autobiographique | 6/6 | 100,0 % | +2 |
 | Apprentissage et langage | 6/6 | 100,0 % | +3 |
 | Communication et fluidité (pause) | 3/7 | 42,9 % | 0 |
@@ -133,7 +159,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | Personnalité et émotions | 4/5 | 80,0 % | +2 |
 | Autonomie cognitive | 5/5 | 100,0 % | +1 |
 | Interface et préparation robotique | 3/6 | 50,0 % | +2 |
-| **GLOBAL CHECKLIST** | **40/50** | **80,0 %** | **+17** |
+| **GLOBAL CHECKLIST** | **41/50** | **82,0 %** | **+18** |
 
 ## Référentiel officiel avant robot
 
@@ -161,7 +187,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 |---|---|---|---|---|
 | A1 | Cerveau unifié | auto | [shared_brain.py](../tests/test_shared_brain.py) · [shared_brain_process_restart.py](../tests/test_shared_brain_process_restart.py) | — |
 | A2 | Partage entre modules | simulation | [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) · [shared_brain_vocabulary_restart.py](../tests/test_shared_brain_vocabulary_restart.py) | — |
-| A3 | Réduire redondances et blocages | partiel | [causal_context_recall.py](../tests/test_causal_context_recall.py) · [cognitive_cycle_batch_resume.py](../tests/test_cognitive_cycle_batch_resume.py) · [autobiographical_bounded_link_repair.py](../tests/test_autobiographical_bounded_link_repair.py) · [consolidation_connection_budget.py](../tests/test_consolidation_connection_budget.py) | Confirmer les opérations de synchronisation et de consolidation sur Turso isolé ; aucune validation humaine ou distante revendiquée. |
+| A3 | Réduire redondances et blocages | auto | [causal_context_recall.py](../tests/test_causal_context_recall.py) · [cognitive_cycle_batch_resume.py](../tests/test_cognitive_cycle_batch_resume.py) · [autobiographical_bounded_link_repair.py](../tests/test_autobiographical_bounded_link_repair.py) · [consolidation_connection_budget.py](../tests/test_consolidation_connection_budget.py) · [verify_a3_isolated_turso.py](../scripts/verify_a3_isolated_turso.py) · [a3_isolated_turso_guard.py](../tests/test_a3_isolated_turso_guard.py) | — |
 | A4 | Cycle cognitif complet | simulation | [cognitive_cycle_multimodal_service.py](../tests/test_cognitive_cycle_multimodal_service.py) · [cognitive_cycle_evidence_json_integrity.py](../tests/test_cognitive_cycle_evidence_json_integrity.py) | — |
 | A5 | Stabilité et reprise | auto | [cognitive_cycle_stage_failures.py](../tests/test_cognitive_cycle_stage_failures.py) · [cognitive_cycle_concurrency.py](../tests/test_cognitive_cycle_concurrency.py) · [cognitive_cycle_process_restart.py](../tests/test_cognitive_cycle_process_restart.py) · [cognitive_cycle_replay_and_terminal_state.py](../tests/test_cognitive_cycle_replay_and_terminal_state.py) | — |
 | B1 | Mémoire courte et longue | auto | [autobiographical_context_recall.py](../tests/test_autobiographical_context_recall.py) · [autobiographical_full_history_recall.py](../tests/test_autobiographical_full_history_recall.py) | — |

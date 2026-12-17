@@ -209,15 +209,20 @@
       "evidence": [
         "backend/tests/test_daily_encrypted_backup_recovery.py",
         "backend/tests/test_logical_restore_atomic_failure.py",
-        "backend/tests/test_chappie_schema_logical_backup_restore.py"
+        "backend/tests/test_chappie_schema_logical_backup_restore.py",
+        "backend/tests/test_backup_alert_delivery.py",
+        "backend/tests/test_memory_http_concurrency.py",
+        "backend/scripts/backup_turso.py"
       ],
       "tests": [
         "backend/tests/test_daily_encrypted_backup_recovery.py",
         "backend/tests/test_logical_restore_atomic_failure.py",
-        "backend/tests/test_chappie_schema_logical_backup_restore.py"
+        "backend/tests/test_chappie_schema_logical_backup_restore.py",
+        "backend/tests/test_backup_alert_delivery.py",
+        "backend/tests/test_memory_http_concurrency.py"
       ],
-      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
-      "pull_request": 590,
+      "validated_commit": "8a6aa055502c2d529b300e7f141c4a4bef2e75dd",
+      "pull_request": 630,
       "human_required": false,
       "dependencies": "",
       "real_world_verified": false
@@ -391,14 +396,29 @@
       "id": "D2",
       "description": "Optimiser le fournisseur vocal",
       "acceptance": "Comparer le comportement fournisseur avec une référence reproductible",
-      "state": "pause",
-      "evidence": [],
-      "tests": [],
-      "validated_commit": null,
-      "pull_request": 614,
+      "state": "partiel",
+      "evidence": [
+        "backend/tests/test_chat_live_shared_learning_e2e.py",
+        "backend/tests/test_live_timing_summary.py",
+        "backend/tests-js/live-audio-vad.test.mjs",
+        "backend/tests-js/media-lifecycle.test.mjs",
+        "backend/docs/LIVE_BASELINE_20261217.md",
+        "backend/scripts/verify_live_playback.py",
+        "backend/scripts/summarize_live_timing.py",
+        "backend/docs/RECETTE_AVANT_ROBOT.md"
+      ],
+      "tests": [
+        "backend/tests/test_chat_live_shared_learning_e2e.py",
+        "backend/tests/test_live_timing_summary.py",
+        "backend/tests-js/live-audio-vad.test.mjs",
+        "backend/tests-js/media-lifecycle.test.mjs"
+      ],
+      "validated_commit": "50fad5628a99a84a9f553d29204ac5ab17951b5b",
+      "pull_request": null,
       "human_required": true,
-      "dependencies": "Attendre la reprise autorisée du fournisseur.",
-      "real_world_verified": false
+      "dependencies": "Comparer les mêmes entrées avec le fournisseur réel, version et durée de parole connues.",
+      "real_world_verified": false,
+      "scope": "Serveur réel avec fournisseur simulé. Deux sessions, 24 tours confirmés, deux refus lexicaux, deux interruptions et une saisie partielle. Chromium avec micro et WebSocket synthétiques. La mesure locale s’arrête à la programmation du son."
     },
     {
       "id": "D3",
@@ -442,46 +462,84 @@
       "id": "D5",
       "description": "Comparer local et distant",
       "acceptance": "Même charge, volumes, résultats et quantiles sur instance isolée et locale",
-      "state": "pause",
+      "state": "auto",
       "evidence": [
-        "backend/scripts/benchmark_live_recall.py"
+        "backend/scripts/benchmark_live_recall.py",
+        "backend/tests/test_d5_isolated.py",
+        "backend/tests/test_compare_live_benchmarks.py",
+        "backend/tests/test_live_read_budget.py",
+        "backend/scripts/verify_d5_isolated.py",
+        "backend/scripts/compare_live_benchmarks.py"
       ],
-      "tests": [],
-      "validated_commit": null,
-      "pull_request": 604,
-      "human_required": true,
-      "dependencies": "Instance distante isolée et communication réactivée.",
-      "real_world_verified": false
+      "tests": [
+        "backend/tests/test_d5_isolated.py",
+        "backend/tests/test_compare_live_benchmarks.py",
+        "backend/tests/test_live_read_budget.py"
+      ],
+      "validated_commit": "bf220d2e6c873b33d633895feb78f05e845d4c23",
+      "pull_request": 635,
+      "human_required": false,
+      "dependencies": "",
+      "real_world_verified": false,
+      "scope": "20 sessions par stockage, Chat et Live simultanés, SQLite et Turso isolé, fournisseur synthétique. 40 cycles, 80 messages et épisodes, 40 expositions, 20 transcriptions, deux sources affectives et 40 finalisations par stockage. Quantiles serveur, sans mesure du son sur appareil. https://github.com/waksty22/waksty/actions/runs/50078515349"
     },
     {
       "id": "D6",
       "description": "Conversations prolongées",
       "acceptance": "Conversation prolongée avec interruptions et reconnexions sans perte ni doublon",
-      "state": "pause",
+      "state": "partiel",
       "evidence": [
-        "backend/tests-js/websocket.test.mjs"
+        "backend/tests-js/websocket.test.mjs",
+        "backend/tests/test_chat_live_shared_learning_e2e.py",
+        "backend/tests/test_live_timing_summary.py",
+        "backend/tests-js/live-audio-vad.test.mjs",
+        "backend/tests-js/media-lifecycle.test.mjs",
+        "backend/docs/LIVE_BASELINE_20261217.md",
+        "backend/scripts/verify_live_playback.py",
+        "backend/scripts/summarize_live_timing.py",
+        "backend/docs/RECETTE_AVANT_ROBOT.md"
       ],
       "tests": [
-        "backend/tests-js/websocket.test.mjs"
+        "backend/tests-js/websocket.test.mjs",
+        "backend/tests/test_chat_live_shared_learning_e2e.py",
+        "backend/tests/test_live_timing_summary.py",
+        "backend/tests-js/live-audio-vad.test.mjs",
+        "backend/tests-js/media-lifecycle.test.mjs"
       ],
-      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
-      "pull_request": 604,
+      "validated_commit": "50fad5628a99a84a9f553d29204ac5ab17951b5b",
+      "pull_request": null,
       "human_required": true,
-      "dependencies": "Essai prolongé avec fournisseur autorisé.",
-      "real_world_verified": false
+      "dependencies": "Confirmer sur appareil la stabilité prolongée avec coupure, reconnexion et contrôle de l’historique.",
+      "real_world_verified": false,
+      "scope": "Serveur réel avec fournisseur simulé. Deux sessions, 24 tours confirmés, deux refus lexicaux, deux interruptions et une saisie partielle. Chromium avec micro et WebSocket synthétiques. La mesure locale s’arrête à la programmation du son."
     },
     {
       "id": "D7",
       "description": "Communication naturelle",
       "acceptance": "Parole intelligible, interruption et reprise satisfaisantes sur téléphone",
-      "state": "pause",
-      "evidence": [],
-      "tests": [],
-      "validated_commit": null,
-      "pull_request": 604,
+      "state": "partiel",
+      "evidence": [
+        "backend/tests/test_chat_live_shared_learning_e2e.py",
+        "backend/tests/test_live_timing_summary.py",
+        "backend/tests-js/live-audio-vad.test.mjs",
+        "backend/tests-js/media-lifecycle.test.mjs",
+        "backend/docs/LIVE_BASELINE_20261217.md",
+        "backend/scripts/verify_live_playback.py",
+        "backend/scripts/summarize_live_timing.py",
+        "backend/docs/RECETTE_AVANT_ROBOT.md"
+      ],
+      "tests": [
+        "backend/tests/test_chat_live_shared_learning_e2e.py",
+        "backend/tests/test_live_timing_summary.py",
+        "backend/tests-js/live-audio-vad.test.mjs",
+        "backend/tests-js/media-lifecycle.test.mjs"
+      ],
+      "validated_commit": "50fad5628a99a84a9f553d29204ac5ab17951b5b",
+      "pull_request": null,
       "human_required": true,
-      "dependencies": "Écoute humaine et appareil après reprise.",
-      "real_world_verified": false
+      "dependencies": "Évaluer sur téléphone le premier son audible, l’intelligibilité et la reprise après interruption.",
+      "real_world_verified": false,
+      "scope": "Serveur réel avec fournisseur simulé. Deux sessions, 24 tours confirmés, deux refus lexicaux, deux interruptions et une saisie partielle. Chromium avec micro et WebSocket synthétiques. La mesure locale s’arrête à la programmation du son."
     },
     {
       "id": "E1",
@@ -509,14 +567,21 @@
       "id": "E2",
       "description": "Reconnaissance supervisée de personnes",
       "acceptance": "Identification consentie avec inconnu, correction et révocation",
-      "state": "à faire",
-      "evidence": [],
-      "tests": [],
-      "validated_commit": null,
-      "pull_request": 604,
+      "state": "partiel",
+      "evidence": [
+        "backend/tests/test_e2_person_badges.py",
+        "backend/cognition/person_badges.py",
+        "backend/scripts/observe_e2.py"
+      ],
+      "tests": [
+        "backend/tests/test_e2_person_badges.py"
+      ],
+      "validated_commit": "8a6aa055502c2d529b300e7f141c4a4bef2e75dd",
+      "pull_request": 630,
       "human_required": true,
-      "dependencies": "Définir l’enrôlement volontaire et vérifier la révocation sur des exemples autorisés.",
-      "real_world_verified": false
+      "dependencies": "Recette avec participant volontaire et superviseur, inconnu, correction et révocation après redémarrage.",
+      "real_world_verified": false,
+      "scope": "Présentation volontaire par badge sous pseudonyme, sans biométrie. Double accord et isolation testés sur exemples synthétiques."
     },
     {
       "id": "E3",
@@ -768,8 +833,8 @@
         "backend/tests/test_longitudinal_personality.py",
         "backend/tests/test_g4_offline_observation.py"
       ],
-      "validated_commit": "180b2254042235e4833aaa3526d8b029b0e89dc4",
-      "pull_request": 629,
+      "validated_commit": "8a6aa055502c2d529b300e7f141c4a4bef2e75dd",
+      "pull_request": 630,
       "human_required": true,
       "dependencies": "Recette humaine réelle sur plusieurs jours : au moins 6 jours sur 14 jours révolus, puis observation du changement et de la reprise. Aucun essai humain validé par simulation.",
       "real_world_verified": false,
@@ -896,14 +961,15 @@
       "state": "partiel",
       "evidence": [
         "backend/tests-js/chat-interaction.test.mjs",
-        "backend/tests-js/media-lifecycle.test.mjs"
+        "backend/tests-js/media-lifecycle.test.mjs",
+        "backend/scripts/verify_chat_accessibility.py"
       ],
       "tests": [
         "backend/tests-js/chat-interaction.test.mjs",
         "backend/tests-js/media-lifecycle.test.mjs"
       ],
-      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
-      "pull_request": 605,
+      "validated_commit": "8a6aa055502c2d529b300e7f141c4a4bef2e75dd",
+      "pull_request": 630,
       "human_required": true,
       "dependencies": "Confirmer sur Android et PC réels.",
       "real_world_verified": false
@@ -916,15 +982,16 @@
       "evidence": [
         "backend/tests-js/chat-interaction.test.mjs",
         "backend/tests/test_frontend_privacy.py",
-        "backend/tests-js/goal-priorities.test.mjs"
+        "backend/tests-js/goal-priorities.test.mjs",
+        "backend/scripts/verify_chat_accessibility.py"
       ],
       "tests": [
         "backend/tests-js/chat-interaction.test.mjs",
         "backend/tests/test_frontend_privacy.py",
         "backend/tests-js/goal-priorities.test.mjs"
       ],
-      "validated_commit": "470c94f2c68c38f20c79cb8b076e34c381d61eca",
-      "pull_request": 618,
+      "validated_commit": "8a6aa055502c2d529b300e7f141c4a4bef2e75dd",
+      "pull_request": 630,
       "human_required": true,
       "dependencies": "Vérifier les annonces au lecteur d’écran.",
       "real_world_verified": false
@@ -994,15 +1061,19 @@
       "evidence": [
         "backend/tests/test_sqlite_process_restart.py",
         "backend/tests/test_storage_connection_factory.py",
-        "backend/tests/test_simulated_peripheral_contract.py"
+        "backend/tests/test_simulated_peripheral_contract.py",
+        "backend/tests/test_local_portability.py",
+        "backend/scripts/verify_local_portability.py",
+        "backend/requirements-recipe.txt"
       ],
       "tests": [
         "backend/tests/test_sqlite_process_restart.py",
         "backend/tests/test_storage_connection_factory.py",
-        "backend/tests/test_simulated_peripheral_contract.py"
+        "backend/tests/test_simulated_peripheral_contract.py",
+        "backend/tests/test_local_portability.py"
       ],
-      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
-      "pull_request": 611,
+      "validated_commit": "8a6aa055502c2d529b300e7f141c4a4bef2e75dd",
+      "pull_request": 630,
       "human_required": true,
       "dependencies": "Machine cible, intégration des autres critères et recette finale.",
       "real_world_verified": false
@@ -1046,10 +1117,13 @@
         "title": "4 Stockage",
         "baseline": 5,
         "total": 6,
-        "remaining": [
-          "Vérifier la livraison des alertes de sauvegarde sur environnement de test"
-        ],
-        "extra": []
+        "remaining": [],
+        "extra": [
+          {
+            "objective": "B5",
+            "result": "Alerte HTTPS de sauvegarde reçue sur serveur TLS local isolé (202). Redirection, erreur 503 et certificat non approuvé rejetés. Aucun canal de production activé."
+          }
+        ]
       },
       {
         "title": "5 Langage",

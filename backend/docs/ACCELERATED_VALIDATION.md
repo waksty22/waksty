@@ -135,3 +135,17 @@ Utiliser Python 3.11 et les versions de `requirements-accelerated-hosted.txt`. C
 ### Vérification hors ligne
 
 Depuis `backend`, installer les dépendances de recette, pytest, httpx 0.28.1 et Playwright avec Chromium ou Chrome. Lancer `python -m pytest -q tests/test_accelerated*.py` puis `python scripts/verify_accelerated_browser.py`. Le navigateur utilise la boucle locale, une caméra et un micro synthétiques et un fournisseur simulé. Le test du SDK remplace uniquement son transport. Aucun de ces parcours ne valide la voix Gemini réelle, les performances sur téléphone ou la fiabilité biométrique.
+
+## Depuis Android avec le serveur du PC
+
+Le mode USB est facultatif. Il utilise la base de recette du PC et fonctionne sans Render. La clé de recette reste nécessaire sur les deux appareils. Réserver cet essai à un téléphone et un ordinateur de confiance. Le débogage USB donne des droits étendus au PC.
+
+1. Installer les [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools) sur le PC et rendre `adb` disponible dans le PATH. Activer le débogage USB sur le téléphone pour cet essai. Brancher un seul téléphone, accepter l’empreinte du PC et vérifier `adb devices` sans partager le numéro de série.
+2. Préparer l’espace privé comme dans « Essai texte local sur PC ». Avec Python 3.11 et les dépendances de recette, lancer `python backend/scripts/run_accelerated_browser_recipe.py ../chappie-recette-privee --android-usb`. Utiliser une clé inédite d’au moins 32 caractères ASCII. Le lanceur réserve le port local avant de demander à ADB de le rediriger. Il refuse de remplacer une route existante.
+3. Sur Chrome Android et le PC, ouvrir `http://127.0.0.1:8765/recipe` puis saisir la même clé. Enseigner une définition sur le PC. Sur le téléphone, utiliser **Actualiser les échanges**, vérifier le rappel puis corriger le mot. Dans le sens inverse, vérifier que le PC retrouve la correction. La caméra doit être autorisée dans le navigateur.
+4. Dans **Voix**, essayer **Discuter sans Gemini**. Cette option exige une reconnaissance française explicitement locale et une voix française locale disponibles dans le navigateur. L’écoute s’interrompt pendant la lecture. Les transcriptions rejoignent l’historique de recette. Une proposition de leçon suspend l’écoute pour permettre la confirmation manuelle. Vérifier que le retrait de l’accord et la fermeture du panneau arrêtent la capture. Si la dictée locale manque, utiliser le clavier et **Lire la réponse** avec une voix locale disponible.
+5. Pour terminer, quitter la conversation sur les deux appareils et arrêter le serveur avec Ctrl+C. La fermeture normale retire la redirection créée pour cet essai si elle est encore présente. Débrancher le câble, retirer l’autorisation de débogage puis désactiver le débogage USB. Le serveur n’écoute jamais sur le Wi-Fi. Conserver le dossier privé pour le prochain démarrage.
+
+Le test de routage simule ADB. Le parcours du navigateur remplace les voix et la dictée par des événements synthétiques. Seul un essai sur appareils réels valide les permissions, le micro, les haut-parleurs et le câble.
+
+Sur Render, le contrôle GET `/healthz` renvoie le statut 204 et l’en-tête `X-Recipe-Commit` lorsque le service fournit un SHA valide dans `RENDER_GIT_COMMIT`. Comparer la valeur au SHA de fusion de la branche de recette et au tableau Render avant d’attribuer un résultat au code livré.

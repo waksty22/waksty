@@ -148,6 +148,108 @@ def exercise(browser, url, token, mobile):
     page.close()
 
 
+SPEECH = """
+window.listenCount = 0;
+window.said = [];
+window.voiceAllowed = true;
+class LocalRecognition {
+    static async available(opts) {return opts.processLocally ? 'available' : 'unavailable';}
+    get processLocally() {return this.local;}
+    set processLocally(v) {this.local=v;}
+    start() {
+        if (!this.local || this.lang!=='fr-FR') throw Error('unexpected dictation');
+        window.listenCount++;
+        window.rec=this;
+        this.onstart();
+    }
+    abort() {window.aborted=true;}
+}
+window.SpeechRecognition=LocalRecognition;
+window.say = phrase => {
+    const row = [{transcript:phrase}]; row.isFinal=true;
+    window.rec.onresult({resultIndex:0,results:[row]});
+    window.rec.onend();
+};
+window.SpeechSynthesisUtterance=class {constructor(text) {this.text=text;}};
+Object.defineProperty(window,'speechSynthesis',{value:{
+    getVoices:()=>[{lang:'fr-FR',localService:window.voiceAllowed}],
+    speak:utterance=>{
+        if (!utterance.voice.localService) throw Error('remote speech');
+        window.said.push(utterance.text);
+        window.reading=utterance;
+    },
+    cancel:()=>{window.stopped=true;}
+}});
+"""
+
+
+def check_local_speech(browser, url, token):
+    page = browser.new_page(
+        viewport={"width": 360, "height": 760}, is_mobile=True, has_touch=True
+    )
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.on("websocket", lambda ws: errors.append("Unexpected WebSocket"))
+    page.on(
+        "request",
+        lambda req: (
+            errors.append("Unexpected remote request")
+            if not req.url.startswith(url)
+            else None
+        ),
+    )
+    page.add_init_script(SPEECH)
+    page.goto(url)
+    page.fill("#token", token)
+    page.click("#login button")
+    page.click('[data-open="voice"]')
+    page.click("#local-start")
+    assert page.evaluate("listenCount") == 0
+    page.evaluate("window.voiceAllowed=false")
+    page.check("#local-consent")
+    page.click("#local-start")
+    expect(page.locator("#local-status")).to_contain_text("indisponible")
+    assert page.evaluate("listenCount") == 0
+    page.evaluate("window.voiceAllowed=true")
+    page.fill("#message", "mon brouillon")
+    page.click("#local-start")
+    status = page.locator("#local-status")
+    expect(status).to_contain_text("Je t’écoute")
+    page.evaluate("say('Que signifie zibou ?')")
+    expect(status).to_contain_text("Chappie te répond")
+    assert "un trésor" in page.evaluate("said[0]")
+    assert page.evaluate("listenCount") == 1
+    page.evaluate("reading.onend()")
+    expect(status).to_contain_text("Je t’écoute")
+    page.evaluate("say('Un talou, c’est une petite étoile.')")
+    expect(page.locator("#word")).to_have_value("talou")
+    expect(page.locator("#meaning")).to_have_value("une petite étoile")
+    expect(page.locator("#confirmed")).not_to_be_checked()
+    expect(page.locator("#local-stop")).to_be_disabled()
+    page.check("#confirmed")
+    page.click("#teach")
+    expect(page.locator("#conversation")).to_contain_text("J’ai retenu que « talou »")
+    expect(page.locator("#message")).to_have_value("mon brouillon")
+    page.check("#local-consent")
+    page.click("#local-start")
+    expect(status).to_contain_text("Je t’écoute")
+    page.uncheck("#local-consent")
+    assert page.evaluate("aborted")
+    page.evaluate("say('phrase après arrêt')")
+    page.click("#sync")
+    expect(page.locator("#result")).to_contain_text("actualisés")
+    expect(page.locator("#conversation")).not_to_contain_text("phrase après arrêt")
+    page.click("#listen-reply")
+    assert "talou" in page.evaluate("said.at(-1)")
+    page.click("#listen-reply")
+    assert page.evaluate("stopped")
+    assert not errors, errors
+    page.close()
+    print(
+        "OK · local speech simulation, dictation consent, turn taking, draft, one lesson, cancellation"
+    )
+
+
 def run(root):
     calls, memories, events = [], [], []
 
@@ -195,6 +297,7 @@ def run(root):
             )
             for mobile in [False, True]:
                 exercise(browser, url, env["CHAPPIE_API_TOKEN"], mobile)
+            check_local_speech(browser, url, env["CHAPPIE_API_TOKEN"])
             browser.close()
         finally:
             server.should_exit = True

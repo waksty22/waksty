@@ -53,6 +53,19 @@ def database(workspace):
                 last_id INTEGER NOT NULL REFERENCES conversations(id),
                 learned INTEGER NOT NULL)""")
             db.commit()
+        # Upgrade local workspaces from #639 without touching their lessons.
+        if (
+            db.execute("""SELECT count(*) FROM sqlite_master WHERE type='index'
+                          AND name IN ('recipe_first', 'recipe_last')""").fetchone()[0]
+            != 2
+        ):
+            with db:
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS recipe_first ON recipe_turns(first_id)"
+                )
+                db.execute(
+                    "CREATE INDEX IF NOT EXISTS recipe_last ON recipe_turns(last_id)"
+                )
         with db:
             yield db
 
@@ -60,9 +73,9 @@ def database(workspace):
 def _history(db, before=None, limit=40):
     rows = db.execute(
         """SELECT c.id,c.role,c.content,c.created_at,t.channel
-         FROM conversations c JOIN recipe_turns t ON c.id IN (t.first_id,t.last_id)
-         WHERE c.user_id=? AND (? IS NULL OR c.id<?) ORDER BY c.id DESC LIMIT ?""",
-        (OWNER, before, before, limit),
+         FROM conversations c CROSS JOIN recipe_turns t ON (t.first_id=c.id OR t.last_id=c.id)
+         WHERE c.user_id=? AND c.id<=? ORDER BY c.id DESC LIMIT ?""",
+        (OWNER, before - 1 if before is not None else 2**63 - 1, limit),
     ).fetchall()
     return [dict(row) for row in reversed(rows)]
 
@@ -70,6 +83,14 @@ def _history(db, before=None, limit=40):
 def history(workspace, before=None):
     with database(workspace) as db:
         return _history(db, before)
+
+
+def _reverse_question(message):
+    match = re.fullmatch(
+        r"(?:quel mot (?:désigne|signifie|veut dire)|comment (?:appelles-tu|s'appelle|appelle-t-on))\s+(.+)",
+        message.casefold().replace("’", "'").strip(" ?!."),
+    )
+    return match[1].strip() if match else None
 
 
 def _context(db, query):
@@ -94,7 +115,20 @@ def _context(db, query):
         ORDER BY v.word IN ({placeholders}) DESC,v.updated_at DESC LIMIT 48""",
         (OWNER, *tokens),
     )
+    # Compare against confirmed meanings only, even beyond the recent word window.
+    meaning = _reverse_question(query)
+    matches = []
+    if meaning:
+        matches = [
+            r[0]
+            for r in db.execute(
+                "SELECT word, meaning FROM personal_vocabulary WHERE user_id=? AND state='usable' ORDER BY word",
+                (OWNER,),
+            )
+            if r[1].casefold().replace("’", "'").strip(" .") == meaning
+        ][:8]
     return {
+        "matching_words": matches,
         "personal_definitions": [dict(row) for row in definitions],
         "personal_visual_labels": [row[0] for row in visual],
         "recent": _history(db, limit=12),
@@ -147,6 +181,17 @@ def _local_reply(message, ctx):
             if last
             else "C’est notre premier échange ici."
         )
+    if _reverse_question(message):
+        matches = ctx["matching_words"]
+        if len(matches) == 1:
+            return f"Tu m’as appris le mot « {matches[0]} » pour ça."
+        if matches:
+            return (
+                "J’ai plusieurs mots pour ça. Tu pensais à "
+                + " ou à ".join(matches)
+                + " ?"
+            )
+        return "Je ne connais pas encore de mot avec cette définition. Tu veux me l’apprendre ?"
     if "montré" in text and ctx["personal_visual_labels"]:
         return "Tu m’as montré " + ", ".join(ctx["personal_visual_labels"][:8]) + "."
     words = set(re.findall(r"[\w-]+", text))
@@ -256,11 +301,16 @@ def converse(
     previous=None,
     assistant=None,
     live_reply=None,
+    local_speech=False,
 ):
     message = message.strip()
     if not message or len(message) > 4000 or "\x00" in message:
         raise ValueError("Invalid message")
     channel = "voice" if live_reply is not None else "chat"
+    if local_speech:
+        if lesson or previous is not None or assistant or live_reply is not None:
+            raise ValueError("Local dictation cannot authorize teaching or assistance")
+        channel = "local_voice"
     digest = hashlib.sha256(
         json.dumps(
             [channel, message, lesson, previous, live_reply, bool(assistant)]
@@ -324,5 +374,14 @@ def converse(
                     raise Conflict("La mémoire a changé pendant la réponse.")
                 channel = "assisted"
             else:
+                if local_speech:
+                    record_observation(
+                        db,
+                        OWNER,
+                        "audio",
+                        message,
+                        "browser_local_transcription",
+                        metadata={"session_turn": key, "confirmed": False},
+                    )
                 reply = _local_reply(message, ctx)
         return _store(db, key, digest, message, reply, channel, bool(lesson))

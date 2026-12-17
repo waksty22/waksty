@@ -209,12 +209,11 @@ from learning.causal_learning import (
     propose_hypothesis, plan_experiment, evaluate_experiment,
     list_causal_learning, review_causal_learning,
     format_causal_learning_guidance, suggest_supervised_learning_agenda,
-    format_supervised_learning_agenda,
 )
 _boot_import_mark("done:learning.causal_learning")
 _boot_import_mark("begin:learning.personal_goals")
 from learning.personal_goals import (
-    suggest_personal_learning_goals, list_personal_learning_goals,
+    suggest_personal_learning_goals, list_personal_learning_goals, learning_context_agenda,
     record_personal_goal_step, update_goal_progress, compare_learning_priorities,
 )
 _boot_import_mark("done:learning.personal_goals")
@@ -3138,6 +3137,21 @@ def build_autobiographical_context(
     return "\n".join(lines) or "Aucun épisode autobiographique enregistré."
 
 
+def _recent_learning_examples(db, user_id):
+    """Only fields rendered in the prompt. No attempt histories or experiment payloads."""
+    rows = db.execute(
+        """SELECT * FROM (
+               SELECT 0 AS kind,id,behavior,status,source_type,substr(evidence,1,180) AS evidence,
+                      NULL AS statement,NULL AS confidence
+               FROM imitation_examples WHERE user_id=? ORDER BY id DESC LIMIT 6
+           ) UNION ALL SELECT * FROM (
+               SELECT 1,id,NULL,status,NULL,NULL,statement,confidence
+               FROM causal_hypotheses WHERE user_id=? ORDER BY id DESC LIMIT 5
+           ) ORDER BY kind,id DESC""", (user_id, user_id),
+    ).fetchall()
+    return [row for row in rows if row["kind"] == 0], [row for row in rows if row["kind"] == 1]
+
+
 def get_identity_context(
     user_id: str, query: str = "", *, include_shared_snapshot: bool = False
 ) -> str | tuple[str, dict[str, Any]]:
@@ -3156,34 +3170,37 @@ def get_identity_context(
     ensure_user_state_initialized(user_id)
     _identity_timing_mark("initialisation_etat_utilisateur")
     def _profile_and_learning():
-        em = get_emotions(user_id)
-        rel = get_relationship(user_id)
-        intent = get_user_intention(user_id)
         with db_connection() as db:
+            # One owner and one statement for the state and its latest summary.
+            # Do not keep a cached profile across turns or concurrent lessons.
+            state = db.execute(
+                """SELECT e.joy,e.fear,e.curiosity,e.frustration,e.sadness,e.energy,
+                          r.trust,r.affection,r.dependence,i.current_intent,i.details,
+                          (SELECT summary FROM conversation_summaries WHERE user_id=e.user_id
+                           ORDER BY through_conversation_id DESC,id DESC LIMIT 1) AS summary
+                   FROM emotional_state e
+                   JOIN relationships r ON r.user_id=e.user_id
+                   JOIN user_intentions i ON i.user_id=e.user_id
+                   WHERE e.user_id=?""", (user_id,),
+            ).fetchone()
+            if state is None:
+                raise RuntimeError("Profil initialisé incomplet.")
+            em = rel = intent = state
+            summary = state["summary"] or "Aucun résumé autobiographique consolidé."
             count = count_active_episodic_memories(db, user_id)
             goals = db.execute(
                 """SELECT title, progress FROM goals
                    WHERE user_id=? AND status='active' ORDER BY id DESC LIMIT 5""",
                 (user_id,),
             ).fetchall()
-        summary = get_latest_summary(user_id) or "Aucun résumé autobiographique consolidé."
-        with db_connection() as development_db:
-            documented_preferences = list_preferences(development_db, user_id, limit=12)
-        with db_connection() as learning_db:
-            imitation_state = list_imitation_learning(learning_db, user_id, limit=6)
-            causal_state = list_causal_learning(learning_db, user_id)
-            correction_guidance = format_causal_learning_guidance(
-                learning_db, user_id, limit=8, max_chars=5000
-            )
-            supervised_agenda = format_supervised_learning_agenda(
-                learning_db, user_id, limit=5, max_chars=2200
-            )
-        with db_connection() as goals_db:
-            personal_goals_state = list_personal_learning_goals(goals_db, user_id, limit=8)
-            personal_goal_suggestions = suggest_personal_learning_goals(goals_db, user_id, limit=5)
+            documented_preferences = list_preferences(db, user_id, limit=12)
+            examples, hypotheses = _recent_learning_examples(db, user_id)
+            correction_guidance = format_causal_learning_guidance(db, user_id, limit=8, max_chars=5000)
+            supervised_agenda, personal_goal_suggestions = learning_context_agenda(db, user_id)
+            personal_goals_state = list_personal_learning_goals(db, user_id, limit=8)
         return (
             em, rel, intent, count, goals, summary, documented_preferences,
-            imitation_state, causal_state, correction_guidance, supervised_agenda,
+            examples, hypotheses, correction_guidance, supervised_agenda,
             personal_goals_state, personal_goal_suggestions,
         )
 
@@ -3230,7 +3247,7 @@ def get_identity_context(
         )
         (
             em, rel, intent, count, goals, summary, documented_preferences,
-            imitation_state, causal_state, correction_guidance, supervised_agenda,
+            examples, hypotheses, correction_guidance, supervised_agenda,
             personal_goals_state, personal_goal_suggestions,
         ) = profile_future.result() if pool else _profile_and_learning()
     finally:
@@ -3319,13 +3336,13 @@ def get_identity_context(
     imitation_context = "\n".join(
         f"- {item['behavior']} | statut : {item['status']} "
         f"| source : {item['source_type']} | preuve : {item['evidence'][:180]}"
-        for item in reversed(imitation_state["examples"])
+        for item in reversed(examples)
     ) or "Aucune démonstration enregistrée."
 
     experiment_context = "\n".join(
         f"- Hypothèse #{item['id']} : {item['statement']} "
         f"(statut : {item['status']}, confiance : {item['confidence']:.2f})"
-        for item in reversed(causal_state["hypotheses"][-5:])
+        for item in reversed(hypotheses)
     ) or "Aucune hypothèse causale enregistrée."
 
     # Reuse the query-ranked Chat/Live snapshot rather than reading a second,

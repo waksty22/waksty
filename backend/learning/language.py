@@ -117,8 +117,7 @@ def _record_heard_words(
     for word in words:
         now = utc_now()
         parameters.extend((user_id, word, evidence[:500], now, now))
-    db.execute(
-        f"""INSERT INTO personal_vocabulary
+    sql = f"""INSERT INTO personal_vocabulary
            (user_id, word, state, exposure_count, evidence, created_at, updated_at)
            VALUES {values}
            ON CONFLICT(user_id, word) DO UPDATE SET
@@ -135,14 +134,18 @@ def _record_heard_words(
                  THEN excluded.evidence
                  ELSE personal_vocabulary.evidence
              END,
-             updated_at=excluded.updated_at""",
-        parameters,
-    )
-    placeholders = ", ".join("?" for _ in words)
-    rows = db.execute(
-        f"SELECT * FROM personal_vocabulary WHERE user_id=? AND word IN ({placeholders})",
-        (user_id, *words),
-    ).fetchall()
+             updated_at=excluded.updated_at"""
+    if getattr(db, "supports_remote_transactions_only", False):
+        # The libSQL adapter supports RETURNING. One result per distinct word,
+        # in unspecified order, including existing supervised states.
+        rows = db.execute(sql + " RETURNING *", parameters).fetchall()
+    else:
+        db.execute(sql, parameters)
+        placeholders = ", ".join("?" for _ in words)
+        rows = db.execute(
+            f"SELECT * FROM personal_vocabulary WHERE user_id=? AND word IN ({placeholders})",
+            (user_id, *words),
+        ).fetchall()
     by_word = {row["word"]: dict(row) for row in rows}
     return [by_word[word] for word in words]
 

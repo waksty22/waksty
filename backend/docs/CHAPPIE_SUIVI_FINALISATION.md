@@ -1,6 +1,6 @@
 # Chappie — finalisation logicielle avant robot
 
-## Reprise du 16 décembre 2026
+## Reprise du 17 décembre 2026
 
 Le [registre des 50 objectifs](chappie_objectifs.json) est la source des tableaux.
 Depuis la racine, lancer `python backend/scripts/chappie_progress.py` après édition,
@@ -11,12 +11,12 @@ d’une preuve retrouvée. Les critères de la grille historique sur 84 restent 
 Les nombres mesurent le logiciel testé, sans présumer de la version déployée.
 
 - **auto** indique une preuve automatisée, **simulation** un scénario synthétique ou un fournisseur remplacé.
-  Les statuts partiels et en pause ne rapportent aucun point. Les sept lignes D sont gelées,
-  dont trois preuves locales antérieures conservées. Aucune certification matérielle.
+  Les statuts partiels et en pause ne rapportent aucun point. Les travaux Live ont repris.
+  Aucune certification matérielle ne découle des tests synthétiques.
 - **validated_commit** désigne l’archive de référence pour les tests associés, même
   lorsqu’ils ne couvrent encore qu’une partie de l’objectif. La PR est la référence
   de l’apport ou du travail connexe. Le statut réel exige une preuve séparée.
-### Dernière intégration et lot supervisé
+### Historique du lot supervisé
 
 - [#617](https://github.com/waksty22/waksty/pull/617) fusionnée sur
   `ba163ac2a6fb1a2ce1aac4b5cb609f0d00e4c23a`. Tête testée `876b32f7` conservée,
@@ -161,6 +161,24 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
   dates de test automatisé ne constituent pas une observation humaine.
   G4 reste **partiel**, le critère officiel 9 et les totaux restent inchangés.
 
+### Reprise Live et mesures du 17 décembre 2026
+
+- [#630](https://github.com/waksty22/waksty/pull/630) a apporté les exercices E2, G4, I1, I2 et I6. La livraison de l’alerte de sauvegarde sur une cible de test est démontrée par le récepteur HTTPS local et le code 202 dans `test_backup_alert_delivery.py`. Le domaine Stockage gagne un critère officiel. Aucun envoi en production.
+- [#631](https://github.com/waksty22/waksty/pull/631) donne la [référence serveur antérieure](LIVE_BASELINE_20261217.md). #632 et #633 fournissent le comparateur et la durée du tour complet. La transaction de #634 fait partie des deux versions mesurées ci-dessous. Son bénéfice individuel en production reste inconnu.
+- [#635](https://github.com/waksty22/waksty/pull/635) a été fusionnée dans `9f142b6be11e8087d2aa9e2900d5635c78fa3968`, arbre identique à l’archive `bf220d2e6c873b33d633895feb78f05e845d4c23`. 2 329 tests Python, 59 sous-tests et 41 tests JS réussis. CI qualité, stockage et [comparatif D5](https://github.com/waksty22/waksty/actions/runs/50078515349/job/154392572679) réussis. Qualité et stockage verts sur main.
+- D5 est accepté automatiquement. Les deux stockages ont passé le même scénario de 20 sessions Chat et Live simultanées depuis des tables vides. Les assertions portent sur 40 cycles, 80 messages, 80 épisodes reliés, 40 finalisations, 40 expositions, 20 transcriptions et 20 traces affectives par canal. Le contrôle final exige une base de test vide. Les quantiles de ce job sont dans la ligne `D5_RESULT` du journal GitHub. Le téléchargement de son archive a renvoyé HTTP 403. Aucune valeur distante déduite du temps de CI.
+- Sur SQLite, médianes de trois séries alternées de 20 sessions par version, en ms, fournisseur remplacé. Les p50 et p95 sont calculés dans chaque série avant la médiane. Le démarrage va jusqu’au signal connecté. La mesure PCM s’arrête à la première trame serveur. Les trois grandeurs ne s’additionnent pas.
+
+| Mesure locale | #634 p50 | #634 p95 | #635 p50 | #635 p95 |
+|---|---:|---:|---:|---:|
+| Démarrage | 67,08 | 75,91 | 57,96 | 68,44 |
+| Entrée PCM au premier audio | 16,69 | 20,64 | 17,23 | 24,61 |
+| Chat et Live terminés | 97,54 | 107,91 | 88,46 | 104,97 |
+
+- La première sortie PCM ne montre aucun gain local établi. Les appels SQL pour 20 associations nouvelles passent de 42 à 2, puis de 42 à 3 en rejeu. Les contrôles lexicaux et la finalisation par file persistante restent actifs.
+- Archive `50fad5628a99a84a9f553d29204ac5ab17951b5b` du second lot, 102 tests Python ciblés et 42 JS réussis. Sur cinq sessions du même banc avec libSQL natif local, 823 appels à `execute` contre 921 sur #635. Ce compteur exclut les validations de transaction et ne mesure pas les paquets réseau. L’identité initialisée vide requiert 27 appels contre 35. Les cinq lectures du monde sont groupées avec leurs limites par source.
+- Chromium hors ligne, micro et WebSocket simulés, 1 440 et 390 px, deux lectures mesurées et un blocage exclu dans chaque format. Parcours clavier et brouillon vérifié sur quatre tailles. Trois processus SQLite, quatre messages source et deux sur la restauration indépendante. La [recette regroupée](RECETTE_AVANT_ROBOT.md) précise les essais humains. Aucun SHA Render attesté depuis cet environnement.
+
 <!-- début des tableaux générés -->
 ## Checklist de finalisation
 
@@ -169,13 +187,13 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | Architecture cognitive | 5/5 | 100,0 % | +3 |
 | Mémoire autobiographique | 6/6 | 100,0 % | +2 |
 | Apprentissage et langage | 6/6 | 100,0 % | +3 |
-| Communication et fluidité (pause) | 3/7 | 42,9 % | 0 |
+| Communication et fluidité | 4/7 | 57,1 % | +1 |
 | Vision et audition | 4/5 | 80,0 % | +3 |
 | Environnement et raisonnement | 5/5 | 100,0 % | +2 |
 | Personnalité et émotions | 4/5 | 80,0 % | +2 |
 | Autonomie cognitive | 5/5 | 100,0 % | +1 |
 | Interface et préparation robotique | 3/6 | 50,0 % | +2 |
-| **GLOBAL CHECKLIST** | **41/50** | **82,0 %** | **+18** |
+| **GLOBAL CHECKLIST** | **42/50** | **84,0 %** | **+19** |
 
 ## Référentiel officiel avant robot
 
@@ -186,7 +204,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | 1 Fluidité Live | 7/8 | 87,5 % | — | Chronométrer démarrage et première parole sur téléphone avec Gemini |
 | 2 Architecture centrale | 10/10 | 100,0 % | A4 Parcours sur service isolé, journal actif, 21 événements et deux sessions avec et sans trame. | — |
 | 3 Mémoire autobiographique | 11/13 | 84,6 % | — | Chronométrer les recherches rares et fréquentes sur Turso isolé · Confirmer un rappel vocal à plusieurs jours d’intervalle |
-| 4 Stockage | 5/6 | 83,3 % | — | Vérifier la livraison des alertes de sauvegarde sur environnement de test |
+| 4 Stockage | 6/6 | 100,0 % | B5 Alerte HTTPS de sauvegarde reçue sur serveur TLS local isolé (202). Redirection, erreur 503 et certificat non approuvé rejetés. Aucun canal de production activé. | — |
 | 5 Langage | 4/5 | 80,0 % | — | Vérifier la restitution d’un mot enseigné avec le fournisseur vocal |
 | 6 Perception | 5/6 | 83,3 % | — | Évaluer la synchronisation caméra et microphone réels |
 | 7 Monde et relations | 6/6 | 100,0 % | F1 Quatre lieux annotés indépendants, 4/4. Dix-huit paires de non-régression, 18/18 sur chaque pilote. | — |
@@ -195,7 +213,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | 10 Autonomie cognitive | 6/6 | 100,0 % | — | — |
 | 11 Interface | 5/7 | 71,4 % | — | Vérifier navigation clavier et lecteur d’écran · Tester les conversations sur Android et PC avec périphériques réels |
 | 12 Portabilité logicielle | 5/6 | 83,3 % | I5 Capteurs et actionneur sur simulateur, séquences, arrêt, rejet et réouverture. | Tester sur la machine cible sans matériel robotique |
-| **TOTAL** | **73/84** | **86,9 %** | **+4** | |
+| **TOTAL** | **74/84** | **88,1 %** | **+5** | |
 
 ## Décisions par objectif
 
@@ -210,7 +228,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | B2 | Enregistrer et consolider les expériences | auto | [conversation_save_atomicity.py](../tests/test_conversation_save_atomicity.py) · [conversation_summary_idempotency.py](../tests/test_conversation_summary_idempotency.py) · [outbox_summary_commit_recovery.py](../tests/test_outbox_summary_commit_recovery.py) | — |
 | B3 | Recherche pertinente | auto | [autobiographical_full_history_recall.py](../tests/test_autobiographical_full_history_recall.py) · [autobiographical_recall_integrity.py](../tests/test_autobiographical_recall_integrity.py) · [autobiographical_source_provenance.py](../tests/test_autobiographical_source_provenance.py) | — |
 | B4 | Mémoire commune des modalités | simulation | [cognitive_cycle_multimodal_service.py](../tests/test_cognitive_cycle_multimodal_service.py) · [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) | — |
-| B5 | Sauvegarde et restauration | auto | [daily_encrypted_backup_recovery.py](../tests/test_daily_encrypted_backup_recovery.py) · [logical_restore_atomic_failure.py](../tests/test_logical_restore_atomic_failure.py) · [chappie_schema_logical_backup_restore.py](../tests/test_chappie_schema_logical_backup_restore.py) | — |
+| B5 | Sauvegarde et restauration | auto | [daily_encrypted_backup_recovery.py](../tests/test_daily_encrypted_backup_recovery.py) · [logical_restore_atomic_failure.py](../tests/test_logical_restore_atomic_failure.py) · [chappie_schema_logical_backup_restore.py](../tests/test_chappie_schema_logical_backup_restore.py) · [backup_alert_delivery.py](../tests/test_backup_alert_delivery.py) · [memory_http_concurrency.py](../tests/test_memory_http_concurrency.py) · [backup_turso.py](../scripts/backup_turso.py) | — |
 | B6 | Repartir de zéro en sécurité | simulation | [new_life_isolation.py](../tests/test_new_life_isolation.py) · [v50_60_hardening.py](../tests/test_v50_60_hardening.py) · [server_storage_selection.py](../tests/test_server_storage_selection.py) | — |
 | C1 | Apprentissage progressif depuis zéro | auto | [language.py](../tests/test_language.py) · [language_api.py](../tests/test_language_api.py) | — |
 | C2 | Mots et significations | auto | [language.py](../tests/test_language.py) · [language_corrections.py](../tests/test_language_corrections.py) | — |
@@ -219,14 +237,14 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | C5 | Savoir personnel et savoir externe | auto | [v50_12_knowledge_acquisition.py](../tests/test_v50_12_knowledge_acquisition.py) · [knowledge_evidence_strict_validation.py](../tests/test_knowledge_evidence_strict_validation.py) · [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) | — |
 | C6 | Persistance, correction et généralisation | simulation | [language_corrections.py](../tests/test_language_corrections.py) · [shared_brain_vocabulary_restart.py](../tests/test_shared_brain_vocabulary_restart.py) · [sentence_practice.py](../tests/test_sentence_practice.py) · [independent_lexical_homonyms.py](../tests/test_independent_lexical_homonyms.py) | — |
 | D1 | Mesurer les latences | simulation | [benchmark_live_recall.py](../scripts/benchmark_live_recall.py) · [live-audio-vad.test.mjs](../tests-js/live-audio-vad.test.mjs) | — |
-| D2 | Optimiser le fournisseur vocal | pause | — | Attendre la reprise autorisée du fournisseur. |
+| D2 | Optimiser le fournisseur vocal | partiel | [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) · [live_timing_summary.py](../tests/test_live_timing_summary.py) · [live-audio-vad.test.mjs](../tests-js/live-audio-vad.test.mjs) · [media-lifecycle.test.mjs](../tests-js/media-lifecycle.test.mjs) · [LIVE_BASELINE_20261217.md](../docs/LIVE_BASELINE_20261217.md) · [verify_live_playback.py](../scripts/verify_live_playback.py) · [summarize_live_timing.py](../scripts/summarize_live_timing.py) · [RECETTE_AVANT_ROBOT.md](../docs/RECETTE_AVANT_ROBOT.md) | Comparer les mêmes entrées avec le fournisseur réel, version et durée de parole connues. |
 | D3 | Découpler audio et cognition | simulation | [live_websocket_bridge_integration.py](../tests/test_live_websocket_bridge_integration.py) · [live_persistence_failure_gate.py](../tests/test_live_persistence_failure_gate.py) | — |
 | D4 | Optimiser les accès au stockage | auto | [live_phase.py](../tests/test_live_phase.py) · [causal_context_recall.py](../tests/test_causal_context_recall.py) | — |
-| D5 | Comparer local et distant | pause | [benchmark_live_recall.py](../scripts/benchmark_live_recall.py) | Instance distante isolée et communication réactivée. |
-| D6 | Conversations prolongées | pause | [websocket.test.mjs](../tests-js/websocket.test.mjs) | Essai prolongé avec fournisseur autorisé. |
-| D7 | Communication naturelle | pause | — | Écoute humaine et appareil après reprise. |
+| D5 | Comparer local et distant | auto | [benchmark_live_recall.py](../scripts/benchmark_live_recall.py) · [d5_isolated.py](../tests/test_d5_isolated.py) · [compare_live_benchmarks.py](../tests/test_compare_live_benchmarks.py) · [live_read_budget.py](../tests/test_live_read_budget.py) · [verify_d5_isolated.py](../scripts/verify_d5_isolated.py) · [compare_live_benchmarks.py](../scripts/compare_live_benchmarks.py) | — |
+| D6 | Conversations prolongées | partiel | [websocket.test.mjs](../tests-js/websocket.test.mjs) · [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) · [live_timing_summary.py](../tests/test_live_timing_summary.py) · [live-audio-vad.test.mjs](../tests-js/live-audio-vad.test.mjs) · [media-lifecycle.test.mjs](../tests-js/media-lifecycle.test.mjs) · [LIVE_BASELINE_20261217.md](../docs/LIVE_BASELINE_20261217.md) · [verify_live_playback.py](../scripts/verify_live_playback.py) · [summarize_live_timing.py](../scripts/summarize_live_timing.py) · [RECETTE_AVANT_ROBOT.md](../docs/RECETTE_AVANT_ROBOT.md) | Confirmer sur appareil la stabilité prolongée avec coupure, reconnexion et contrôle de l’historique. |
+| D7 | Communication naturelle | partiel | [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) · [live_timing_summary.py](../tests/test_live_timing_summary.py) · [live-audio-vad.test.mjs](../tests-js/live-audio-vad.test.mjs) · [media-lifecycle.test.mjs](../tests-js/media-lifecycle.test.mjs) · [LIVE_BASELINE_20261217.md](../docs/LIVE_BASELINE_20261217.md) · [verify_live_playback.py](../scripts/verify_live_playback.py) · [summarize_live_timing.py](../scripts/summarize_live_timing.py) · [RECETTE_AVANT_ROBOT.md](../docs/RECETTE_AVANT_ROBOT.md) | Évaluer sur téléphone le premier son audible, l’intelligibilité et la reprise après interruption. |
 | E1 | Reconnaître et apprendre des objets | simulation | [multimodal_object_memory_retrieval.py](../tests/test_multimodal_object_memory_retrieval.py) · [visual_association_shared_learning.py](../tests/test_visual_association_shared_learning.py) · [shape_memory.py](../tests/test_shape_memory.py) | — |
-| E2 | Reconnaissance supervisée de personnes | à faire | — | Définir l’enrôlement volontaire et vérifier la révocation sur des exemples autorisés. |
+| E2 | Reconnaissance supervisée de personnes | partiel | [e2_person_badges.py](../tests/test_e2_person_badges.py) · [person_badges.py](../cognition/person_badges.py) · [observe_e2.py](../scripts/observe_e2.py) | Recette avec participant volontaire et superviseur, inconnu, correction et révocation après redémarrage. |
 | E3 | Percevoir et apprendre des sons | simulation | [sensory.py](../tests/test_sensory.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) · [tone_memory.py](../tests/test_tone_memory.py) | — |
 | E4 | Relier les modalités | simulation | [perception_fusion.py](../tests/test_perception_fusion.py) · [perception_promotion.py](../tests/test_perception_promotion.py) · [multimodal_learning.py](../tests/test_multimodal_learning.py) | — |
 | E5 | Persistance sensorielle partagée | simulation | [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) · [cognitive_cycle_multimodal_service.py](../tests/test_cognitive_cycle_multimodal_service.py) | — |
@@ -245,30 +263,16 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | H3 | Détecter les manques | auto | [metacognition_audit_api.py](../tests/test_metacognition_audit_api.py) · [v50_8_supervised_learning_agenda.py](../tests/test_v50_8_supervised_learning_agenda.py) | — |
 | H4 | Consolidation autonome | auto | [conversation_finalization_outbox.py](../tests/test_conversation_finalization_outbox.py) · [outbox_concurrent_consolidation_progress.py](../tests/test_outbox_concurrent_consolidation_progress.py) · [outbox_summary_commit_recovery.py](../tests/test_outbox_summary_commit_recovery.py) | — |
 | H5 | Objectifs personnels encadrés | simulation | [v50_10_personal_learning_goals.py](../tests/test_v50_10_personal_learning_goals.py) · [v50_11_goal_skill_linking.py](../tests/test_v50_11_goal_skill_linking.py) | — |
-| I1 | Interface mobile et ordinateur | partiel | [chat-interaction.test.mjs](../tests-js/chat-interaction.test.mjs) · [media-lifecycle.test.mjs](../tests-js/media-lifecycle.test.mjs) | Confirmer sur Android et PC réels. |
-| I2 | Simplicité et accessibilité | partiel | [chat-interaction.test.mjs](../tests-js/chat-interaction.test.mjs) · [frontend_privacy.py](../tests/test_frontend_privacy.py) · [goal-priorities.test.mjs](../tests-js/goal-priorities.test.mjs) | Vérifier les annonces au lecteur d’écran. |
+| I1 | Interface mobile et ordinateur | partiel | [chat-interaction.test.mjs](../tests-js/chat-interaction.test.mjs) · [media-lifecycle.test.mjs](../tests-js/media-lifecycle.test.mjs) · [verify_chat_accessibility.py](../scripts/verify_chat_accessibility.py) | Confirmer sur Android et PC réels. |
+| I2 | Simplicité et accessibilité | partiel | [chat-interaction.test.mjs](../tests-js/chat-interaction.test.mjs) · [frontend_privacy.py](../tests/test_frontend_privacy.py) · [goal-priorities.test.mjs](../tests-js/goal-priorities.test.mjs) · [verify_chat_accessibility.py](../scripts/verify_chat_accessibility.py) | Vérifier les annonces au lecteur d’écran. |
 | I3 | Représentation virtuelle 3D | auto | [index.html](../static/index.html) · [model-fallback.test.mjs](../tests-js/model-fallback.test.mjs) · [verify_avatar_browser.py](../scripts/verify_avatar_browser.py) | — |
 | I4 | Contrats des capteurs | simulation | [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) | — |
 | I5 | Contrat des moteurs et simulateurs | simulation | [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) | — |
-| I6 | Portabilité et version finale | partiel | [sqlite_process_restart.py](../tests/test_sqlite_process_restart.py) · [storage_connection_factory.py](../tests/test_storage_connection_factory.py) · [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) | Machine cible, intégration des autres critères et recette finale. |
+| I6 | Portabilité et version finale | partiel | [sqlite_process_restart.py](../tests/test_sqlite_process_restart.py) · [storage_connection_factory.py](../tests/test_storage_connection_factory.py) · [simulated_peripheral_contract.py](../tests/test_simulated_peripheral_contract.py) · [local_portability.py](../tests/test_local_portability.py) · [verify_local_portability.py](../scripts/verify_local_portability.py) · [requirements-recipe.txt](../requirements-recipe.txt) | Machine cible, intégration des autres critères et recette finale. |
 <!-- fin des tableaux générés -->
 
 ## Protocole de reprise
 
-1. Comparer les têtes GitHub, les fusions, les contrôles et les revues à la version indiquée.
-   Vérifier les tests sur une archive du SHA proposé, avec SQLite temporaire et secrets absents.
-   Recalculer les deux tableaux uniquement sur preuve nouvelle.
-2. Hors voix, vérifier d’abord le transfert lexical en situation inédite, les sons complexes et les
-   objets inconnus en scène naturelle. Garder les propositions d’apprentissage supervisées et les capteurs simulés.
-3. Sur Android et PC de test, vérifier au clavier puis avec lecteur d’écran le parcours
-   connexion, édition, envoi, erreur et reprise. Contrôler le focus et la conservation du brouillon.
-   Vérifier la représentation virtuelle avec puis sans accès au fichier 3D.
-4. Sur des données consenties uniquement, tester une personne connue et un inconnu,
-   révoquer le consentement, puis vérifier l’absence de reconnaissance après redémarrage.
-   Consigner les faux rapprochements et abstentions sans publier de données personnelles.
-5. Pour l’étude longitudinale, répéter un même scénario avec historique identique puis
-   modifié, consigner séparément les variations d’état et le choix d’initiative.
-6. Sur service isolé et avec autorisation, vérifier l’arrivée d’une alerte de sauvegarde
-   synthétique et comparer les recherches rares et fréquentes. Après levée explicite de la
-   pause vocale, mesurer sur téléphone, vérifier la restitution différée et noter les erreurs.
-   Aucun appel payant ni donnée de production dans la recette automatique.
+1. Vérifier la tête de main, les branches concurrentes, les PR, les contrôles et les revues. Tester le SHA proposé sur une archive avec données synthétiques et secrets absents.
+2. Suivre la [recette regroupée](RECETTE_AVANT_ROBOT.md) en commençant par G4, puis les essais sur appareils. Conserver les mesures du navigateur séparées des traces du serveur.
+3. Vérifier le SHA déployé avant toute comparaison. Aucun appel Gemini payant automatique. Garder Turso de production hors de la recette.

@@ -66,7 +66,15 @@ def test_empty_modules_skip_redundant_reads_without_caching_across_snapshots():
         statements.clear()
         first = get_shared_brain_snapshot(db, "a")
         assert all(first[key] == [] for key in TABLES)
-        assert len([s for s in statements if s.startswith("SELECT")]) <= 7
+        # Metadata, consent-filtered counts and the independent source check.
+        assert len([s for s in statements if s.lstrip().startswith("SELECT")]) == 3
+        db.execute("INSERT INTO spatial_sessions(user_id,session_id,consented) VALUES ('a','s',0)")
+        db.execute("INSERT INTO spatial_visits(user_id,session_id) VALUES ('a','s')")
+        assert get_shared_brain_snapshot(db, "a")["spatial_visits"] == []
+        db.execute("UPDATE spatial_sessions SET consented=1 WHERE user_id='a'")
+        assert len(get_shared_brain_snapshot(db, "a")["spatial_visits"]) == 1
+        db.execute("UPDATE spatial_sessions SET consented=0 WHERE user_id='a'")
+        assert get_shared_brain_snapshot(db, "a")["spatial_visits"] == []
         db.execute("INSERT INTO personal_vocabulary(user_id,word,state) VALUES ('a','salut','heard')")
         second = get_shared_brain_snapshot(db, "a")
         assert [r["word"] for r in second["vocabulary"]] == ["salut"]
@@ -89,7 +97,7 @@ def test_heard_words_batched_in_input_order_without_changing_proof_or_level():
         assert [r["state"] for r in result["heard"]] == ["heard", "usable", "heard"]
         assert [r["exposure_count"] for r in result["heard"]] == [1, 2, 1]
         assert result["heard"][1]["evidence"] == "original"
-        assert len([s for s in statements if "personal_vocabulary" in s]) == 2
+        assert len([s for s in statements if "personal_vocabulary" in s]) == 1
         assert db.execute("SELECT exposure_count FROM personal_vocabulary WHERE user_id='b'").fetchone()[0] == 1
         many = record_heard_text(db, "a", " ".join(f"mot{i}" for i in range(110)), max_tokens=100)
         assert [r["word"] for r in many] == [f"mot{i}" for i in range(100)]
@@ -261,3 +269,21 @@ def test_native_libsql_multi_page_recall_after_restart_and_source_edit(tmp_path)
         db.commit()
         assert not retrieve_acquired_knowledge(db, "creator", "horloge")["items"]
         assert not search_autobiographical_events(db, "creator", "horloge")
+
+
+def test_native_upsert_returns_persisted_exposures_and_preserves_supervision(tmp_path):
+    import libsql
+    from contextlib import closing
+
+    with closing(LibSQLConnectionAdapter(libsql.connect(str(tmp_path / "heard.db")))) as db:
+        init_language_tables(db)
+        record_heard_text(db, "a", "ancien", evidence="origine")
+        db.execute("UPDATE personal_vocabulary SET state='usable',meaning='validé' WHERE user_id='a'")
+        db.commit()
+        heard = record_confirmed_turn_learning(db, "a", "zèbre ancien zèbre")["heard"]
+        assert [x["word"] for x in heard] == ["zèbre", "ancien"]
+        assert heard == [dict(row) for row in db.execute(
+            "SELECT * FROM personal_vocabulary WHERE user_id='a' ORDER BY word DESC"
+        )]
+        assert heard[1]["evidence"] == "origine" and heard[1]["meaning"] == "validé"
+        assert heard[1]["state"] == "usable" and heard[1]["exposure_count"] == 2

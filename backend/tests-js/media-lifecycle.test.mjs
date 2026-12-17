@@ -143,16 +143,22 @@ test('interrupt during audio resume discards the old chunk and permits the next 
         createBuffer() { return { duration: 0.1, copyToChannel() {} }; }
         createBufferSource() { return { connect() {}, start() { starts++; } }; }
     }
-    const context = { window: { AudioContext }, atob, console };
+    const context = { window: { AudioContext }, atob, console, performance: { now: () => 2000 } };
+    const times = [];
+    const play = data => context.playAudioChunk(data, 24000, ms => times.push(Math.round(ms)));
     runInNewContext(audio, context);
-    const old = context.playAudioChunk('AAAAAAAAAAAAAA==');
+    const old = play('AAAAAAAAAAAAAA==');
     context.interruptAudioPlayback();
     resume.resolve();
     await old;
     assert.equal(starts, 0);
     assert.equal(resumes, 1);
-    await context.playAudioChunk('AAAAAAAAAAAAAA==');
-    assert.equal(starts, 1);
+    await play('AQI=');
+    assert.deepEqual(times, []);
+    await play('AAAAAAAAAAAAAA==');
+    await play('AAAAAAAAAAAAAA==');
+    assert.equal(starts, 2);
+    assert.deepEqual(times, [2030, 2130]);
 });
 
 for (const stage of ['permission', 'resume']) {

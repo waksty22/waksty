@@ -12,7 +12,7 @@ START = "<!-- début des tableaux générés -->"
 END = "<!-- fin des tableaux générés -->"
 SECTIONS = (
     "Architecture cognitive", "Mémoire autobiographique", "Apprentissage et langage",
-    "Communication et fluidité (pause)", "Vision et audition", "Environnement et raisonnement",
+    "Communication et fluidité", "Vision et audition", "Environnement et raisonnement",
     "Personnalité et émotions", "Autonomie cognitive", "Interface et préparation robotique",
 )
 SIZES = (5, 6, 6, 7, 5, 5, 5, 5, 6)

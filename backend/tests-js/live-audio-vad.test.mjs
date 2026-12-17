@@ -284,6 +284,9 @@ describe('Live mobile turn boundaries', () => {
             frame(2120, 0);
             frame(2500, 0);
             assert.deepEqual(sent, ['audio_chunk', 'audio_chunk', 'audio_stream_end']);
+            assert.deepEqual(controller.timing.scheduled(2600, 2630), {
+                voiceSpanMs: 0, tailMs: 920, responseMs: 480, queueMs: 30, estimatedMs: 1430
+            });
             frame(3000, 0.1);
             frame(4000, 0);
             assert.deepEqual(sent.slice(3), ['audio_chunk', 'audio_stream_end']);
@@ -291,6 +294,7 @@ describe('Live mobile turn boundaries', () => {
             controller.handleSocketState('close');
             controller.handleSocketState('open');
             frame(5100, 0);
+            assert.equal(controller.timing.scheduled(5200, 5230), null);
             assert.equal(sent.at(-1), 'audio_chunk');
             controller.stop();
         } finally {
@@ -300,4 +304,27 @@ describe('Live mobile turn boundaries', () => {
             }
         }
     });
+});
+
+import { createTurnTiming } from '../static/js/audio.js';
+
+it('separates voice span, end marker, first playable packet and output queue', () => {
+    const clock = createTurnTiming();
+    clock.voice(0);
+    clock.voice(2000);
+    clock.flushed(2900);
+    assert.deepEqual(clock.scheduled(3500, 3540), {
+        voiceSpanMs: 2000, tailMs: 900, responseMs: 600, queueMs: 40, estimatedMs: 1540
+    });
+    assert.equal(clock.scheduled(3600, 3640), null);
+    clock.voice(4000);
+    assert.equal(clock.scheduled(4200, 4240), null);
+    clock.flushed(4900);
+    clock.voice(4950);
+    assert.equal(clock.scheduled(5000, 5050), null);
+    clock.reset();
+    clock.voice(6000);
+    clock.flushed(6900);
+    clock.reset();
+    assert.equal(clock.scheduled(7200, 7240), null);
 });

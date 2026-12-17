@@ -5,7 +5,7 @@ on:
     types: [opened]
     branches: [main]
     paths:
-      - backend/scripts/verify_d5_isolated.py
+      - backend/scripts/verify_recall_latency.py
 
 permissions:
   contents: read
@@ -19,9 +19,9 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.head.ref == 'finish/sensory-context-d5-20261217')
+       github.event.pull_request.head.ref == 'finish/live-playback-recovery-20261217')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
@@ -33,10 +33,31 @@ jobs:
       - name: Exercise local guards before any remote connection
         run: |
           python -m pip install --disable-pip-version-check pytest libsql cryptography fastapi uvicorn python-dotenv pydantic httpx "websockets>=12,<16" google-genai edge-tts
-          python -m pytest -q backend/tests/test_d5_isolated.py backend/tests/test_a3_isolated_turso_guard.py
+          python -m pytest -q backend/tests/test_recall_latency.py backend/tests/test_d5_isolated.py backend/tests/test_a3_isolated_turso_guard.py
       - name: Compare SQLite with the approved empty test database
         env:
           CHAPPIE_TEST_TURSO_DATABASE_URL: ${{ secrets.CHAPPIE_TEST_TURSO_DATABASE_URL }}
           CHAPPIE_TEST_TURSO_AUTH_TOKEN: ${{ secrets.CHAPPIE_TEST_TURSO_AUTH_TOKEN }}
           CHAPPIE_PRODUCTION_TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
-        run: python backend/scripts/verify_d5_isolated.py --remote --samples 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Each CLI excludes identifiers, SQL, transcripts and exception details.
+          # Publish only its own aggregate record as an annotation on the tested SHA.
+          measure() {
+            local tag=$1
+            shift
+            local file
+            file=$(mktemp)
+            if ! python "$@" | tee "$file"; then
+              grep "^${tag}_FAILED " "$file" | sed 's/^/::error::/'
+              return 1
+            fi
+            grep "^${tag}_RESULT " "$file" | sed 's/^/::notice::/'
+          }
+          measure RECALL backend/scripts/verify_recall_latency.py
+          measure RECALL backend/scripts/verify_recall_latency.py --remote
+          # A short paired smoke test on the PR, full distribution on demand.
+          samples=5
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then samples=20; fi
+          measure D5 backend/scripts/verify_d5_isolated.py --remote --samples "$samples"

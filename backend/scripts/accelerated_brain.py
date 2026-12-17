@@ -168,8 +168,26 @@ def _local_reply(message, ctx):
         "salut chappie",
     ):
         return "Salut ! Tu veux me raconter quelque chose ou me montrer un objet ?"
-    if "qui es-tu" in text or "comment tu t'appelles" in text:
+    # Interpret common identity questions independently of lexical definitions.
+    identity = re.sub(r"[-’']", " ", text)
+    identity = " ".join(identity.split())
+    if identity in (
+        "qui es tu", "tu es qui", "comment tu t appelles",
+        "comment tu t appelle", "comment t appelles tu",
+        "quel est ton prénom", "quel est ton nom", "c est quoi ton prénom",
+        "c est quoi ton nom", "tu t appelles comment",
+    ):
         return "Je suis Chappie. Je découvre ton monde à travers ce que tu m’apprends."
+    if identity in ("tu es chappie", "tu t appelles chappie", "tu t appelle chappie"):
+        return "Oui, je m’appelle Chappie."
+    if identity in ("j ai décidé de t appeler comme sa", "j ai décidé de t appeler comme ça"):
+        last = next(
+            (r["content"] for r in reversed(ctx["recent"]) if r["role"] == "user"), ""
+        )
+        if "chappie" in last.casefold():
+            return "D’accord, tu as choisi de m’appeler Chappie."
+    if identity in ("qui suis je", "comment je m appelle", "quel est mon prénom", "quel est mon nom"):
+        return "Je ne connais pas encore ton prénom avec certitude. Comment t’appelles-tu ?"
     if text in ("merci", "merci chappie"):
         return "Avec plaisir ! Qu’est-ce qu’on découvre ensuite ?"
     if "dernier message" in text or "qu'est-ce que je viens de dire" in text:

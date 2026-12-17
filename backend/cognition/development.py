@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 
@@ -418,13 +418,108 @@ def simulated_disposition(history: list[dict[str, Any]]) -> dict[str, Any]:
     return profile
 
 
+
+# The time scale is deliberately separate from the last twelve observations.
+# Each UTC day has one vote so an intensive session cannot establish a lasting
+# pattern. The rolling period lets a pattern change or expire without writes.
+LONGITUDINAL_WINDOW_DAYS = 28
+LONGITUDINAL_MIN_DAYS = 6
+LONGITUDINAL_MIN_SPAN_DAYS = 14
+LONGITUDINAL_MAX_IDLE_DAYS = 7
+LONGITUDINAL_DAILY_LIMIT = 12
+
+
+def _majority(votes: list[str]) -> str:
+    if not votes:
+        return "undetermined"
+    for direction in ("curious", "cautious"):
+        if votes.count(direction) * 3 >= 2 * len(votes):
+            return direction
+    return "mixed"
+
+
+def longitudinal_disposition(db, user_id: str, *, now: datetime | None = None) -> dict[str, Any]:
+    """Infer a reversible, dated software tendency on demand, not a human trait.
+
+    At most twelve newest rows per UTC day are returned in one query. A day
+    with incomplete, invalid or ambiguous evidence cannot be manufactured
+    from missing fields. This is not a hot-path chat or Live query.
+    """
+    now = datetime.now(timezone.utc) if now is None else now
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("La date de référence doit être horodatée.")
+    now = now.astimezone(timezone.utc)
+    today = now.date()
+    start = today - timedelta(days=LONGITUDINAL_WINDOW_DAYS - 1)
+    rows = db.execute(
+        """WITH daily_samples AS (
+            SELECT id, source, event_label, state_json, created_at,
+                ROW_NUMBER() OVER (PARTITION BY substr(created_at, 1, 10)
+                    ORDER BY id DESC) AS sample_rank
+            FROM affective_history
+            WHERE user_id=? AND substr(created_at, 1, 10) BETWEEN ? AND ?
+        ) SELECT id, source, event_label, state_json, created_at
+        FROM daily_samples WHERE sample_rank <= ?
+        ORDER BY created_at ASC, id ASC""",
+        (user_id, start.isoformat(), today.isoformat(), LONGITUDINAL_DAILY_LIMIT),
+    ).fetchall()
+    by_day: dict[str, list[tuple[int, str]]] = {}
+    for row in rows:
+        state = decode_affective_state(row["state_json"])
+        if (type(row["id"]) is not int or row["id"] <= 0
+                or state is None or not {"curiosity", "fear"} <= state.keys()
+                or not _evidence_text(row["source"], 40)
+                or not _evidence_text(row["event_label"], 120)):
+            continue
+        try:
+            stamp = datetime.fromisoformat(row["created_at"])
+            # record_affective_snapshot uses UTC. Reject ambiguous legacy/local
+            # clocks rather than attributing them to the wrong calendar day.
+            if stamp.utcoffset() != timedelta(0) or stamp > now or not start <= stamp.date() <= today:
+                continue
+        except (TypeError, ValueError, OverflowError):
+            continue
+        delta = state["curiosity"] - state["fear"]
+        vote = "curious" if delta > 0 else "cautious" if delta < 0 else "mixed"
+        by_day.setdefault(stamp.date().isoformat(), []).append((row["id"], vote))
+
+    daily = [{"date": day, "tendency": _majority([v for _, v in samples]),
+              "evidence_ids": [identifier for identifier, _ in samples]}
+             for day, samples in sorted(by_day.items())]
+    span = ((datetime.fromisoformat(daily[-1]["date"]).date()
+             - datetime.fromisoformat(daily[0]["date"]).date()).days if daily else 0)
+    idle = ((today - datetime.fromisoformat(daily[-1]["date"]).date()).days if daily else None)
+    # The current day counts once, and absence is not an implicit neutral vote.
+    sufficient = (len(daily) >= LONGITUDINAL_MIN_DAYS and span >= LONGITUDINAL_MIN_SPAN_DAYS
+                  and idle is not None and idle <= LONGITUDINAL_MAX_IDLE_DAYS)
+    return {
+        "simulated": True, "permanent_trait": False, "window_days": LONGITUDINAL_WINDOW_DAYS,
+        "observed_days": len(daily), "span_days": span, "idle_days": idle,
+        "minimum_observed_days": LONGITUDINAL_MIN_DAYS,
+        "minimum_span_days": LONGITUDINAL_MIN_SPAN_DAYS,
+        "maximum_idle_days": LONGITUDINAL_MAX_IDLE_DAYS,
+        "sufficient_evidence": sufficient,
+        "tendency": _majority([day["tendency"] for day in daily]) if sufficient else "undetermined",
+        "daily_evidence": daily,
+    }
+
+
 def suggested_initiative(db, user_id: str) -> dict[str, Any]:
     """On-demand preview only. Never run an experiment or create a goal."""
     from learning.causal_learning import suggest_supervised_learning_agenda
 
     profile = simulated_disposition(list_affective_history(db, user_id, 20))
-    result = {"disposition": profile, "question": None, "read_only": True,
+    longitudinal = longitudinal_disposition(db, user_id)
+    result = {"disposition": profile, "longitudinal_disposition": longitudinal,
+              "initiative_basis": "recent_only", "question": None, "read_only": True,
               "requires_supervisor_approval": True}
+    if longitudinal["sufficient_evidence"]:
+        if longitudinal["tendency"] != profile["tendency"] or longitudinal["tendency"] == "mixed":
+            # Neither a transient state nor a historical trend should override
+            # contrary evidence. Let the supervisor choose whether to explore.
+            result["initiative_basis"] = "conflicting_or_mixed_evidence"
+            return result
+        result["initiative_basis"] = "longitudinal_confirmed"
     if profile["initiative"] == "wait":
         return result
     agenda = suggest_supervised_learning_agenda(db, user_id, limit=1)["agenda"]

@@ -339,22 +339,25 @@
       "id": "C6",
       "description": "Persistance, correction et généralisation",
       "acceptance": "Appliquer une correction en contexte inédit et s’abstenir si le sens est ambigu",
-      "state": "partiel",
+      "state": "simulation",
       "evidence": [
         "backend/tests/test_language_corrections.py",
         "backend/tests/test_shared_brain_vocabulary_restart.py",
-        "backend/tests/test_sentence_practice.py"
+        "backend/tests/test_sentence_practice.py",
+        "backend/tests/test_independent_lexical_homonyms.py"
       ],
       "tests": [
         "backend/tests/test_language_corrections.py",
         "backend/tests/test_shared_brain_vocabulary_restart.py",
-        "backend/tests/test_sentence_practice.py"
+        "backend/tests/test_sentence_practice.py",
+        "backend/tests/test_independent_lexical_homonyms.py"
       ],
-      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
-      "pull_request": 615,
+      "validated_commit": "0410c23ba094d3f76ae36f1d253c497438c688b5",
+      "pull_request": 622,
       "human_required": false,
-      "dependencies": "Transfert entre deux phrases vérifié. Évaluer les homonymes et la généralisation sur un corpus indépendant.",
-      "real_world_verified": false
+      "dependencies": "",
+      "real_world_verified": false,
+      "scope": "Transfert supervisé après correction et redémarrage, homonymes et abstention. Pas de généralisation libre."
     },
     {
       "id": "D1",

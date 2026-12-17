@@ -19,11 +19,19 @@
 <p id="result" role="status" aria-live="polite"></p>
 <section aria-labelledby="camera-title">
 <h2 id="camera-title">Caméra de test</h2>
-<p>Seule la photo que tu choisis d’envoyer arrive au serveur de recette. Elle n’est ni analysée ni enregistrée.</p>
+<p>Seule la photo que tu choisis d’envoyer arrive au serveur de recette. Les pixels ne sont pas conservés. Le diagnostic ne fait aucun apprentissage.</p>
 <video id="camera-preview" width="300" playsinline muted autoplay hidden aria-label="Aperçu de la caméra"></video>
 <p><button id="camera-start" type="button">Activer la caméra</button>
 <button id="camera-send" type="button" disabled>Envoyer une image test</button>
 <button id="camera-stop" type="button" disabled>Arrêter la caméra</button></p>
+<fieldset>
+<legend>Apprendre une silhouette</legend>
+<p>Cadre un seul objet contrasté sur un fond uni, sans toucher les bords.</p>
+<p><label>Nom de l’objet <input id="visual-word" maxlength="80"></label></p>
+<p><label><input id="visual-confirmed" type="checkbox"> Je confirme que l’image montre cet objet</label></p>
+<p><button id="camera-teach" type="button" disabled>Enseigner cet objet</button>
+<button id="camera-recall" type="button" disabled>Retrouver l’objet</button></p>
+</fieldset>
 <p id="camera-result" role="status" aria-live="polite"></p>
 </section>
 </main><script src="/recipe/ui.js" defer></script></html>

@@ -1,0 +1,98 @@
+"""Local, supervised silhouette exercise using Chappie's existing learning functions."""
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+
+from accelerated_recipe_environment import build_environment
+from learning.language import advance_word, init_language_tables, normalize_word, record_heard_word
+from learning.sensory import associate_word_with_observation, init_sensory_tables, record_observation
+from learning.shape_memory import describe_mask, recognize_shape, teach_shape
+from world.world_model import init_world_tables, upsert_world_entity
+
+OWNER = "creator"
+UNKNOWN = {"candidate": None, "observation_id": None, "conflict": False,
+           "requires_confirmation": True, "read_only": True}
+
+
+def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
+    """Segment one contrasting object against a matte, uniform border."""
+    if not (8 <= width <= 96 and 8 <= height <= 96 and len(rgba) == width * height * 4):
+        raise ValueError("Invalid visual sample.")
+    def rgb(x, y):
+        start = (y * width + x) * 4
+        return rgba[start:start + 3]
+    background = rgb(0, 0)
+    def distance(x, y):
+        return max(abs(a - b) for a, b in zip(rgb(x, y), background))
+    border = (
+        [(x, y) for x in range(width) for y in (0, height - 1)]
+        + [(x, y) for y in range(1, height - 1) for x in (0, width - 1)]
+    )
+    if any(distance(x, y) > 24 for x, y in border):
+        raise ValueError("Object must be surrounded by a plain background.")
+    mask = ["".join("1" if distance(x, y) >= 55 else "0" for x in range(width))
+            for y in range(height)]
+    points = {(x, y) for y, row in enumerate(mask) for x, bit in enumerate(row) if bit == "1"}
+    if not points or len(points) > width * height * .8:
+        raise ValueError("One distinct object required.")
+    visited = set()
+    queue = [next(iter(points))]
+    visited.add(queue[0])
+    while queue:
+        x, y = queue.pop()
+        for point in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if point in points and point not in visited:
+                visited.add(point)
+                queue.append(point)
+    if len(visited) != len(points):
+        raise ValueError("One connected silhouette required.")
+    describe_mask(mask)
+    return mask
+
+
+def _database(workspace: Path) -> Path:
+    return Path(build_environment(workspace, {})["CHAPPIE_SQLITE_PATH"])
+
+
+def teach_visual(workspace: Path, label: str, mask: list[str], *, confirmed: bool):
+    if confirmed is not True:
+        raise ValueError("Explicit visual confirmation required.")
+    word = normalize_word(label)
+    describe_mask(mask)
+    with closing(sqlite3.connect(_database(workspace))) as db:
+        db.row_factory = sqlite3.Row
+        init_language_tables(db)
+        init_sensory_tables(db)
+        init_world_tables(db)
+        db.commit()
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT state FROM personal_vocabulary WHERE user_id=? AND word=?",
+                             (OWNER, word)).fetchone()
+            if row is None:
+                record_heard_word(db, OWNER, word, evidence="Isolated visual lesson")
+            if row is None or row["state"] == "heard":
+                advance_word(db, OWNER, word, "imitated", evidence="Confirmed visual lesson")
+            # This is the supervisor's annotation, not an analysis inferred
+            # from transport bytes or a claim that the software knew the label.
+            observation = record_observation(
+                db, OWNER, "vision", word, "recipe_supervised_visual_annotation",
+                metadata={"semantic_analysis_performed": True, "analysis_origin": "human_supervisor"},
+            )
+            associate_word_with_observation(db, OWNER, word, observation["observation_id"],
+                                           "Object explicitly named and confirmed by the supervisor")
+            if not db.execute("SELECT 1 FROM world_entities WHERE id=? AND user_id=?",
+                              ("object:" + word, OWNER)).fetchone():
+                upsert_world_entity(db, OWNER, "object:" + word, "object",
+                                    {"label": word}, "confirmed")
+            receipt = teach_shape(db, OWNER, word, mask, "Confirmed recipe silhouette", approved=True)
+            return {"learned": True, "word": word, "observation_id": receipt["observation_id"]}
+
+
+def recall_visual(workspace: Path, mask: list[str]):
+    with closing(sqlite3.connect(_database(workspace).as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        # A fresh workspace, including one with only a textual lesson, is unknown.
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='word_visual_associations'").fetchone():
+            return dict(UNKNOWN)
+        return recognize_shape(db, OWNER, mask)

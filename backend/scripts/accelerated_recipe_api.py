@@ -2,11 +2,14 @@
 import secrets
 from pathlib import Path
 from typing import Callable
+from urllib.parse import unquote
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 from accelerated_runtime_guard import validate_runtime_environment
 from accelerated_dialogue import respond
+from accelerated_visual_recipe import recall_visual, silhouette, teach_visual
 
 class Lesson(BaseModel):
     word: str = Field(min_length=1, max_length=100)
@@ -63,6 +66,46 @@ def create_recipe_app(env: dict[str, str], assistant: Callable) -> FastAPI:
             raise HTTPException(status_code=422, detail="Incomplete frame")
         return {"received": True, "width": width, "height": height,
                 "bytes_received": size, "analyzed": False, "learned": False}
+
+
+    async def visual_frame(request: Request, width: int, height: int):
+        if request.headers.get("content-type") != "application/octet-stream":
+            raise HTTPException(status_code=415, detail="Raw RGBA frame required")
+        frame = bytearray()
+        expected = width * height * 4
+        async for chunk in request.stream():
+            if len(frame) + len(chunk) > expected:
+                raise HTTPException(status_code=413, detail="Frame exceeds expected size")
+            frame.extend(chunk)
+        if len(frame) != expected:
+            raise HTTPException(status_code=422, detail="Incomplete frame")
+        return await run_in_threadpool(silhouette, bytes(frame), width, height)
+
+    @app.post("/recipe/camera/teach")
+    async def teach_image(request: Request, width: int = Query(ge=8, le=96),
+                          height: int = Query(ge=8, le=96), confirmed: bool = False,
+                          x_recipe_object: str = Header(default="", max_length=480),
+                          authorization: str = Header(default="")):
+        require_recipe_token(authorization)
+        if not confirmed:
+            raise HTTPException(status_code=422, detail="Explicit visual confirmation required")
+        try:
+            label = unquote(x_recipe_object, errors="strict")
+            mask = await visual_frame(request, width, height)
+            return await run_in_threadpool(teach_visual, workspace, label, mask, confirmed=True)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Invalid or ambiguous visual lesson") from None
+
+    @app.post("/recipe/camera/recall")
+    async def recall_image(request: Request, width: int = Query(ge=8, le=96),
+                           height: int = Query(ge=8, le=96),
+                           authorization: str = Header(default="")):
+        require_recipe_token(authorization)
+        try:
+            mask = await visual_frame(request, width, height)
+            return await run_in_threadpool(recall_visual, workspace, mask)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Invalid or ambiguous silhouette") from None
 
     @app.post("/recipe/chat")
     def chat(turn: Turn, authorization: str = Header(default="")):

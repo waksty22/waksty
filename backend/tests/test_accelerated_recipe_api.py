@@ -103,3 +103,64 @@ def test_camera_receipt_is_bounded_and_does_not_learn_or_call_provider(tmp_path)
                                   "bytes_received": 8, "analyzed": False, "learned": False}
     assert database.read_bytes() == before
     assert {path.name for path in workspace.iterdir()} == {"recipe.json", "recipe.sqlite3"}
+
+
+def test_visual_recipes_roundtrip_and_abstention(tmp_path):
+    shape = ["11000000"] * 3 + ["11111111"] * 2 + ["11000011"] * 3
+    different = ["11111111"] * 2 + ["11000011"] * 6
+
+    def pixels(mask, offset=4, scale=2):
+        data = bytearray([255] * (32 * 32 * 4))
+        for y, row in enumerate(mask):
+            for x, bit in enumerate(row):
+                if bit == "1":
+                    for dy in range(scale):
+                        for dx in range(scale):
+                            i = ((offset + y*scale + dy) * 32 + offset + x*scale + dx) * 4
+                            data[i:i+4] = bytes([0, 0, 0, 255])
+        return bytes(data)
+
+    def app(name):
+        workspace = tmp_path / name
+        database = initialize_workspace(workspace)
+        env = build_environment(workspace, {})
+        env["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"
+        return env, database
+
+    def no_provider(message, context):
+        raise AssertionError("visual recipe must not call a provider")
+
+    primary, db = app("primary")
+    independent, other_db = app("independent")
+    independent_before = other_db.read_bytes()
+    endpoint = "/recipe/camera/"
+    args = "?width=32&height=32"
+    headers = {"Authorization": "Bearer " + primary["CHAPPIE_API_TOKEN"],
+               "Content-Type": "application/octet-stream", "X-Recipe-Object": "chaise"}
+    before = db.read_bytes()
+    with TestClient(create_recipe_app(primary, no_provider)) as c:
+        assert c.post(endpoint+"teach"+args, headers=headers, content=pixels(shape)).status_code == 422
+        assert c.post(endpoint+"recall"+args, headers=headers, content=pixels(shape)).json()["candidate"] is None
+        assert c.post(endpoint+"teach"+args+"&confirmed=true", headers=headers,
+                      content=bytes([255])*4096).status_code == 422
+        assert db.read_bytes() == before
+        taught = c.post(endpoint+"teach"+args+"&confirmed=true", headers=headers, content=pixels(shape))
+        assert taught.status_code == 200, taught.text
+        assert taught.json()["word"] == "chaise"
+    before = db.read_bytes()
+    with TestClient(create_recipe_app(primary, no_provider)) as c:
+        match = c.post(endpoint+"recall"+args, headers=headers, content=pixels(shape, 6, 3)).json()
+        assert match["candidate"] == "chaise" and match["requires_confirmation"]
+        assert match["observation_id"] == taught.json()["observation_id"]
+        assert c.post(endpoint+"recall"+args, headers=headers,
+                      content=pixels(different)).json()["candidate"] is None
+        assert db.read_bytes() == before
+        conflict_headers = {**headers, "X-Recipe-Object": "fauteuil"}
+        assert c.post(endpoint+"teach"+args+"&confirmed=true", headers=conflict_headers,
+                      content=pixels(shape)).status_code == 200
+        conflict = c.post(endpoint+"recall"+args, headers=headers, content=pixels(shape)).json()
+        assert conflict["conflict"] and conflict["candidate"] is None
+    with TestClient(create_recipe_app(independent, no_provider)) as c:
+        other = {**headers, "Authorization": "Bearer " + independent["CHAPPIE_API_TOKEN"]}
+        assert c.post(endpoint+"recall"+args, headers=other, content=pixels(shape)).json()["candidate"] is None
+        assert other_db.read_bytes() == independent_before

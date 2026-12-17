@@ -50,3 +50,17 @@ Arrêter la caméra après l'essai. Quitter ou masquer la page coupe aussi
 la capture. L'accès depuis un téléphone réclame une recette HTTPS distincte ;
 le lanceur localhost n'expose pas de port sur le réseau. Cette étape ne
 valide ni reconnaissance d'objet, ni Android réel, ni microphone.
+
+
+## Apprendre et rappeler une silhouette
+
+Utiliser un objet non personnel et contrasté sur fond mat uni, en laissant
+un bord libre. Activer la caméra, saisir un nom, confirmer l'annotation
+et cliquer sur « Enseigner cet objet ». Le serveur apprend le contour
+au moyen du moteur de silhouettes de Chappie et ne stocke pas la photo.
+Redémarrer le serveur de recette, remettre l'objet dans le cadre à une
+autre taille et position, puis cliquer sur « Retrouver l’objet » sans
+lui redonner de nom. Le résultat est une proposition à confirmer ; une
+forme inconnue ou plusieurs correspondances ne doivent produire aucun
+nom. Les photos ordinaires, d'autres angles, la biométrie et Android
+réel ne sont pas validés par cet exercice hors ligne.

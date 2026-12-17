@@ -53,6 +53,11 @@ const cameraResult = field("camera-result");
 const cameraStart = field("camera-start");
 const cameraStop = field("camera-stop");
 const cameraSend = field("camera-send");
+const cameraTeach = field("camera-teach");
+const cameraRecall = field("camera-recall");
+function allowCameraActions(enabled) {
+  [cameraSend, cameraTeach, cameraRecall].forEach((button) => { button.disabled = !enabled; });
+}
 let stream = null;
 let generation = 0;
 let upload = null;
@@ -67,7 +72,7 @@ function stopCamera(message = "") {
   camera.hidden = true;
   cameraStart.disabled = false;
   cameraStop.disabled = true;
-  cameraSend.disabled = true;
+  allowCameraActions(false);
   if (message) cameraResult.textContent = message;
 }
 cameraStop.addEventListener("click", () => stopCamera("Caméra arrêtée."));
@@ -97,58 +102,85 @@ cameraStart.addEventListener("click", async () => {
     stream.getVideoTracks().forEach((track) => track.addEventListener("ended", () => {
       if (attempt === generation) stopCamera("Caméra déconnectée.");
     }));
-    cameraSend.disabled = false;
+    allowCameraActions(true);
     cameraResult.textContent = "Aperçu actif. Aucune image envoyée.";
   } catch {
     if (attempt === generation) stopCamera("Accès caméra refusé ou caméra indisponible.");
   }
 });
-cameraSend.addEventListener("click", async () => {
+async function sendFrame(mode) {
   if (!stream || !camera.videoWidth || !camera.videoHeight || upload) return;
   const token = field("token").value.trim();
   if (!token) {
     cameraResult.textContent = "Saisis d’abord le jeton de recette.";
     return;
   }
+  const headers = {"Content-Type": "application/octet-stream", "Authorization": "Bearer " + token};
+  if (mode === "teach") {
+    const word = field("visual-word").value.trim();
+    if (!word || !field("visual-confirmed").checked) {
+      cameraResult.textContent = "Indique le nom de l’objet et confirme que l’image le montre.";
+      return;
+    }
+    headers["X-Recipe-Object"] = encodeURIComponent(word);
+  }
   const active = generation;
   const controller = new AbortController();
   upload = controller;
-  cameraSend.disabled = true;
+  allowCameraActions(false);
   cameraResult.textContent = "Envoi de l’image de test…";
   try {
-    const scale = Math.min(1, 320 / Math.max(camera.videoWidth, camera.videoHeight));
+    const limit = mode === "check" ? 320 : 96;
+    const scale = Math.min(1, limit / Math.max(camera.videoWidth, camera.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(camera.videoWidth * scale));
     canvas.height = Math.max(1, Math.round(camera.videoHeight * scale));
     const context = canvas.getContext("2d");
     context.drawImage(camera, 0, 0, canvas.width, canvas.height);
     const frame = context.getImageData(0, 0, canvas.width, canvas.height).data;
-    const response = await fetch("/recipe/camera/check?width=" + canvas.width + "&height=" + canvas.height, {
-      method: "POST",
-      credentials: "omit",
-      cache: "no-store",
-      headers: {"Content-Type": "application/octet-stream", "Authorization": "Bearer " + token},
-      body: frame,
-      signal: controller.signal,
+    const query = "?width=" + canvas.width + "&height=" + canvas.height +
+                  (mode === "teach" ? "&confirmed=true" : "");
+    const response = await fetch("/recipe/camera/" + mode + query, {
+      method: "POST", credentials: "omit", cache: "no-store", headers,
+      body: frame, signal: controller.signal,
     });
     if (active !== generation) return;
     if (response.status === 401) {
       cameraResult.textContent = "Le jeton de recette n’est pas reconnu.";
       return;
     }
-    if (!response.ok) throw new Error("Frame rejected");
+    if (!response.ok) {
+      cameraResult.textContent = mode === "check" ? "Réception de l’image non confirmée."
+        : "Silhouette non exploitable. Place un seul objet devant un fond uni et laisse une marge.";
+      return;
+    }
     const result = await response.json();
     if (active !== generation) return;
+    if (mode === "teach") {
+      cameraResult.textContent = result.learned ? "Silhouette enseignée : " + result.word + "." : "Enseignement non confirmé.";
+      field("visual-confirmed").checked = false;
+      field("visual-word").value = "";
+      return;
+    }
+    if (mode === "recall") {
+      cameraResult.textContent = result.candidate ? "Ressemblance avec « " + result.candidate + " » (à confirmer)."
+        : result.conflict ? "Plusieurs silhouettes correspondent. Aucun nom proposé."
+        : "Je ne retrouve pas cette silhouette.";
+      return;
+    }
     if (result.received !== true || result.analyzed !== false || result.learned !== false) {
       throw new Error("Unexpected receipt");
     }
     cameraResult.textContent = "Image reçue (" + result.width + " × " + result.height + "). Ni analysée ni apprise.";
   } catch {
-    if (active === generation) cameraResult.textContent = "Réception de l’image non confirmée.";
+    if (active === generation) cameraResult.textContent = "Réponse non confirmée. Vérifie le rappel avant de réessayer.";
   } finally {
     if (upload === controller) {
       upload = null;
-      if (stream) cameraSend.disabled = false;
+      if (stream) allowCameraActions(true);
     }
   }
-});
+}
+cameraSend.addEventListener("click", () => sendFrame("check"));
+cameraTeach.addEventListener("click", () => sendFrame("teach"));
+cameraRecall.addEventListener("click", () => sendFrame("recall"));

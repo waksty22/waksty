@@ -63,7 +63,7 @@ def test_corrected_meaning_transfers_to_new_supervised_context(tmp_path):
     add_world_relation(db, "owner", "boat", "water", "flotte sur", source_type="confirmed")
     assert practice_sentence(db, "owner", "Le bateau flotte sur ?")["sentence"]
     correct_word_definition(db, "owner", "flotte", "reste à la surface", "Correction supervisée")
-    add_world_relation(db, "owner", "small", "water", "flotte", source_type="confirmed")
+    add_world_relation(db, "owner", "small", "water", "flotte sur", source_type="confirmed")
     db.commit()
     db.close()
     db = sqlite3.connect(path)

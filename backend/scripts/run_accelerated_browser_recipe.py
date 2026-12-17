@@ -38,6 +38,12 @@ def offline_assistant(message, context):
     return "Aucune définition personnelle trouvée pour ce message. Pour vérifier le rappel, saisis uniquement le mot."
 
 
+def local_listener(port):
+    # create_server uses SO_REUSEADDR on POSIX for TIME_WAIT, never SO_REUSEPORT.
+    # Listen before setting up USB so an already active server always wins.
+    return socket.create_server(("127.0.0.1", port))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
@@ -101,11 +107,11 @@ def main():
         ws_max_queue=8,
     )
     # Reserve the actual loopback socket before forwarding anything on the phone.
-    with socket.socket() as sock:
-        try:
-            sock.bind(("127.0.0.1", args.port))
-        except OSError:
-            parser.error("Port local occupé ou indisponible. Choisis un autre --port.")
+    try:
+        listener = local_listener(args.port)
+    except OSError:
+        parser.error("Port local occupé ou indisponible. Choisis un autre --port.")
+    with listener as sock:
         try:
             with android_usb(args.port) if args.android_usb else nullcontext():
                 target = (

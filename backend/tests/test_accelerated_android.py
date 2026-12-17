@@ -49,3 +49,23 @@ def test_failed_usb_setup_fails_closed(monkeypatch, serial):
     monkeypatch.setattr(usb, "_adb", adb)
     with pytest.raises(RuntimeError, match="USB"), usb.android_usb(8765):
         pytest.fail("No authorized phone or unavailable route")
+
+
+def test_real_loopback_immediate_restart_without_stealing_active_socket():
+    import socket
+
+    from run_accelerated_browser_recipe import local_listener
+
+    with local_listener(0) as listener:
+        address = listener.getsockname()
+        assert address[0] == "127.0.0.1"
+        with pytest.raises(OSError):
+            local_listener(address[1]).close()
+        with socket.create_connection(address, timeout=2) as client:
+            conn, _ = listener.accept()
+            with conn:
+                # The server closes first and leaves a TCP connection in TIME_WAIT.
+                conn.shutdown(socket.SHUT_WR)
+                assert client.recv(1) == b""
+    with local_listener(address[1]) as reopened:
+        assert reopened.getsockname() == address

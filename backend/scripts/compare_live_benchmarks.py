@@ -13,7 +13,13 @@ def compare(local, remote):
         if (report["samples"], report["cycles"], report["messages"]) != (n, 2*n, 4*n):
             raise ValueError("Workload or durability mismatch")
     result = {}
-    for metric in ("startup_ms", "pcm_to_first_audio_ms"):
+    metrics = ["startup_ms", "pcm_to_first_audio_ms"]
+    extra = "chat_live_completion_ms"
+    if (extra in local) != (extra in remote):
+        raise ValueError("Completion metric missing from one report")
+    if extra in local:
+        metrics.append(extra)
+    for metric in metrics:
         result[metric] = {}
         for quantile in ("p50", "p95"):
             a, b = local[metric][quantile], remote[metric][quantile]

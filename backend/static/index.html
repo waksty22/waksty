@@ -2162,6 +2162,7 @@ Sélectionne une catégorie pour consulter les données.
       if (!model) return;
 
       model.autoRotate = !model.autoRotate;
+      model.chappieRotationPreference = model.autoRotate;
 
       if (button) {
         button.textContent = model.autoRotate
@@ -2219,12 +2220,13 @@ Sélectionne une catégorie pour consulter les données.
         status.textContent = available
           ? "Modèle 3D chargé. Utilise les flèches pour changer de vue."
           : "Vue 3D indisponible. Le portrait local est affiché.";
-        model.autoRotate = available && !motion.matches;
+        model.autoRotate = available && (model.chappieRotationPreference ?? !motion.matches);
         rotation.textContent = model.autoRotate ? "⏸ Pause rotation" : "▶ Reprendre rotation";
       }
 
       motion.addEventListener?.("change", (event) => {
         if (event.matches) {
+          model.chappieRotationPreference = false;
           model.autoRotate = false;
           rotation.textContent = "▶ Reprendre rotation";
         }

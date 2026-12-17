@@ -1939,3 +1939,118 @@ def test_live_brain_refresh_failure_closes_session_instead_of_reusing_stale_cont
         and "cerveau partagé n'a pas pu être actualisé" in item.get("message", "").lower()
         for item in client.sent
     )
+
+
+def test_live_repeated_turns_interrupt_reconnect_and_measure_only_released_audio(
+    monkeypatch, tmp_path, caplog
+):
+    """Two independent WebSocket sessions share only the committed SQLite store."""
+    import server
+
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("CHAPPIE_COGNITIVE_CYCLE_STORAGE", "1")
+    for key in ("TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "CHAPPIE_ALLOW_TURSO_MIGRATION"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(server, "DB_PATH", tmp_path / "reconnect.sqlite")
+    monkeypatch.setattr(server, "STORAGE_MIGRATION_PENDING_CUTOVER", False)
+    monkeypatch.setattr(server, "GEMINI_API_KEY", "fake")
+    server.init_db()
+    caplog.set_level("INFO", logger="chappie")
+    turns = 12
+    pcm = "AAAAAAAAAAAAAA=="
+
+    class Client(FakeClientWebSocket):
+        def __init__(self):
+            super().__init__([])
+            self.frames = asyncio.Queue()
+
+        async def send_json(self, payload):
+            await super().send_json(payload)
+            if payload["type"] in ("connected", "turn_complete"):
+                self.frames.put_nowait({"action": "audio_chunk", "pcm_data": "AQI="})
+                self.frames.put_nowait({"action": "audio_stream_end"})
+
+        async def receive_json(self):
+            return await self.frames.get()
+
+    class Provider(FakeGeminiLiveSocket):
+        def __init__(self, disconnect):
+            super().__init__()
+            self.disconnect = disconnect
+            self.responses = asyncio.Queue()
+            self.n = 0
+
+        async def send(self, raw):
+            await super().send(raw)
+            if not self.sent[-1].get("realtimeInput", {}).get("audioStreamEnd"):
+                return
+            self.n += 1
+            if self.n > turns:
+                if self.disconnect:
+                    self.responses.put_nowait({"inputTranscription": {"text": "inachevé"}})
+                self.responses.put_nowait(None)
+                return
+            if self.n == 3:
+                self.responses.put_nowait({
+                    "modelTurn": {"parts": [{"inlineData": {"data": "AQEBAQEBAQE=",
+                                                            "mimeType": "audio/pcm"}}]}
+                })
+                self.responses.put_nowait({"interrupted": True})
+            self.responses.put_nowait({
+                "inputTranscription": {"text": "zorbital"},
+                "outputTranscription": {"text": "inconnu" if self.n == 5 else "zorbital"},
+                "modelTurn": {"parts": [{"inlineData": {"data": pcm,
+                                                        "mimeType": "audio/pcm;rate=24000"}}]},
+                "turnComplete": True,
+            })
+
+        async def __anext__(self):
+            content = await self.responses.get()
+            if content is None:
+                raise StopAsyncIteration
+            return json.dumps({"serverContent": content})
+
+    async def session(disconnect):
+        provider = Provider(disconnect)
+
+        @asynccontextmanager
+        async def fake_connection(websocket):
+            yield provider
+
+        monkeypatch.setattr(server, "supervised_gemini_connection", fake_connection)
+        client = Client()
+        ticket = server.live_ws_tickets.issue("creator")
+        await asyncio.wait_for(server.websocket_endpoint(client, ticket=ticket), timeout=30)
+        await asyncio.gather(*server._conversation_finalization_tasks)
+        types = [item["type"] for item in client.sent]
+        assert types.count("turn_complete") == turns
+        assert types.count("interrupt") == 1
+        assert types.count("speech_blocked") == 1
+        assert [p["audio"] for p in client.sent if p["type"] == "audio_stream"] == [pcm] * (turns - 1)
+        if not disconnect:
+            assert "zorbital" in provider.initial_history_text
+
+    asyncio.run(session(True))
+    asyncio.run(session(False))
+    traces = [m for m in caplog.messages if m.startswith("[LIVE AUDIO PHASES]")]
+    from scripts.summarize_live_timing import summarize
+    summary = summarize(caplog.messages)
+    assert summary["released"]["end_to_first_ws_send_ms"]["n"] == 2 * (turns - 1)
+    assert summary["blocked"] == 2 and summary["invalid"] == 0
+    assert len(traces) == 2 * turns
+    assert sum("end_to_first_ws_send_ms=unavailable gate=False" in m for m in traces) == 2
+    assert all("unavailable" not in m for m in traces if "gate=True" in m)
+    assert all("zorbital" not in m and "inachevé" not in m for m in traces)
+    assert server._live_elapsed_ms(0.5, 0.25) == "-250.0"
+    with server.db_connection() as db:
+        for query in (
+            "SELECT COUNT(*) FROM cognitive_cycle_runs WHERE status='completed'",
+            "SELECT COUNT(*) FROM journal WHERE kind='gemini_live'",
+            "SELECT COUNT(*) FROM sensory_observations WHERE source='gemini_live_transcription'",
+            "SELECT COUNT(*) FROM conversations WHERE role='user' AND content='zorbital'",
+        ):
+            assert db.execute(query).fetchone()[0] == 2 * turns, query
+        assert db.execute("SELECT COUNT(*) FROM conversations WHERE content='inachevé'").fetchone()[0] == 1
+        assert db.execute(
+            "SELECT COUNT(*) FROM conversation_finalization_outbox WHERE status='pending'"
+        ).fetchone()[0] == 0

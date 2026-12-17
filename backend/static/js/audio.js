@@ -77,6 +77,37 @@ function floatToPcm16Base64(samples) {
     return btoa(binary);
 }
 
+// Only duration counters stay in memory. A new burst before a reply makes
+// attribution ambiguous, so discard that measurement rather than guess.
+export function createTurnTiming() {
+    let first = null, last = null, end = null, ambiguous = false;
+    function reset() {
+        first = last = end = null;
+        ambiguous = false;
+    }
+    return {
+        voice(now) {
+            if (end !== null) ambiguous = true;
+            if (first === null) first = now;
+            last = now;
+        },
+        flushed(now) {
+            if (last !== null && end === null) end = now;
+        },
+        scheduled(received, scheduled) {
+            if (ambiguous || end === null || ![first, last, end, received, scheduled].every(Number.isFinite)
+                || first > last || last > end || end > received || received > scheduled) return null;
+            const sample = {
+                voiceSpanMs: last - first, tailMs: end - last, responseMs: received - end,
+                queueMs: scheduled - received, estimatedMs: scheduled - last
+            };
+            reset();
+            return sample;
+        },
+        reset
+    };
+}
+
 export async function initLiveAudioStream(socket, isSessionReady = () => true, signal) {
     let stream = null;
     let source = null;
@@ -92,6 +123,7 @@ export async function initLiveAudioStream(socket, isSessionReady = () => true, s
     let fallbackFlushPending = false;
     let fallbackOverflowWarned = false;
     const audioActivityGate = createLiveAudioActivityGate();
+    const timing = createTurnTiming();
     let audioSent = false;
     let socketWasOpen = socket?.readyState === WebSocket.OPEN;
     const MAX_PREFLIGHT_CHUNKS = 256;
@@ -255,6 +287,7 @@ export async function initLiveAudioStream(socket, isSessionReady = () => true, s
             if (!socket || stopped) return;
             if (socket.readyState !== WebSocket.OPEN) {
                 socketWasOpen = false;
+                timing.reset();
                 audioSent = false;
                 // A transcript acknowledgement can be lost when the transport
                 // drops. Do not leave local preflight waiting forever for a
@@ -271,13 +304,18 @@ export async function initLiveAudioStream(socket, isSessionReady = () => true, s
             const input = event.inputBuffer.getChannelData(0);
             // Filter sustained silence before recognition startup, resampling,
             // PCM allocation and Base64 work. Keep the trailing VAD window.
-            const activity = audioActivityGate(input, performance.now());
+            const captured = performance.now();
+            const activity = audioActivityGate(input, captured);
+            if (activity === 'speech') timing.voice(captured);
             if (activity === 'silence') {
                 // Automatic VAD stays on. Flush once after the last transmitted
                 // tail, never ahead of local recognition or queued audio.
                 if (audioSent && !pendingChunks.length && !awaitingContext) {
                     try {
-                        if (socket.send({ action: 'audio_stream_end' }) !== false) audioSent = false;
+                        if (socket.send({ action: 'audio_stream_end' }) !== false) {
+                            timing.flushed(performance.now());
+                            audioSent = false;
+                        }
                     } catch (_) {
                         // A failed send is retried only on this same open socket.
                     }
@@ -332,7 +370,9 @@ export async function initLiveAudioStream(socket, isSessionReady = () => true, s
             (preflightEnabled ? " Rappel mémoire préalable activable." : " VAD direct (prétranscription indisponible).")
         );
         return {
+            timing,
             handleSocketState(state) {
+                if (state === 'close' || state === 'open') timing.reset();
                 if (state === 'close') {
                     audioSent = false;
                     socketWasOpen = false;
@@ -351,6 +391,7 @@ export async function initLiveAudioStream(socket, isSessionReady = () => true, s
                 // local recognition pass; server readiness alone is not speech.
             },
             stop() {
+                timing.reset();
                 stopped = true;
                 pendingChunks = [];
                 pendingChars = 0;
@@ -385,7 +426,7 @@ export async function initLiveAudioStream(socket, isSessionReady = () => true, s
     }
 }
 
-export async function playAudioChunk(base64Data, rate = 24000) {
+export async function playAudioChunk(base64Data, rate = 24000, onScheduled) {
     try {
         if (!base64Data || typeof base64Data !== 'string') return;
         const generation = playbackGeneration;
@@ -417,8 +458,17 @@ export async function playAudioChunk(base64Data, rate = 24000) {
         if (nextPlayTime < now) nextPlayTime = now + 0.03;
         activeAudioSources.add(source);
         source.onended = () => activeAudioSources.delete(source);
-        source.start(nextPlayTime);
+        try {
+            source.start(nextPlayTime);
+        } catch (error) {
+            activeAudioSources.delete(source);
+            throw error;
+        }
+        const start = nextPlayTime;
         nextPlayTime += audioBuffer.duration;
+        if (typeof onScheduled === 'function' && audioCtx.state === 'running') {
+            onScheduled(performance.now() + Math.max(0, start - audioCtx.currentTime) * 1000);
+        }
     } catch (error) {
         console.error("Erreur de lecture du chunk audio Live :", error);
     }

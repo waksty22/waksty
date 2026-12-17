@@ -109,6 +109,10 @@ def _source_matches_event(
         """,
         (item.get("source_conversation_id"),),
     ).fetchone()
+    return _matches_source_row(user_id, item, source)
+
+
+def _matches_source_row(user_id: str, item: dict[str, Any], source: Any) -> bool:
     if source is None:
         return False
     content = source["content"]
@@ -681,7 +685,7 @@ def search_autobiographical_events(
     # Scan the complete autobiographical history in bounded keyset pages.
     # Keep only the best requested results in memory so recall remains usable
     # for very long-lived users without loading the entire journal at once.
-    # Resolve remote table metadata lazily, once only if a page has matches.
+    # Read source availability with the first page, without a metadata round trip.
     source_table_exists: bool | None = None
     ranked: list[_RankedEpisode] = []
     # Larger bounded pages reduce remote Turso round-trips for long histories.
@@ -693,7 +697,9 @@ def search_autobiographical_events(
             rows = db.execute(
                 """
                 SELECT id, source_conversation_id, actor, event_type, content,
-                       happened_at, importance
+                       happened_at, importance,
+                       EXISTS(SELECT 1 FROM sqlite_master WHERE type='table'
+                              AND name='conversations') AS has_sources
                 FROM autobiographical_events
                 WHERE user_id=?
                 ORDER BY id DESC
@@ -715,9 +721,12 @@ def search_autobiographical_events(
             ).fetchall()
         if not rows:
             break
+        if source_table_exists is None:
+            source_table_exists = bool(rows[0]["has_sources"])
         page_candidates: list[_RankedEpisode] = []
         for row in rows:
             item = episode_view(row)
+            item.pop("has_sources", None)
             if not _is_valid_autobiographical_event(item):
                 continue
             normalized_content = _normalize_search_text(item["content"])
@@ -771,15 +780,23 @@ def search_autobiographical_events(
     )
     if preferred_user_event is not None and limit > 1:
         source_event_id = int(preferred_user_event["id"])
+        # Fetch the original alongside its copy. Keep the Python comparison
+        # (including Unicode whitespace, embedded NULs and truncation).
+        columns = join = ""
+        if source_table_exists:
+            columns = ", original.user_id, original.role, original.content AS original_text, original.created_at"
+            join = ("JOIN conversations original ON original.id=target.source_conversation_id "
+                    "AND original.user_id=target.user_id")
         linked = db.execute(
             f"""
             SELECT target.id, target.source_conversation_id, target.actor, target.event_type,
-                   target.content, target.happened_at, target.importance
+                   target.content, target.happened_at, target.importance {columns}
             FROM autobiographical_links l
             JOIN autobiographical_events source
               ON source.id=l.source_event_id AND source.user_id=l.user_id
             JOIN autobiographical_events target
               ON target.id=l.target_event_id AND target.user_id=l.user_id
+            {join}
             WHERE l.user_id=? AND l.relation_type='same_dialogue_turn'
               AND l.source_event_id=?
               {_dialogue_filter(bool(source_table_exists))}
@@ -790,11 +807,13 @@ def search_autobiographical_events(
         ).fetchall()
         for row in linked:
             item = episode_view(row)
-            if (
-                not _is_valid_autobiographical_event(item)
-                or not _source_matches_event(db, user_id, item, source_table_exists)
-            ):
+            if not _is_valid_autobiographical_event(item):
                 continue
+            if source_table_exists:
+                original = {key: item.pop(key) for key in ("user_id", "role", "created_at")}
+                original["content"] = item.pop("original_text")
+                if not _matches_source_row(user_id, item, original):
+                    continue
             if int(item["id"]) in selected_ids:
                 continue
             item["relevance_score"] = 0.0

@@ -989,6 +989,9 @@ document.addEventListener("DOMContentLoaded", () => {
             return `${wsProtocol}//${window.location.host}/ws?ticket=${encodeURIComponent(ticketData.ticket)}`;
         };
 
+        const latency = document.getElementById("liveLatency");
+        const estimates = [];
+        if (latency) latency.textContent = "";
         liveSocket = initWebSocket(wsUrlFactory, (data) => {
             if (sessionGeneration !== liveStartGeneration) return;
             if (data.type === "connected") sessionReady = true;
@@ -1019,9 +1022,30 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             if (data.type === "audio_stream" && data.audio) {
-                playAudioChunk(data.audio, data.sample_rate || 24000);
+                const timing = liveRecorder?.timing;
+                const received = performance.now();
+                playAudioChunk(data.audio, data.sample_rate || 24000, scheduled => {
+                    if (!latency || !timing || sessionGeneration !== liveStartGeneration) return;
+                    const sample = timing.scheduled(received, scheduled);
+                    if (!sample) return;
+                    estimates.push(sample.estimatedMs);
+                    if (estimates.length > 100) estimates.shift();
+                    const ordered = [...estimates].sort((a, b) => a - b);
+                    const quantile = p => Math.round(ordered[Math.ceil(p * ordered.length) - 1]);
+                    latency.textContent = [
+                        "Fin de voix détectée → lecture planifiée " + Math.round(sample.estimatedMs) + " ms",
+                        "Voix détectée sur " + Math.round(sample.voiceSpanMs) + " ms",
+                        "Avant envoi de fin " + Math.round(sample.tailMs) + " ms",
+                        "Attente du premier audio " + Math.round(sample.responseMs) + " ms",
+                        "Mise en lecture " + Math.round(sample.queueMs) + " ms",
+                        ordered.length + " tours mesurés · p50 " + quantile(0.50) + " ms · p95 " + quantile(0.95) + " ms"
+                    ].join(" · ");
+                });
             }
 
+            if (["interrupt", "speech_blocked", "turn_complete", "error"].includes(data.type)) {
+                liveRecorder?.timing?.reset();
+            }
             if (data.type === "interrupt") {
                 interruptAudioPlayback();
                 console.info("Gemini Live a interrompu sa réponse audio.");
@@ -1289,7 +1313,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (chatInput) chatInput.value = "";
         const button = document.getElementById("sendBtn");
         if (button) button.disabled = false;
-        for (const id of ["out", "liveTranscript"]) {
+        for (const id of ["out", "liveTranscript", "liveLatency"]) {
             const node = document.getElementById(id);
             if (node) node.textContent = "";
         }

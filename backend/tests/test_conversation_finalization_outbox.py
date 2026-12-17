@@ -761,3 +761,51 @@ def test_reject_out_of_range_cursors_before_binding():
             with pytest.raises(ValueError):
                 operation()
         assert db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0
+
+
+def test_live_pair_one_insert_with_non_adjacent_sources_and_atomic_rollback(tmp_path, monkeypatch):
+    from contextlib import closing, contextmanager
+    import libsql
+    from storage.libsql_adapter import LibSQLConnectionAdapter
+
+    path = tmp_path / "live-pair.db"
+    _isolate_database(monkeypatch, path)
+    calls = []
+
+    class Metered(LibSQLConnectionAdapter):
+        def execute(self, sql, parameters=()):
+            if sql.strip().startswith("INSERT"):
+                calls.append(" ".join(sql.split()))
+            return super().execute(sql, parameters)
+
+    @contextmanager
+    def connect():
+        with closing(Metered(libsql.connect(str(path)))) as db, db:
+            yield db
+
+    monkeypatch.setattr(server, "db_connection", connect)
+    with connect() as db:
+        db.execute("""CREATE TRIGGER interleave AFTER INSERT ON conversations
+            WHEN NEW.role='user' AND NEW.user_id='creator'
+            BEGIN INSERT INTO conversations (user_id,role,content,created_at)
+            VALUES ('other','user','autre',NEW.created_at); END""")
+    server.ensure_user_state_initialized("creator")
+    server.ensure_user_state_initialized("creator")
+    assert sum("INTO skills " in s for s in calls) == 1
+    assert server.save_conversation_turn("creator", "mot", "mot", "gemini_live", True) == 3
+    assert sum("INTO conversations(" in s for s in calls) == 1
+    with connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM skills").fetchone()[0] == 6
+        assert [tuple(row) for row in db.execute(
+            "SELECT source_conversation_id,actor FROM autobiographical_events ORDER BY 1"
+        )] == [(1, "user"), (3, "assistant")]
+        assert db.execute(
+            "SELECT through_conversation_id FROM conversation_finalization_outbox"
+        ).fetchone()[0] == 3
+        db.execute("""CREATE TRIGGER reject_assistant BEFORE INSERT ON conversations
+            WHEN NEW.role='assistant' BEGIN SELECT RAISE(IGNORE); END""")
+    with pytest.raises(RuntimeError, match="incomplète"):
+        server.save_conversation_turn("creator", "refus", "refus", "gemini_live", True)
+    with connect() as db:
+        assert db.execute("SELECT COUNT(*) FROM conversations").fetchone()[0] == 3
+        assert db.execute("SELECT COUNT(*) FROM conversation_finalization_outbox").fetchone()[0] == 1

@@ -498,6 +498,12 @@ MAX_LIVE_TEXT_CHUNK_CHARS = 20_000
 MAX_LIVE_TRANSCRIPT_CHARS = 100_000
 
 
+def _live_elapsed_ms(start: float | None, end: float | None) -> str:
+    if start is None or end is None:
+        return "unavailable"
+    return f"{(end - start) * 1000:.1f}"
+
+
 def _append_live_audio_chunk(
     chunks: list[dict], data: Any, sample_rate: int, current_chars: int
 ) -> int:
@@ -1750,16 +1756,16 @@ def ensure_user_state_initialized(user_id: str) -> None:
         ]
         if missing_skills:
             skill_columns = _skill_table_columns(db)
-            if "xp" in skill_columns:
-                skill_insert_sql = """INSERT OR IGNORE INTO skills
-                    (user_id, skill_name, level, xp, evidence, updated_at)
-                    VALUES (?, ?, 0.0, 0.0, ?, ?)"""
-            else:
-                skill_insert_sql = """INSERT OR IGNORE INTO skills
-                    (user_id, skill_name, level, evidence, updated_at)
-                    VALUES (?, ?, 0.0, ?, ?)"""
-            for skill_id, label in missing_skills:
-                db.execute(skill_insert_sql, (user_id, skill_id, label, now))
+            # At most the six fixed default branches. Preserve supervised
+            # rows even if two sessions are initialized concurrently.
+            xp_column, xp_value = (", xp", ", 0.0") if "xp" in skill_columns else ("", "")
+            values = ", ".join([f"(?, ?, 0.0{xp_value}, ?, ?)"] * len(missing_skills))
+            db.execute(
+                f"""INSERT OR IGNORE INTO skills
+                    (user_id, skill_name, level{xp_column}, evidence, updated_at)
+                    VALUES {values}""",
+                tuple(value for key, label in missing_skills for value in (user_id, key, label, now)),
+            )
 
 def get_emotions(user_id: str) -> dict[str, Any]:
     """Read emotional state without initializing or writing rows."""
@@ -2740,24 +2746,28 @@ def save_conversation_turn(
     try:
         with db_connection() as db:
             source_conversation_ids: list[int] = []
-            if user_text:
-                cursor = db.execute(
-                    """
-                    INSERT INTO conversations(user_id, role, content, created_at)
-                    VALUES(?,?,?,?)
-                    """,
-                    (user_id, "user", user_text, now),
-                )
-                source_conversation_ids.append(int(cursor.lastrowid))
-            if assistant_text:
-                cursor = db.execute(
-                    """
-                    INSERT INTO conversations(user_id, role, content, created_at)
-                    VALUES(?,?,?,?)
-                    """,
-                    (user_id, "assistant", assistant_text, now),
-                )
-                source_conversation_ids.append(int(cursor.lastrowid))
+            if (source == "gemini_live" and user_text and assistant_text
+                    and getattr(db, "supports_remote_transactions_only", False)):
+                # SQLite does not guarantee RETURNING order. Index only the two
+                # actual source IDs, even if a trigger inserted a row in between.
+                rows = db.execute(
+                    """INSERT INTO conversations(user_id, role, content, created_at)
+                       VALUES (?, 'user', ?, ?), (?, 'assistant', ?, ?)
+                       RETURNING id, role""",
+                    (user_id, user_text, now, user_id, assistant_text, now),
+                ).fetchall()
+                if len(rows) != 2 or {row["role"] for row in rows} != {"user", "assistant"}:
+                    raise RuntimeError("Écriture incomplète du tour Live.")
+                source_conversation_ids = sorted(int(row["id"]) for row in rows)
+            else:
+                for role, content in (("user", user_text), ("assistant", assistant_text)):
+                    if content:
+                        cursor = db.execute(
+                            """INSERT INTO conversations(user_id, role, content, created_at)
+                               VALUES(?,?,?,?)""",
+                            (user_id, role, content, now),
+                        )
+                        source_conversation_ids.append(int(cursor.lastrowid))
             db.execute(
                 """
                 INSERT INTO journal(user_id, entry, kind, created_at)
@@ -7916,6 +7926,7 @@ async def websocket_endpoint(
         "executed_tool_calls": 0,
         "response_started_at": None,
         "first_output_at": None,
+        "first_pcm_at": None,
     }
 
     audio_pending = False
@@ -8515,6 +8526,7 @@ async def websocket_endpoint(
                     if server_content.get("interrupted"):
                         live_turn_state["audio"] = []
                         live_turn_state["audio_chars"] = 0
+                        live_turn_state["first_pcm_at"] = None
                         live_turn_state["assistant"] = ""
                         await websocket.send_json({"type": "interrupt"})
                     input_transcription = server_content.get("inputTranscription") or {}
@@ -8611,6 +8623,8 @@ async def websocket_endpoint(
                                 live_turn_state["audio"], inline["data"], sample_rate,
                                 live_turn_state["audio_chars"],
                             )
+                            if live_turn_state["first_pcm_at"] is None and live_turn_state["audio"]:
+                                live_turn_state["first_pcm_at"] = time.monotonic()
                         elif (
                             isinstance(part.get("text"), str)
                             and len(part["text"]) <= MAX_LIVE_TEXT_CHUNK_CHARS
@@ -8732,12 +8746,15 @@ async def websocket_endpoint(
                                 live_turn_completed_at - completed_audio_end,
                                 live_release_started_at - completed_audio_end,
                             )
+                        first_sent_at = None
                         if lexical_gate_passed:
                             for audio_chunk in live_turn_state["audio"]:
                                 await websocket.send_json({
                                     "type": "audio_stream",
                                     **audio_chunk,
                                 })
+                                if first_sent_at is None:
+                                    first_sent_at = time.monotonic()
                             if assistant_text:
                                 await websocket.send_json({
                                     "type": "text", "text": assistant_text,
@@ -8752,6 +8769,22 @@ async def websocket_endpoint(
                                     "vocabulary_and_length": "Chappie doit se limiter à un seul mot déjà entendu.",
                                 }.get(speech_reason, "Chappie n'a pas encore acquis les mots nécessaires pour prononcer cette réponse."),
                             })
+                        # All timestamps here share the server monotonic clock. The
+                        # provider can start returning PCM before the input end marker.
+                        if completed_audio_end is not None:
+                            pcm_at = live_turn_state["first_pcm_at"]
+                            log.info(
+                                "[LIVE AUDIO PHASES] input_to_end_ms=%s end_to_first_pcm_ms=%s "
+                                "end_to_provider_complete_ms=%.1f decision_after_complete_ms=%.1f "
+                                "first_ws_send_ms=%s end_to_first_ws_send_ms=%s gate=%s",
+                                _live_elapsed_ms(live_response_started_at, completed_audio_end),
+                                _live_elapsed_ms(completed_audio_end, pcm_at),
+                                (live_turn_completed_at - completed_audio_end) * 1000,
+                                (live_release_started_at - live_turn_completed_at) * 1000,
+                                _live_elapsed_ms(live_release_started_at, first_sent_at),
+                                _live_elapsed_ms(completed_audio_end, first_sent_at),
+                                lexical_gate_passed,
+                            )
                         # Source conversation and outbox are already committed;
                         # consolidate history only after releasing the generated speech.
                         if live_turn_persisted:
@@ -8789,6 +8822,7 @@ async def websocket_endpoint(
                         live_turn_state["assistant"] = ""
                         live_turn_state["audio"] = []
                         live_turn_state["audio_chars"] = 0
+                        live_turn_state["first_pcm_at"] = None
 
                         refresh_succeeded = False
                         try:

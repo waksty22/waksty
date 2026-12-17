@@ -36,6 +36,7 @@ def _matching_relations(db, owner, terms):
                    for start in range(1, min(6, len(terms) - 1))
                    for end in range(start + 1, min(len(terms), start + 4))})
     slots = ",".join("?" for _ in keys)
+    normalized_query = " ".join(terms).casefold()
     cursor = 0
     while True:
         rows = db.execute(
@@ -57,7 +58,7 @@ def _matching_relations(db, owner, terms):
             if not (subject and predicate and target):
                 continue
             comparison = " ".join((subject, predicate, "?" if terms[-1] == "?" else target))
-            if comparison.casefold() == " ".join(terms).casefold():
+            if comparison.casefold() == normalized_query:
                 yield (subject, predicate, target), {
                     k: row[k] for k in ("id", "subject_id", "predicate", "object_id", "source_type", "confidence")
                 }
@@ -71,7 +72,11 @@ def practice_sentence(db, user_id, text):
     owner = _require_user_id(user_id)
     if not isinstance(text, str) or not 1 <= len(text) <= 256:
         raise ValueError("Phrase invalide.")
-    terms = text.strip().removesuffix(".").strip().split()
+    normalized = text.strip().removesuffix(".").strip()
+    # Accept a completion marker attached to the predicate as well as a spaced marker.
+    if normalized.endswith("?"):
+        normalized = normalized[:-1].rstrip() + " ?"
+    terms = normalized.split()
     if (not 3 <= len(terms) <= 13 or not all(_word(t) for t in terms[:-1])
             or not (terms[-1] == "?" or _word(terms[-1]))):
         raise ValueError("Indique un sujet, une relation puis un complément ou un point d’interrogation.")

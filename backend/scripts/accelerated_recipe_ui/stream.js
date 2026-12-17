@@ -76,10 +76,11 @@ function play(owner, bytes) {
 }
 
 start.onclick = async () => {
-  if (current || capture || !consent.checked || !field("token").value.trim()) {
+  if (current || capture || localSession || !consent.checked || !field("token").value.trim()) {
     status.textContent = "Termine les autres captures et confirme l’envoi à Gemini.";
     return;
   }
+  stopSpeech();
   clearDictation();
   resetLive();
   const active = current = {end:0};
@@ -176,6 +177,9 @@ function suspend() {
   finish("Micro arrêté.");
   cancelCapture();
 }
+field("voice").addEventListener("toggle",()=>{
+  if (!field("voice").open) finish("Micro arrêté.");
+});
 window.addEventListener("pagehide",suspend);
 window.addEventListener("recipe-stop",suspend);
 document.addEventListener("visibilitychange",()=>{ if (document.hidden) suspend(); });
@@ -243,7 +247,7 @@ async function revoke(kind) {
 }
 async function compare(action) {
   const kind = mode.value;
-  if (!participant.checked || !supervisor.checked || current || liveStream || recognizer || capture) {
+  if (!participant.checked || !supervisor.checked || current || localSession || liveStream || liveAudio || !speechStop.disabled || capture) {
     notice.textContent = "Confirme les deux accords et arrête toute autre capture audio.";
     return;
   }
@@ -251,6 +255,7 @@ async function compare(action) {
     notice.textContent = action==="enroll" ? "Révoque d’abord le profil existant." : "Enregistre d’abord ton profil.";
     return;
   }
+  stopSpeech();
   const owner = capture = {controller:new AbortController()};
   mode.disabled = true;
   try {
@@ -285,8 +290,8 @@ function clearProfiles() {
 }
 window.addEventListener("recipe-logout",clearProfiles);
 window.addEventListener("pagehide",clearProfiles);
-for (const id of ["live-record","speech-start"]) field(id).addEventListener("click",event=>{
-  if (current || capture) {
+for (const id of ["live-record","speech-start","camera-read","local-start","listen-reply"]) field(id).addEventListener("click",event=>{
+  if (current || capture || localSession) {
     event.stopImmediatePropagation();
     field("result").textContent = "Arrête d’abord le micro en cours.";
   }

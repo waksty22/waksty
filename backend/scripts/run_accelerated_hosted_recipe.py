@@ -2,6 +2,7 @@
 from collections.abc import Mapping
 from pathlib import Path
 import os
+import re
 import sys
 import tempfile
 
@@ -54,7 +55,11 @@ def create_hosted_recipe(env: Mapping[str, str], parent: Path):
 
     @app.get("/healthz")
     def health():
-        return Response(status_code=204)
+        headers = {"Cache-Control": "no-store"}
+        commit = env.get("RENDER_GIT_COMMIT", "")
+        if re.fullmatch(r"[a-f0-9]{40}", commit):
+            headers["X-Recipe-Commit"] = commit
+        return Response(status_code=204, headers=headers)
 
     return app
 

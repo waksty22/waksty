@@ -415,3 +415,84 @@ def test_stream_disconnect_cancels_pending_response_and_releases_lock(env):
         with api.websocket_connect(PATH, headers=ORIGIN) as ws:
             open_turn(ws, env)
         assert not api.get("/recipe/history").json()["messages"]
+
+
+def test_local_voice_and_reverse_recall_use_confirmed_meanings_only(env):
+    calls = []
+    api = client(env, text_provider=lambda *args: calls.append(args))
+
+    def say(payload):
+        return api.post("/recipe/chat", json=payload)
+
+    unconfirmed = turn("zibou désigne un jeu", local_speech=True)
+    for _ in range(2):
+        assert not say(unconfirmed).json()["personal_learning"]
+    assert not api.get("/recipe/knowledge").json()["definitions"]
+    for bad in [
+        {**unconfirmed, "request_id": None},
+        {**unconfirmed, "local_speech": "yes"},
+        {**unconfirmed, "use_assistance": True},
+        {**lesson(), "local_speech": True},
+    ]:
+        assert say(bad).status_code == 422
+    assert not calls
+    assert say({**unconfirmed, "local_speech": False}).status_code == 409
+    assert api.get("/recipe/history").json()["messages"][0]["channel"] == "local_voice"
+    with brain.database(Path(env["CHAPPIE_DATA_DIR"])) as db:
+        assert (
+            db.execute(
+                "SELECT COUNT(*) FROM sensory_observations WHERE source='browser_local_transcription'"
+            ).fetchone()[0]
+            == 1
+        )
+    assert say(lesson()).json()["personal_learning"]
+    assert (
+        "zibou"
+        in say(turn("Quel mot désigne un jeu ?", local_speech=True)).json()["reply"]
+    )
+    assert say(lesson("une balle", "un jeu")).json()["personal_learning"]
+    assert "zibou" not in say(turn("Quel mot désigne un jeu ?")).json()["reply"]
+    assert "zibou" in say(turn("Comment s’appelle une balle ?")).json()["reply"]
+    assert (
+        "une balle"
+        in say(turn("Que signifie zibou ?", local_speech=True)).json()["reply"]
+    )
+
+
+def test_history_upgrade_and_bounded_page_work(env):
+    workspace = Path(env["CHAPPIE_DATA_DIR"])
+    with brain.database(workspace) as db:
+        db.execute("DROP INDEX recipe_first")
+        db.execute("DROP INDEX recipe_last")
+        db.executemany(
+            "INSERT INTO conversations VALUES (?, 'creator', 'user','exemple','')",
+            [(i,) for i in range(1, 20001)],
+        )
+        db.executemany(
+            "INSERT INTO recipe_turns VALUES (?, 'digest','chat',?,?,0)",
+            [(str(i), 2 * i - 1, 2 * i) for i in range(1, 10001)],
+        )
+        db.execute("UPDATE conversations SET user_id='other' WHERE id=8397")
+    with brain.database(workspace) as db:
+        # Abort instead of accepting a table scan on each mobile refresh.
+        db.set_progress_handler(lambda: 1, 15000)
+        assert [m["id"] for m in brain._history(db, 8401)] == [
+            i for i in range(8360, 8401) if i != 8397
+        ]
+        assert len(brain._history(db)) == 40
+        assert brain._history(db, 1) == []
+
+
+@pytest.mark.parametrize("sha", ["abcdef12" * 5, "", "invalid\nvalue"])
+def test_render_health_reports_only_a_valid_sha(tmp_path, sha):
+    from run_accelerated_hosted_recipe import create_hosted_recipe
+
+    env = {
+        "CHAPPIE_RECIPE_HOSTED": "isolated-ephemeral",
+        "CHAPPIE_RECIPE_ACCESS_TOKEN": "x" * 40,
+        "RENDER_GIT_COMMIT": sha,
+    }
+    response = TestClient(create_hosted_recipe(env, tmp_path)).get("/healthz")
+    assert response.status_code == 204 and response.content == b""
+    assert response.headers.get("x-recipe-commit") == (sha if len(sha) == 40 else None)
+    assert response.headers["cache-control"] == "no-store"

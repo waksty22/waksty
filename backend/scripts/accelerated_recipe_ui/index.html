@@ -10,14 +10,18 @@
 <label for="token">Clé de la recette mobile</label>
 <input id="token" type="password" autocomplete="current-password" required placeholder="Colle ta clé privée">
 <button class="primary">Ouvrir la conversation</button><p role="status" id="login-status"></p>
-<small>Espace de test partagé par les détenteurs de cette clé. Utilise des exemples fictifs. La mémoire hébergée est effacée au redémarrage du service.</small>
+<small>Espace de test partagé par les détenteurs de cette clé. Utilise des exemples fictifs. La recette hébergée repart à vide au redémarrage. Sur PC, les acquis restent dans le dossier de recette.</small>
 </form>
 <main hidden>
 <header><img src="/recipe/avatar.png" alt="" width="50"><div><h1>Chappie</h1><small id="mode">Mémoire de recette</small></div>
 <button id="logout">Quitter</button></header>
 <div id="layout">
 <section id="discussion" aria-label="Conversation">
+<div class="history-actions">
 <button id="older" hidden>Messages précédents</button>
+<button id="listen-reply" disabled>Lire la réponse</button>
+<button id="sync">Actualiser les échanges</button>
+</div>
 <div id="conversation" role="log" tabindex="0" aria-label="Historique" aria-live="polite" aria-relevant="additions"></div>
 <form id="turn" autocomplete="off">
 <p id="result" role="status"></p>
@@ -60,6 +64,12 @@
 
 </details>
 <details id="voice"><summary>Conversation vocale</summary>
+<h2>Parler sans Gemini</h2>
+<p>Si ton navigateur dispose de la dictée et d’une voix françaises locales, Chappie peut écouter puis lire ses réponses. Le son reste sur cet appareil.</p>
+<label><input id="local-consent" type="checkbox"> J’accepte d’envoyer les phrases transcrites au serveur de recette et de les enregistrer dans l’historique.</label>
+<p><button id="local-start">Discuter sans Gemini</button> <button id="local-stop" disabled>Arrêter l’écoute et la lecture</button></p>
+<p role="status" id="local-status"></p>
+<h2>Gemini Live</h2>
 <p id="availability"></p>
 <div id="continuous" hidden>
 <label><input type="checkbox" id="stream-consent"> J’accepte d’envoyer ma voix, mes acquis et huit messages récents à Gemini pour cette session. Utilise des crédits. Les transcriptions complètes rejoignent l’historique.</label>

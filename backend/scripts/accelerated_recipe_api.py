@@ -29,6 +29,7 @@ class Turn(BaseModel):
     request_id: UUID | None = None
     previous: str | None = Field(default=None, max_length=500)
     use_assistance: StrictBool = False
+    local_speech: StrictBool = False
 
 def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int = 1, stream=None, text_provider=None, text_limit=1, identity=False) -> FastAPI:
     if not 1 <= live_turn_limit <= 5 or not 1 <= text_limit <= 5:
@@ -246,6 +247,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             raise HTTPException(status_code=422, detail="Explicit lesson confirmation required")
         lesson = (turn.lesson.word, turn.lesson.meaning) if turn.lesson else None
         try:
+            if turn.local_speech and (not turn.request_id or lesson or turn.use_assistance):
+                raise ValueError("Local speech requires an independent unassisted turn")
             if turn.previous is not None and not lesson:
                 raise ValueError("Correction requires confirmation")
             if turn.request_id is None:
@@ -265,7 +268,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
                     raise HTTPException(502, "Assistance indisponible") from None
 
             return brain.converse(workspace, key, turn.message, lesson=lesson, previous=turn.previous,
-                                  assistant=assist if turn.use_assistance and not lesson else None)
+                                  assistant=assist if turn.use_assistance and not lesson else None,
+                                  local_speech=turn.local_speech)
         except brain.Conflict:
             raise HTTPException(409, "Relire la mémoire avant de corriger") from None
         except ValueError:

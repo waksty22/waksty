@@ -44,3 +44,7 @@ main{padding:0 10px}header{height:72px}header img{width:40px}header h1{font-size
 .features{display:grid;grid-template-columns:1fr 1fr}.features button{padding:6px}
 aside{overflow:visible;max-height:none}#login{padding:22px;top:4vh}
 }
+.history-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;padding:4px 10px 0}
+.history-actions button{background:transparent;color:var(--muted);font-size:.84rem;padding:5px 8px;border-color:transparent}
+.history-actions button:hover{color:var(--cyan)}
+#local-stop:not([disabled]){border-color:var(--cyan)}

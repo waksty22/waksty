@@ -3,14 +3,17 @@ const field = id => document.getElementById(id);
 const transcript = field("conversation");
 const auth = () => ({Authorization:"Bearer " + field("token").value.trim()});
 let before = null, loading = 0, pending = null, previous = null;
+function proposedLesson(message) {
+  return message.trim().match(/^(?:(?:le mot|un|une|le|la) )?([\p{L}\-’']+)\s*(?:,\s*|\s+)(?:désigne|signifie|veut dire|correspond à|c[’']est|est)\s+([^.!?;\n]{2,500})\.?$/iu);
+}
 function appendMessage(speaker, message, channel = "") {
   const line = document.createElement("p");
   const label = document.createElement("strong");
-  label.textContent = speaker + (channel === "voice" ? " · voix" : channel === "assisted" ? " · assisté" : "");
+  label.textContent = speaker + (channel === "local_voice" ? " · voix locale" : channel === "voice" ? " · voix" : channel === "assisted" ? " · assisté" : "");
   if (speaker === "Toi") line.className = "mine";
   line.append(label, document.createTextNode(message));
   if (speaker === "Toi") {
-    const lesson = message.trim().match(/^(?:le mot )?([\p{L}\-’']+) (?:désigne|signifie|veut dire|correspond à) ([^.!?;\n]{2,500})\.?$/iu);
+    const lesson = proposedLesson(message);
     if (lesson) {
       const button = document.createElement("button");
       button.textContent = "Revoir cette leçon";
@@ -25,6 +28,7 @@ function appendMessage(speaker, message, channel = "") {
   }
   return line;
 }
+let lastReply = "";
 async function loadHistory(older=false) {
   const serial = ++loading;
   const response = await fetch("/recipe/history" + (older && before ? "?before="+before : ""), {headers:auth(), credentials:"omit"});
@@ -40,6 +44,8 @@ async function loadHistory(older=false) {
     transcript.scrollTop += transcript.scrollHeight - height;
     return;
   }
+  lastReply = [...data.messages].reverse().find(m=>m.role==="assistant")?.content || "";
+  field("listen-reply").disabled = !lastReply;
   transcript.replaceChildren(...lines);
   if (!lines.length) transcript.append(appendMessage("Chappie", "Bonjour ! Qu’est-ce que tu aimerais m’apprendre aujourd’hui ?"));
   transcript.scrollTop = transcript.scrollHeight;
@@ -71,6 +77,15 @@ field("logout").onclick = () => {
   window.dispatchEvent(new Event("recipe-stop"));
   location.replace("/recipe");
 };
+field("sync").onclick = async () => {
+  try {
+    await loadHistory();
+    if (field("memory").open) await knowledge();
+    field("result").textContent = "Échanges actualisés.";
+  } catch {
+    field("result").textContent = "Actualisation impossible.";
+  }
+};
 field("older").onclick = () => loadHistory(true).catch(()=>field("result").textContent="Historique indisponible.");
 function openPanel(id) {
   const panel = field(id);
@@ -80,8 +95,8 @@ function openPanel(id) {
 }
 document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{
   if (b.dataset.open === "teaching" && previous === null) {
-    const match = field("message").value.trim().match(/^(?:le mot )?([\p{L}\-’']+) (?:désigne|signifie|veut dire) ([^!?;]+?)\.?$/iu);
-    if (match) {field("word").value = match[1]; field("meaning").value = match[2];}
+    const match = proposedLesson(field("message").value);
+    if (match) {field("confirmed").checked = false; field("word").value = match[1]; field("meaning").value = match[2];}
   }
   openPanel(b.dataset.open);
 });
@@ -92,6 +107,10 @@ function clearLesson() {
   field("teaching").open = false;
 }
 field("discard").onclick = clearLesson;
+for (const id of ["word","meaning"]) {
+  field(id).addEventListener("input", () => { field("confirmed").checked = false; });
+}
+field("visual-word").addEventListener("input", () => { field("visual-confirmed").checked = false; });
 async function knowledge() {
   const box = field("knowledge");
   const resp = await fetch("/recipe/knowledge?query="+encodeURIComponent(field("lookup").value),{headers:auth(),credentials:"omit"});
@@ -167,7 +186,11 @@ async function sendTurn(teaching) {
     result.textContent = "";
     if (!teaching && field("message").value===original) field("message").value = "";
     if (teaching) {
-      if (original.trim()===payload.message) field("message").value = "";
+      const draft = proposedLesson(original);
+      if (field("message").value === original && (original.trim()===payload.message ||
+          (draft && draft[1] === payload.lesson.word && draft[2] === payload.lesson.meaning))) {
+        field("message").value = "";
+      }
       clearLesson();
       field("refresh").click();
       field("discussion").scrollIntoView({block:"nearest"});
@@ -216,17 +239,23 @@ function visualResult(message) {
   voiceButton.disabled = !message;
 }
 
-voiceButton.addEventListener("click", () => {
+voiceButton.addEventListener("click", () => readAloud(lastVisualResult,voiceStatus));
+field("listen-reply").onclick = () => readAloud(lastReply,field("result"));
+function readAloud(message,feedback) {
+  if (utterance) { stopSpeech(); return; }
+  if (!message || !speechStop.disabled || !liveCancel.disabled) {
+    feedback.textContent = "Termine d’abord la capture en cours.";
+    return;
+  }
   const synth = window.speechSynthesis;
-  const french = synth?.getVoices().find((voice) =>
-    voice.localService === true && /^fr(?:[-_]|$)/i.test(voice.lang));
+  const french = frenchVoice();
   if (!french || typeof window.SpeechSynthesisUtterance !== "function") {
-    voiceStatus.textContent = "Pas de voix française locale disponible. Le résultat reste affiché.";
+    feedback.textContent = "Pas de voix française locale disponible. Le résultat reste affiché.";
     return;
   }
   stopSpeech();
-  voiceStatus.textContent = "";
-  const reading = new SpeechSynthesisUtterance(lastVisualResult);
+  feedback.textContent = "";
+  const reading = new SpeechSynthesisUtterance(message);
   reading.voice = french;
   reading.lang = french.lang;
   utterance = reading;
@@ -234,10 +263,10 @@ voiceButton.addEventListener("click", () => {
   reading.onerror = () => {
     if (utterance !== reading) return;
     utterance = null;
-    voiceStatus.textContent = "Lecture locale indisponible. Le résultat reste affiché.";
+    feedback.textContent = "Lecture locale indisponible. Le résultat reste affiché.";
   };
   synth.speak(reading);
-});
+}
 function allowCameraActions(enabled) {
   [cameraSend, cameraTeach, cameraRecall].forEach((button) => { button.disabled = !enabled; });
 }
@@ -662,5 +691,155 @@ liveSend.addEventListener("click", async () => {
       liveRecord.disabled = false;
       liveCancel.disabled = true;
     }
+  }
+});
+
+// Hands-free local conversation is distinct from draft dictation and Gemini.
+// Never fall back to remote speech recognition or a non-local synthesis voice.
+const localStart = field("local-start"), localStop = field("local-stop");
+const localConsent = field("local-consent"), localStatus = field("local-status");
+let localSession = null;
+function frenchVoice() {
+  return window.speechSynthesis?.getVoices().find(voice =>
+    voice.localService === true && /^fr(?:[-_]|$)/i.test(voice.lang));
+}
+function endLocal(message) {
+  const owner = localSession;
+  if (!owner) return;
+  localSession = null;
+  clearTimeout(owner.timer);
+  owner.request?.abort();
+  try { owner.recognition?.abort(); } catch { /* Already stopped. */ }
+  if (owner.reading) window.speechSynthesis.cancel();
+  localConsent.checked = localStart.disabled = false;
+  localStop.disabled = true;
+  localStatus.textContent = message;
+}
+function localTimeout(owner, ms) {
+  clearTimeout(owner.timer);
+  owner.timer = setTimeout(()=>{
+    if (owner===localSession) endLocal("Pause prolongée. Conversation arrêtée.");
+  },ms);
+}
+async function localTurn(owner,text) {
+  if (owner!==localSession || !localConsent.checked) return;
+  localStatus.textContent = "Chappie réfléchit…";
+  owner.request = new AbortController();
+  localTimeout(owner,15000);
+  try {
+    const response = await fetch("/recipe/chat",{
+      method:"POST", headers:{...auth(),"Content-Type":"application/json"},
+      credentials:"omit", signal:owner.request.signal,
+      body:JSON.stringify({message:text,request_id:crypto.randomUUID(),local_speech:true})
+    });
+    if (!response.ok) throw new Error();
+    const turn = await response.json();
+    if (owner!==localSession) return;
+    if (!turn.reply || turn.personal_learning !== false) throw new Error();
+    owner.request = null;
+    loadHistory().catch(()=>{field("result").textContent="Actualise les échanges pour voir la réponse.";});
+    const lesson = proposedLesson(text);
+    if (lesson && !field("word").value && !field("meaning").value && previous===null) {
+      endLocal("Écoute arrêtée. Vérifie la définition avant de la confirmer.");
+      clearLesson();
+      field("word").value = lesson[1];
+      field("meaning").value = lesson[2];
+      openPanel("teaching");
+      return;
+    }
+    const voice = frenchVoice();
+    if (!voice) throw new Error();
+    owner.reading = new SpeechSynthesisUtterance(turn.reply);
+    owner.reading.voice = voice;
+    owner.reading.lang = voice.lang;
+    localStatus.textContent = "Chappie te répond…";
+    localTimeout(owner,45000);
+    owner.reading.onerror = ()=>{
+      if (owner===localSession) endLocal("Lecture locale interrompue. La réponse reste dans le chat.");
+    };
+    owner.reading.onend = ()=>{
+      if (owner!==localSession) return;
+      owner.reading = null;
+      clearTimeout(owner.timer);
+      owner.timer = setTimeout(()=>listenLocal(owner),200);
+    };
+    window.speechSynthesis.speak(owner.reading);
+  } catch {
+    if (owner===localSession) endLocal("Conversation interrompue. Actualise les échanges avant de réessayer.");
+  }
+}
+function listenLocal(owner) {
+  if (owner!==localSession) return;
+  if (!localConsent.checked || document.hidden) { endLocal("Écoute arrêtée."); return; }
+  try {
+    const session = owner.recognition = new Dictation();
+    session.processLocally = true;
+    if (session.processLocally !== true) throw new Error();
+    session.lang = "fr-FR";
+    session.continuous = session.interimResults = false;
+    const active = ()=>owner===localSession && owner.recognition===session;
+    let text = "";
+    localTimeout(owner,30000);
+    session.onstart = ()=>{ if (active()) localStatus.textContent = "Je t’écoute sur cet appareil…"; };
+    session.onresult = event=>{
+      if (!active()) return;
+      const result = event.results[event.resultIndex];
+      if (!result?.isFinal || text) return;
+      text = result[0]?.transcript?.trim() || "";
+      if (text.length>1000) { endLocal("Phrase trop longue. Essaie une phrase plus courte."); return; }
+    };
+    session.onerror = ()=>{ if (active()) endLocal("Dictée locale interrompue ou micro inaccessible."); };
+    session.onend = ()=>{
+      if (!active()) return;
+      owner.recognition = null;
+      if (text) localTurn(owner,text);
+      else endLocal("Aucune phrase détectée. Écoute arrêtée.");
+    };
+    session.start();
+  } catch {
+    endLocal("La dictée locale n’est pas disponible sur cet appareil.");
+  }
+}
+localStart.onclick = async ()=>{
+  if (localSession || !localConsent.checked || !speechStop.disabled || !liveCancel.disabled) {
+    localStatus.textContent = "Arrête les autres captures et confirme l’enregistrement des phrases.";
+    return;
+  }
+  if (typeof Dictation?.available !== "function" || !("processLocally" in Dictation.prototype) ||
+      !frenchVoice() || typeof window.SpeechSynthesisUtterance !== "function") {
+    localStatus.textContent = "Dictée ou voix française locale indisponible. Le chat reste disponible.";
+    return;
+  }
+  stopSpeech();
+  const owner = localSession = {};
+  localStart.disabled = true;
+  localStop.disabled = false;
+  localTimeout(owner,10000);
+  try {
+    const availability = await Dictation.available(speechOptions);
+    if (owner!==localSession) return;
+    if (availability!=="available") {
+      speechPrepare.hidden = availability!=="downloadable" || typeof Dictation.install!=="function";
+      endLocal("Le français local n’est pas prêt. Aucun micro activé.");
+      return;
+    }
+    listenLocal(owner);
+  } catch {
+    if (owner===localSession) endLocal("Vérification de la dictée locale impossible.");
+  }
+};
+localStop.onclick = ()=>endLocal("Écoute et lecture arrêtées.");
+localConsent.onchange = ()=>{if (!localConsent.checked) endLocal("Accord retiré. Micro arrêté.");};
+for (const event of ["pagehide","recipe-stop","recipe-logout"]) {
+  window.addEventListener(event,()=>endLocal("Écoute arrêtée."));
+}
+document.addEventListener("visibilitychange",()=>{
+  if (document.hidden) endLocal("Écoute arrêtée en quittant l’écran.");
+});
+field("voice").addEventListener("toggle",()=>{
+  if (!field("voice").open) {
+    endLocal("Écoute arrêtée.");
+    clearDictation();
+    resetLive();
   }
 });

@@ -3559,8 +3559,7 @@ def build_world_model_context(
     if not isinstance(query, str) or len(query) > 1000:
         raise ValueError("La recherche du modèle du monde doit être un texte de 1000 caractères maximum.")
     query_terms = set(re.findall(r"[^\W_]{2,}", query.casefold()))
-    entity_limit, relation_limit = (200, 200) if query_terms else (20, 30)
-    property_limit, experience_limit = (300, 200) if query_terms else (40, 20)
+    from world.recent import recent_world_rows
 
     entities: list[dict[str, Any]] = []
     relations: list[dict[str, Any]] = []
@@ -3628,63 +3627,9 @@ def build_world_model_context(
         # Older test databases and pre-world-model installations may not
         # contain these optional tables yet. An empty world snapshot is safer
         # than breaking the whole conversation; missing columns still surface.
-        if not {"world_entities", "world_relations"}.issubset(available_tables):
-            entity_rows = []
-            relation_rows = []
-            property_rows = []
-            experience_rows = []
-        else:
-            entity_rows = db.execute(
-                """SELECT id, entity_type, properties_json, source_type,
-                          confidence, last_observed_at
-                   FROM world_entities WHERE user_id=?
-                   ORDER BY last_observed_at DESC, id LIMIT ?""",
-                (user_id, entity_limit),
-            ).fetchall()
-            relation_rows = db.execute(
-                """SELECT id, subject_id, predicate, object_id, source_type,
-                          confidence, updated_at
-                   FROM world_relations WHERE user_id=?
-                   ORDER BY updated_at DESC, id DESC LIMIT ?""",
-                (user_id, relation_limit),
-            ).fetchall()
-            property_rows = []
-            if "object_properties" in available_tables:
-                property_rows = db.execute(
-                    """SELECT p.id, p.object_id, p.property_key, p.property_value,
-                              p.source_type, p.confidence, p.evidence, p.updated_at
-                       FROM object_properties p
-                       JOIN world_entities e
-                         ON e.id=p.object_id AND e.user_id=p.user_id
-                       WHERE p.user_id=?
-                       ORDER BY p.updated_at DESC, p.id DESC LIMIT ?""",
-                    (user_id, property_limit),
-                ).fetchall()
-            experience_rows = []
-            if "object_experiences" in available_tables:
-                experience_rows = db.execute(
-                    """SELECT x.id, x.object_id, x.action, x.outcome, x.evidence,
-                              x.source_type, x.confidence, x.created_at,
-                               x.autobiographical_event_id
-                       FROM object_experiences x
-                       JOIN world_entities e
-                         ON e.id=x.object_id AND e.user_id=x.user_id
-                       WHERE x.user_id=?
-                       ORDER BY x.created_at DESC, x.id DESC LIMIT ?""",
-                    (user_id, experience_limit),
-                ).fetchall()
-        if "perception_fusion_candidates" in available_tables:
-            fusion_limit = 100 if query_terms else 12
-            fusion_rows = db.execute(
-                """SELECT id, audio_observation_id, vision_observation_id,
-                          time_delta_seconds, status, evidence_json, created_at
-                   FROM perception_fusion_candidates
-                   WHERE user_id=?
-                   ORDER BY created_at DESC, id DESC LIMIT ?""",
-                (user_id, fusion_limit),
-            ).fetchall()
-        else:
-            fusion_rows = []
+        entity_rows, relation_rows, property_rows, experience_rows, fusion_rows = recent_world_rows(
+            db, user_id, available_tables, ranked=bool(query_terms)
+        )
 
         if query_terms and {"world_entities", "world_relations"}.issubset(available_tables):
             entity_matches = _query_matches(

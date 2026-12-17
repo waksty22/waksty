@@ -66,7 +66,15 @@ def test_empty_modules_skip_redundant_reads_without_caching_across_snapshots():
         statements.clear()
         first = get_shared_brain_snapshot(db, "a")
         assert all(first[key] == [] for key in TABLES)
-        assert len([s for s in statements if s.startswith("SELECT")]) <= 7
+        # Metadata, consent-filtered counts and the independent source check.
+        assert len([s for s in statements if s.lstrip().startswith("SELECT")]) == 3
+        db.execute("INSERT INTO spatial_sessions(user_id,session_id,consented) VALUES ('a','s',0)")
+        db.execute("INSERT INTO spatial_visits(user_id,session_id) VALUES ('a','s')")
+        assert get_shared_brain_snapshot(db, "a")["spatial_visits"] == []
+        db.execute("UPDATE spatial_sessions SET consented=1 WHERE user_id='a'")
+        assert len(get_shared_brain_snapshot(db, "a")["spatial_visits"]) == 1
+        db.execute("UPDATE spatial_sessions SET consented=0 WHERE user_id='a'")
+        assert get_shared_brain_snapshot(db, "a")["spatial_visits"] == []
         db.execute("INSERT INTO personal_vocabulary(user_id,word,state) VALUES ('a','salut','heard')")
         second = get_shared_brain_snapshot(db, "a")
         assert [r["word"] for r in second["vocabulary"]] == ["salut"]

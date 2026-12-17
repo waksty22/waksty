@@ -326,3 +326,39 @@ def test_world_model_search_rejects_non_text_query_without_database_access(monke
     )
     assert "error" in result
     assert "texte" in result["error"]
+
+
+def test_recent_world_one_read_per_owner_native_limits_and_ties(tmp_path):
+    from contextlib import closing
+    import libsql
+    from storage.libsql_adapter import LibSQLConnectionAdapter
+    from world.recent import recent_world_rows
+
+    path = tmp_path / "world.db"
+    with closing(_world_db()) as db, closing(sqlite3.connect(path)) as target:
+        db.executemany("INSERT INTO world_entities VALUES (?, 'creator', 'object', '{}', 'taught', 0.9, '2026-12-01')",
+                       [(f"sample-{i:02}",) for i in reversed(range(24))])
+        db.execute("""INSERT INTO object_properties VALUES
+            (84,'creator','secret:other-user','color','foreign','test',1,'proof','2026-12-02')""")
+        db.commit()
+        db.backup(target)
+    tables = {"world_entities", "world_relations", "object_properties",
+              "object_experiences", "perception_fusion_candidates"}
+    reads = []
+
+    class Metered(LibSQLConnectionAdapter):
+        def execute(self, query, parameters=()):
+            reads.append(query)
+            return super().execute(query, parameters)
+
+    with closing(Metered(libsql.connect(str(path)))) as native:
+        groups = recent_world_rows(native, "creator", tables, ranked=False)
+        assert len(reads) == 1
+        assert [x["id"] for x in groups[0]] == [f"sample-{i:02}" for i in range(20)]
+        assert all(groups[i] for i in range(5))
+        assert "secret:other-user" not in repr(groups)
+        assert type(groups[1][0]["id"]) is int and groups[1][0]["confidence"] == 0.7
+        assert len(recent_world_rows(native, "creator", tables, ranked=True)[0]) == 25
+        fusion_only = recent_world_rows(native, "creator", tables - {"world_relations"}, ranked=False)
+        assert fusion_only == [[], [], [], [], groups[4]]
+        assert recent_world_rows(native, "unknown", tables, ranked=True) == [[], [], [], [], []]

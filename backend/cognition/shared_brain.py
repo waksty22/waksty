@@ -727,10 +727,11 @@ def _counts(
         # an invalid schema must still fail loudly. The aggregate returns a
         # single row, so this ORDER BY never sorts the underlying records.
         can_skip = not ranked or table in _RANK_COLUMNS
-        if empty_modules is not None and can_skip and table not in {
-            "spatial_sessions", "spatial_visits", "place_memories",
-            "autobiographical_events", "memories_v19",
-        }:
+        # For an unranked snapshot, the spatial counts use the same
+        # consent predicates as the readers. The legacy memories fallback
+        # has no ranked search fields, so do not impose the v19 schema on it.
+        if (empty_modules is not None and can_skip and table != "autobiographical_events"
+                and not (ranked and effective_table == "memories")):
             ordinary_modules.add(key)
             if ranked:
                 # Also resolve every search field. Broken schemas must not

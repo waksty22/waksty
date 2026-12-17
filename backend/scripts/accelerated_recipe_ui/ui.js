@@ -1,5 +1,13 @@
 "use strict";
 const field = (id) => document.getElementById(id);
+function appendMessage(speaker, message) {
+  const line = document.createElement("p");
+  const label = document.createElement("strong");
+  label.textContent = speaker + " : ";
+  line.append(label, document.createTextNode(message));
+  field("conversation").append(line);
+  line.scrollIntoView({block: "nearest"});
+}
 field("turn").addEventListener("submit", async (event) => {
   event.preventDefault();
   const result = field("result");
@@ -19,7 +27,8 @@ field("turn").addEventListener("submit", async (event) => {
     return;
   }
   button.disabled = true;
-  result.textContent = "En cours…";
+  appendMessage("Toi", payload.message);
+  result.textContent = "Chappie réfléchit…";
   try {
     const response = await fetch("/recipe/chat", {
       method: "POST",
@@ -36,7 +45,8 @@ field("turn").addEventListener("submit", async (event) => {
       return;
     }
     const turn = await response.json();
-    result.textContent = turn.personal_learning ? "Enseignement enregistré." : turn.reply;
+    appendMessage("Chappie", turn.reply || (turn.personal_learning ? "Enseignement enregistré." : "Réponse indisponible."));
+    result.textContent = turn.personal_learning ? "Enseignement enregistré." : "";
     field("message").value = "";
     field("word").value = "";
     field("meaning").value = "";

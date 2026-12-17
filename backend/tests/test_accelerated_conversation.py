@@ -496,3 +496,19 @@ def test_render_health_reports_only_a_valid_sha(tmp_path, sha):
     assert response.status_code == 204 and response.content == b""
     assert response.headers.get("x-recipe-commit") == (sha if len(sha) == 40 else None)
     assert response.headers["cache-control"] == "no-store"
+
+
+def test_natural_identity_dialogue_without_provider(env):
+    api = client(env)
+    for message in (
+        "Qui es tu ?",
+        "Tu es Chappie",
+        "J'ai décidé de t'appeller comme sa",
+        "Comment tu t'appelle ?",
+        "Quel est ton prénom ?",
+    ):
+        response = api.post("/recipe/chat", json=turn(message))
+        response.raise_for_status()
+        assert "Chappie" in response.json()["reply"]
+        assert not response.json()["personal_learning"]
+    assert not api.get("/recipe/knowledge").json()["definitions"]

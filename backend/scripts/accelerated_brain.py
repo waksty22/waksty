@@ -279,6 +279,24 @@ def _local_reply(message, ctx):
         "salut chappie",
     ):
         return "Salut ! Tu veux me raconter quelque chose ou me montrer un objet ?"
+    identity = " ".join(re.sub(r"[-’']", " ", text).split())
+    if identity in (
+        "qui es tu", "tu es qui", "comment tu t appelles",
+        "comment tu t appelle", "comment t appelles tu",
+        "quel est ton prénom", "quel est ton nom",
+        "tu es chappie", "tu t appelles chappie",
+    ):
+        return "Je m’appelle Chappie."
+    if identity in (
+        "j ai décidé de t appeler comme ça", "j ai décidé de t appeler comme sa",
+        "j ai décidé de t appeller comme sa", "j ai décidé de t appeller comme ça",
+    ):
+        last = next(
+            (r["content"] for r in reversed(ctx["recent"]) if r["role"] == "user"),
+            "",
+        )
+        if "chappie" in last.casefold():
+            return "D’accord, tu as choisi de m’appeler Chappie."
     if text in ("merci", "merci chappie"):
         return "Avec plaisir ! Qu’est-ce qu’on découvre ensuite ?"
     if "dernier message" in text or "qu'est-ce que je viens de dire" in text:

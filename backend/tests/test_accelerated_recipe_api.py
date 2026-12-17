@@ -127,8 +127,12 @@ def test_visual_recipes_roundtrip_and_abstention(tmp_path):
         env["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"
         return env, database
 
+    from run_accelerated_browser_recipe import offline_assistant
+
     def no_provider(message, context):
-        raise AssertionError("visual recipe must not call a provider")
+        if message != "Tu connais la chaise ?":
+            raise AssertionError("visual recipe must not call a provider")
+        return offline_assistant(message, context)
 
     primary, db = app("primary")
     independent, other_db = app("independent")
@@ -158,6 +162,10 @@ def test_visual_recipes_roundtrip_and_abstention(tmp_path):
         match = c.post(endpoint+"recall"+args, headers=headers, content=pixels(shape, 6, 3)).json()
         assert match["candidate"] == "chaise" and match["requires_confirmation"]
         assert match["observation_id"] == taught.json()["observation_id"]
+        chat = c.post("/recipe/chat", headers={"Authorization": headers["Authorization"]},
+                      json={"message": "Tu connais la chaise ?"})
+        assert chat.status_code == 200 and "appelée « chaise »" in chat.json()["reply"]
+        assert not chat.json()["personal_learning"]
         assert c.post(endpoint+"recall"+args, headers=headers,
                       content=pixels(different)).json()["candidate"] is None
         assert db.read_bytes() == before

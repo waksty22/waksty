@@ -4,10 +4,14 @@
 <title>Chappie · recette isolée</title>
 <main>
 <h1>Chappie · recette isolée</h1>
-<p>Recette isolée. Aucun micro ni appel Gemini. La mémoire naturelle n'est pas utilisée.</p>
+<p>Recette isolée. La dictée facultative reste locale ; aucun appel Gemini. La mémoire naturelle n'est pas utilisée.</p>
 <form id="turn" autocomplete="off">
 <p><label>Jeton de cette recette <input id="token" type="password" required autocomplete="off"></label></p>
-<p><label>Mot à rappeler <input id="message" maxlength="1000"></label></p>
+<p><label>Mot ou question à rappeler <input id="message" maxlength="1000"></label></p>
+<p><button id="speech-start" type="button">Dicter une question</button>
+<button id="speech-stop" type="button" disabled>Annuler la dictée</button>
+<button id="speech-prepare" type="button" hidden>Installer le français hors ligne</button></p>
+<p id="speech-status" role="status" aria-live="polite"></p>
 <fieldset>
 <legend>Enseignement facultatif</legend>
 <p><label>Mot <input id="word" maxlength="100"></label></p>

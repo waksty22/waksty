@@ -66,3 +66,9 @@ nom. Les photos ordinaires, d'autres angles, la biométrie et Android
 réel ne sont pas validés par cet exercice hors ligne.
 
 Le bouton « Lire le résultat à voix haute » utilise uniquement une voix française annoncée locale par le navigateur. Sans voix locale, seul le texte est affiché. Cela ne déclenche ni appel Gemini ni écoute du microphone.
+
+## Dictée locale facultative
+
+Dans un navigateur compatible, « Dicter une question » demande exclusivement le français traité sur l’appareil. Si le navigateur propose un pack à installer, l’installation exige le bouton dédié et n’active pas le micro. Après dictée, vérifie le texte puis clique sur Envoyer : la dictée n’envoie rien seule et ne peut pas confirmer un enseignement. Cette intégration ne fournit ni Gemini Live, ni identification du locuteur. Le texte reste disponible sans dictée.
+
+Après un enseignement visuel, « Tu connais la chaise ? » rappelle l’annotation confirmée de la mémoire isolée. Cela ne veut pas dire que Chappie reconnaît une nouvelle image de chaise sans avoir vérifié son contour.

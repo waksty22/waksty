@@ -1,5 +1,7 @@
 """Launch the isolated, provider-free browser recipe on PC localhost."""
 import argparse
+import re
+import unicodedata
 import sys
 from getpass import getpass
 from pathlib import Path
@@ -13,10 +15,16 @@ from accelerated_recipe_environment import build_environment
 
 
 def offline_assistant(message, context):
-    term = message.strip().casefold()
+    term = unicodedata.normalize("NFC", message.strip().casefold()).replace("’", "'")
+    term = re.sub(r"^(?:qu[' ]est-ce que (?:c[' ]est|tu sais sur)|que signifie|te souviens-tu de|tu connais)\s+", "", term)
+    term = term.strip(' ?!.«»"')
+    term = re.sub(r"^(?:un |une |le |la |les |l')", "", term)
     for entry in context["personal_definitions"]:
         if entry["word"].casefold() == term:
             return f"{entry['word']} : {entry['meaning']}"
+    for label in context.get("personal_visual_labels", []):
+        if label.casefold() == term:
+            return f"Tu m’as montré une silhouette que tu as appelée « {label} »."
     return "Aucune définition personnelle trouvée pour ce message. Pour vérifier le rappel, saisis uniquement le mot."
 
 

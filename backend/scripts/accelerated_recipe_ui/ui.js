@@ -239,3 +239,113 @@ async function sendFrame(mode) {
 cameraSend.addEventListener("click", () => sendFrame("check"));
 cameraTeach.addEventListener("click", () => sendFrame("teach"));
 cameraRecall.addEventListener("click", () => sendFrame("recall"));
+
+const Dictation = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+const speechStart = field("speech-start");
+const speechStop = field("speech-stop");
+const speechPrepare = field("speech-prepare");
+const speechStatus = field("speech-status");
+const speechOptions = {langs: ["fr-FR"], processLocally: true};
+let speechVersion = 0;
+let recognizer = null;
+
+function clearDictation() {
+  speechVersion += 1;
+  const previous = recognizer;
+  recognizer = null;
+  try { previous?.abort(); } catch { /* Session already ended. */ }
+  speechStart.disabled = false;
+  speechStop.disabled = true;
+}
+
+speechStop.addEventListener("click", () => {
+  clearDictation();
+  speechStatus.textContent = "Dictée annulée. Rien n’a été envoyé.";
+});
+window.addEventListener("pagehide", clearDictation);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && !speechStop.disabled) {
+    clearDictation();
+    speechStatus.textContent = "Dictée arrêtée en quittant l’écran.";
+  }
+});
+
+speechPrepare.addEventListener("click", async () => {
+  if (typeof Dictation?.install !== "function") return;
+  speechPrepare.disabled = true;
+  try {
+    const installed = await Dictation.install(speechOptions);
+    speechStatus.textContent = installed ? "Français local prêt. Tu peux lancer la dictée."
+      : "Le français local n’a pas pu être installé. Tu peux écrire.";
+    speechPrepare.hidden = installed;
+  } catch {
+    speechStatus.textContent = "Installation indisponible. Tu peux écrire.";
+  } finally {
+    speechPrepare.disabled = false;
+  }
+});
+
+speechStart.addEventListener("click", async () => {
+  if (field("message").value.trim() || field("word").value.trim() ||
+      field("meaning").value.trim() || field("confirmed").checked) {
+    speechStatus.textContent = "Envoie ou efface le brouillon avant de dicter une question.";
+    return;
+  }
+  if (typeof Dictation?.available !== "function" || !("processLocally" in Dictation.prototype)) {
+    speechStatus.textContent = "Ce navigateur ne propose pas de dictée locale vérifiable. Tu peux écrire.";
+    return;
+  }
+  stopSpeech();
+  const version = ++speechVersion;
+  speechStart.disabled = true;
+  speechStop.disabled = false;
+  speechStatus.textContent = "Vérification de la dictée française locale…";
+  try {
+    const availability = await Dictation.available(speechOptions);
+    if (version !== speechVersion) return;
+    if (availability !== "available") {
+      speechPrepare.hidden = availability !== "downloadable" || typeof Dictation.install !== "function";
+      clearDictation();
+      speechStatus.textContent = "Le français local n’est pas prêt. Aucun micro activé.";
+      return;
+    }
+    const session = new Dictation();
+    session.processLocally = true;
+    if (session.processLocally !== true) throw new Error("Local dictation not enforced");
+    session.lang = "fr-FR";
+    session.continuous = false;
+    session.interimResults = false;
+    recognizer = session;
+    session.onstart = () => {
+      if (version === speechVersion) speechStatus.textContent = "Écoute locale…";
+    };
+    session.onresult = (event) => {
+      if (version !== speechVersion) return;
+      const result = event.results[event.resultIndex];
+      if (!result?.isFinal) return;
+      const text = result[0]?.transcript?.trim().slice(0, 1000);
+      if (!text) return;
+      field("message").value = text;
+      speechStatus.textContent = "Texte dicté. Vérifie-le puis appuie sur Envoyer.";
+    };
+    session.onerror = () => {
+      if (version !== speechVersion) return;
+      clearDictation();
+      speechStatus.textContent = "Dictée locale indisponible ou micro refusé. Tu peux écrire.";
+    };
+    session.onend = () => {
+      if (version !== speechVersion) return;
+      recognizer = null;
+      speechStart.disabled = false;
+      speechStop.disabled = true;
+      if (speechStatus.textContent === "Écoute locale…") {
+        speechStatus.textContent = "Aucun texte dicté. Tu peux réessayer ou écrire.";
+      }
+    };
+    session.start();
+  } catch {
+    if (version !== speechVersion) return;
+    clearDictation();
+    speechStatus.textContent = "Impossible de démarrer la dictée locale. Tu peux écrire.";
+  }
+});

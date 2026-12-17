@@ -1,18 +1,20 @@
 """Separate recipe API factory; no production server or provider imports."""
 import secrets
+from pathlib import Path
 from typing import Callable
 from fastapi import FastAPI, Header, HTTPException
-from pydantic import BaseModel
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 from accelerated_runtime_guard import validate_runtime_environment
 from accelerated_dialogue import respond
 
 class Lesson(BaseModel):
-    word: str
-    meaning: str
+    word: str = Field(min_length=1, max_length=100)
+    meaning: str = Field(min_length=1, max_length=500)
     confirmed: bool = False
 
 class Turn(BaseModel):
-    message: str
+    message: str = Field(min_length=1, max_length=1000)
     lesson: Lesson | None = None
 
 def create_recipe_app(env: dict[str, str], assistant: Callable) -> FastAPI:
@@ -21,6 +23,22 @@ def create_recipe_app(env: dict[str, str], assistant: Callable) -> FastAPI:
     if len(token) < 32:
         raise ValueError("Independent recipe token required")
     app = FastAPI(title="Chappie isolated recipe", docs_url=None, redoc_url=None, openapi_url=None)
+
+    assets = Path(__file__).with_name("accelerated_recipe_ui")
+    page_headers = {
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+    }
+
+    @app.get("/recipe")
+    def recipe_page():
+        return FileResponse(assets / "index.html", media_type="text/html", headers=page_headers)
+
+    @app.get("/recipe/ui.js")
+    def recipe_script():
+        return FileResponse(assets / "ui.js", media_type="text/javascript", headers=page_headers)
 
     @app.post("/recipe/chat")
     def chat(turn: Turn, authorization: str = Header(default="")):

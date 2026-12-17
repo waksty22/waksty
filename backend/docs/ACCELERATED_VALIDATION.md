@@ -18,3 +18,25 @@ Naturel inchangé. Accéléré : vocabulaire de dialogue de recette distinct des
 
 ## Livraison
 Tests d'isolation négatifs, tests de régression du mode naturel, tests de bout en bout avec fournisseur simulé, interface utilisable Android/PC. Essais réels distincts avec plafond de coût autorisé. Aucun objectif officiel clos sur simple simulation. Ne pas ouvrir de PR de livraison avant implémentation complète et tests verts.
+
+
+## Essai texte local sur PC
+
+Depuis un environnement Python 3.11 avec FastAPI et Uvicorn installés,
+exécuter depuis la racine du dépôt :
+
+```sh
+python backend/scripts/accelerated_recipe_workspace.py ../chappie-recette-privee
+python backend/scripts/run_accelerated_browser_recipe.py ../chappie-recette-privee
+```
+
+La création du dossier ne se fait qu'une fois. Choisir un jeton de recette inédit
+d'au moins 32 caractères, différent du jeton naturel, puis le saisir sur
+`http://127.0.0.1:8765/recipe` sur ce PC. Envoyer un mot fictif seul avant
+l'enseignement (réponse inconnue), puis sa définition avec la case de
+confirmation. Redémarrer seulement le serveur en gardant le dossier et
+redemander le mot seul. La réponse doit restituer la définition enseignée.
+
+Le serveur écoute uniquement sur localhost ; pas de fournisseur ni de
+périphériques. Cet essai ne couvre ni Android, ni vision, ni voix, ni le mode
+naturel. Deux espaces de recette ne partagent pas leurs définitions.

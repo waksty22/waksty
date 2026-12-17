@@ -1,0 +1,33 @@
+"""Launch the isolated, provider-free browser recipe on PC localhost."""
+import argparse
+from getpass import getpass
+from pathlib import Path
+import uvicorn
+
+from accelerated_recipe_api import create_recipe_app
+from accelerated_recipe_environment import build_environment
+
+
+def offline_assistant(message, context):
+    term = message.strip().casefold()
+    for entry in context["personal_definitions"]:
+        if entry["word"].casefold() == term:
+            return f"{entry['word']} : {entry['meaning']}"
+    return "Aucune définition personnelle trouvée pour ce message. Pour vérifier le rappel, saisis uniquement le mot."
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("workspace", type=Path)
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    env = build_environment(args.workspace, {})
+    env["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"
+    env["CHAPPIE_API_TOKEN"] = getpass("Jeton privé propre à cette recette (32 caractères minimum) : ").strip()
+    app = create_recipe_app(env, offline_assistant)
+    print(f"Ouvre http://127.0.0.1:{args.port}/recipe sur ce PC.")
+    uvicorn.run(app, host="127.0.0.1", port=args.port)
+
+
+if __name__ == "__main__":
+    main()

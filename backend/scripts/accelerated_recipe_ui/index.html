@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chappie · recette isolée</title>
+<main>
+<h1>Chappie · recette isolée</h1>
+<p>Recette textuelle. Aucun micro ni caméra. La mémoire naturelle n'est pas utilisée.</p>
+<form id="turn" autocomplete="off">
+<p><label>Jeton de cette recette <input id="token" type="password" required autocomplete="off"></label></p>
+<p><label>Mot à rappeler <input id="message" maxlength="1000"></label></p>
+<fieldset>
+<legend>Enseignement facultatif</legend>
+<p><label>Mot <input id="word" maxlength="100"></label></p>
+<p><label>Définition <input id="meaning" maxlength="500"></label></p>
+<p><label><input id="confirmed" type="checkbox"> Je confirme cet enseignement</label></p>
+</fieldset>
+<p><button id="submit" type="submit">Envoyer</button></p>
+</form>
+<p id="result" role="status" aria-live="polite"></p>
+</main><script src="/recipe/ui.js" defer></script></html>

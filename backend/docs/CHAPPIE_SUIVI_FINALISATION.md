@@ -145,6 +145,22 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 - Python 3.11 : 2 261 tests et 46 sous-tests verts, dont 16 nouveaux tests de
   garde. Aucun déploiement Render manuel.
 
+### G4 — logiciel de tendance longitudinale et recette humaine préparée
+
+- [PR #629](https://github.com/waksty22/waksty/pull/629), code testé
+  `180b2254042235e4833aaa3526d8b029b0e89dc4`. Tendance calculée séparément de
+  l'état récent sur 28 jours UTC, un jour = un vote, au moins six jours sur
+  quatorze jours révolus ; expiration et désaccord des deux échelles traités.
+  Aucun trait permanent ni proposition en cas de divergence. Pas de lecture
+  supplémentaire dans les chemins Chat et Gemini Live.
+- 18 nouveaux tests synthétiques et de garde ; suite locale Python : 2 279
+  tests et 46 sous-tests verts ; navigateur JS : 40 tests verts. Le banc
+  hors ligne a été exécuté avec une entrée synthétique et une base jetable.
+- [Recette humaine à réaliser](G4_OBSERVATION_LONGITUDINALE.md) avec le moteur
+  affectif réel et un SQLite dédié sur PC, aucun appel de fournisseur. Les
+  dates de test automatisé ne constituent pas une observation humaine.
+  G4 reste **partiel**, le critère officiel 9 et les totaux restent inchangés.
+
 <!-- début des tableaux générés -->
 ## Checklist de finalisation
 
@@ -222,7 +238,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | G1 | États émotionnels simulés | auto | [emotional_state_concurrency_restart.py](../tests/test_emotional_state_concurrency_restart.py) · [affective_preference_evidence.py](../tests/test_affective_preference_evidence.py) · [maintenance_policy.py](../tests/test_maintenance_policy.py) | — |
 | G2 | Curiosité et intérêt | simulation | [simulated_initiative.py](../tests/test_simulated_initiative.py) · [v50_8_supervised_learning_agenda.py](../tests/test_v50_8_supervised_learning_agenda.py) | — |
 | G3 | Motivations et préférences | simulation | [affective_preference_evidence.py](../tests/test_affective_preference_evidence.py) · [v50_10_personal_learning_goals.py](../tests/test_v50_10_personal_learning_goals.py) · [motivation_arbitration.py](../tests/test_motivation_arbitration.py) · [goal-priorities.test.mjs](../tests-js/goal-priorities.test.mjs) | — |
-| G4 | Personnalité évolutive | partiel | [simulated_initiative.py](../tests/test_simulated_initiative.py) | La disposition récente reste réversible. Valider longitudinalement le comportement. |
+| G4 | Personnalité évolutive | partiel | [simulated_initiative.py](../tests/test_simulated_initiative.py) · [longitudinal_disposition_replay.py](../tests/test_longitudinal_disposition_replay.py) · [longitudinal_personality.py](../tests/test_longitudinal_personality.py) · [g4_offline_observation.py](../tests/test_g4_offline_observation.py) · [observe_g4_longitudinal.py](../scripts/observe_g4_longitudinal.py) · [G4_OBSERVATION_LONGITUDINALE.md](../docs/G4_OBSERVATION_LONGITUDINALE.md) | Recette humaine réelle sur plusieurs jours : au moins 6 jours sur 14 jours révolus, puis observation du changement et de la reprise. Aucun essai humain validé par simulation. |
 | G5 | Cohérence après reprise | simulation | [simulated_initiative.py](../tests/test_simulated_initiative.py) · [emotional_state_concurrency_restart.py](../tests/test_emotional_state_concurrency_restart.py) | — |
 | H1 | Réflexions spontanées | simulation | [maintenance_policy.py](../tests/test_maintenance_policy.py) | — |
 | H2 | Questions et initiatives pertinentes | simulation | [simulated_initiative.py](../tests/test_simulated_initiative.py) · [v50_8_supervised_learning_agenda.py](../tests/test_v50_8_supervised_learning_agenda.py) | — |

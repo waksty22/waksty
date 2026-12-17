@@ -755,16 +755,25 @@
       "acceptance": "Stabilité et adaptation sur une période longue, sans confondre état momentané et trait durable",
       "state": "partiel",
       "evidence": [
-        "backend/tests/test_simulated_initiative.py"
+        "backend/tests/test_simulated_initiative.py",
+        "backend/tests/test_longitudinal_disposition_replay.py",
+        "backend/tests/test_longitudinal_personality.py",
+        "backend/tests/test_g4_offline_observation.py",
+        "backend/scripts/observe_g4_longitudinal.py",
+        "backend/docs/G4_OBSERVATION_LONGITUDINALE.md"
       ],
       "tests": [
-        "backend/tests/test_simulated_initiative.py"
+        "backend/tests/test_simulated_initiative.py",
+        "backend/tests/test_longitudinal_disposition_replay.py",
+        "backend/tests/test_longitudinal_personality.py",
+        "backend/tests/test_g4_offline_observation.py"
       ],
-      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
-      "pull_request": 617,
+      "validated_commit": "180b2254042235e4833aaa3526d8b029b0e89dc4",
+      "pull_request": 629,
       "human_required": true,
-      "dependencies": "La disposition récente reste réversible. Valider longitudinalement le comportement.",
-      "real_world_verified": false
+      "dependencies": "Recette humaine réelle sur plusieurs jours : au moins 6 jours sur 14 jours révolus, puis observation du changement et de la reprise. Aucun essai humain validé par simulation.",
+      "real_world_verified": false,
+      "scope": "PR 629 : tendance roulante sur 28 jours UTC, un vote par jour, distinction état récent / disposition durable réversible, abstention en cas de divergence, expiration après inactivité. 18 nouveaux tests synthétiques sur SQLite, libSQL local et le banc hors ligne. Le banc utilise le vrai moteur affectif avec stockage local dédié ; aucune certification humaine automatique. Protocole daté disponible pour intervention humaine sans fournisseur vocal. Le critère officiel 9 reste à valider."
     },
     {
       "id": "G5",

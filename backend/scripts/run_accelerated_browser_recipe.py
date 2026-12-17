@@ -1,8 +1,12 @@
 """Launch the isolated, provider-free browser recipe on PC localhost."""
 import argparse
+import sys
 from getpass import getpass
 from pathlib import Path
 import uvicorn
+
+# Direct execution sets sys.path[0] to scripts/, not the backend package root.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from accelerated_recipe_api import create_recipe_app
 from accelerated_recipe_environment import build_environment

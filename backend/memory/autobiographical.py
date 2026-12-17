@@ -286,49 +286,65 @@ def _id_filter(column: str, ids: list[int], params: list[Any]) -> str:
     return f" AND {column} IN (" + ",".join("?" for _ in ids) + ")"
 
 
+# Use the same eligibility predicate for bounded repair discovery and insertion.
+# Otherwise an old tampered/ambiguous pair can fill every repair page forever.
+# Finding the previous same-owner message by ID also avoids joining all older
+# messages with the same timestamp and rejecting them one by one.
+_DIALOGUE_LINK_CANDIDATES = f"""
+    FROM conversations assistant_message
+    JOIN conversations user_message
+      ON user_message.id=(
+          SELECT previous.id FROM conversations previous
+          WHERE previous.user_id=assistant_message.user_id
+            AND previous.id < assistant_message.id
+          ORDER BY previous.id DESC LIMIT 1
+      )
+     AND user_message.user_id=assistant_message.user_id
+     AND user_message.role='user'
+     AND user_message.created_at=assistant_message.created_at
+    JOIN autobiographical_events u
+      ON u.user_id=user_message.user_id
+     AND u.source_conversation_id=user_message.id
+     AND u.actor='user'
+    JOIN autobiographical_events a
+      ON a.user_id=assistant_message.user_id
+     AND a.source_conversation_id=assistant_message.id
+     AND a.actor='assistant'
+    WHERE assistant_message.user_id=?
+      AND assistant_message.role='assistant'
+      AND typeof(user_message.content)='text'
+      AND substr(trim(user_message.content, {_SQL_STRIP_CHARSET}), 1, 8000)=u.content
+      AND user_message.created_at=u.happened_at
+      AND typeof(assistant_message.content)='text'
+      AND substr(trim(assistant_message.content, {_SQL_STRIP_CHARSET}), 1, 8000)=a.content
+      AND assistant_message.created_at=a.happened_at
+      AND COALESCE((
+          SELECT previous_same_user.role
+          FROM conversations previous_same_user
+          WHERE previous_same_user.user_id=user_message.user_id
+            AND previous_same_user.id < user_message.id
+          ORDER BY previous_same_user.id DESC LIMIT 1
+      ), '') != 'user'
+      AND NOT EXISTS (
+          SELECT 1 FROM autobiographical_links existing_link
+          WHERE existing_link.user_id=u.user_id
+            AND existing_link.source_event_id=u.id
+            AND existing_link.target_event_id=a.id
+            AND existing_link.relation_type='same_dialogue_turn'
+      )
+"""
+
+
 def _unlinked_reply_ids(db: sqlite3.Connection, user_id: str, limit: int) -> list[int]:
-    # Also repair missing links for episodes indexed by an earlier batch.
-    # Only select bounded, source-grounded assistant turns that have an
-    # adjacent indexed user turn; this avoids a full-history link sweep.
+    # Only genuinely repairable pairs consume the bounded page. A stored
+    # unrelated link must not suppress the exact grounded pair.
     link_candidates = db.execute(
-        """
-        SELECT assistant_message.id
-        FROM conversations assistant_message
-        JOIN autobiographical_events assistant_event
-          ON assistant_event.user_id=assistant_message.user_id
-         AND assistant_event.source_conversation_id=assistant_message.id
-         AND assistant_event.actor='assistant'
-        LEFT JOIN autobiographical_links existing_link
-          ON existing_link.user_id=assistant_event.user_id
-         AND existing_link.target_event_id=assistant_event.id
-         AND existing_link.relation_type='same_dialogue_turn'
-        WHERE assistant_message.user_id=?
-          AND assistant_message.role='assistant'
-          AND existing_link.id IS NULL
-          AND EXISTS (
-              SELECT 1
-              FROM conversations user_message
-              JOIN autobiographical_events user_event
-                ON user_event.user_id=user_message.user_id
-               AND user_event.source_conversation_id=user_message.id
-               AND user_event.actor='user'
-              WHERE user_message.user_id=assistant_message.user_id
-                AND user_message.role='user'
-                AND user_message.id < assistant_message.id
-                AND user_message.created_at=assistant_message.created_at
-                AND NOT EXISTS (
-                    SELECT 1 FROM conversations between_turn
-                    WHERE between_turn.user_id=user_message.user_id
-                      AND between_turn.id > user_message.id
-                      AND between_turn.id < assistant_message.id
-                )
-          )
-        ORDER BY assistant_message.id ASC
-        LIMIT ?
-        """,
+        f"""SELECT assistant_message.id AS id
+            {_DIALOGUE_LINK_CANDIDATES}
+            ORDER BY assistant_message.id ASC LIMIT ?""",
         (user_id, limit),
     ).fetchall()
-    return list(dict.fromkeys(int(row["id"]) for row in link_candidates))
+    return [int(row["id"]) for row in link_candidates]
 
 
 def sync_autobiographical_events(
@@ -467,70 +483,21 @@ def sync_autobiographical_events(
             target_ids = validated_ids
         else:
             target_ids = prior_targets if prior_targets is not None else _unlinked_reply_ids(db, user_id, limit)
-        link_filter = _id_filter("assistant_message.id", target_ids, link_params)
+        # Re-evaluate the exact sources and adjacency inside the write
+        # transaction: discovery may have raced a writer on another connection.
+        if target_ids:
+            link_filter = _id_filter("assistant_message.id", target_ids, link_params)
+            db.execute(
+                f"""
+                INSERT OR IGNORE INTO autobiographical_links
+                    (user_id, source_event_id, target_event_id, relation_type, created_at)
+                SELECT u.user_id, u.id, a.id, 'same_dialogue_turn', u.created_at
+                {_DIALOGUE_LINK_CANDIDATES}
+                {link_filter}
+                """,
+                link_params,
+            )
 
-        # Relie uniquement deux messages adjacents dans l'historique de CE
-        # user. Les IDs de conversations sont globaux : un message d'un autre
-        # utilisateur peut légitimement se glisser entre les deux IDs.
-        # L'horodatage doit aussi correspondre pour éviter de relier deux tours.
-        db.execute(
-            f"""
-            INSERT OR IGNORE INTO autobiographical_links
-                (user_id, source_event_id, target_event_id, relation_type, created_at)
-            SELECT u.user_id, u.id, a.id, 'same_dialogue_turn', u.created_at
-            FROM conversations user_message
-            JOIN conversations assistant_message
-              ON assistant_message.user_id=user_message.user_id
-             AND assistant_message.id > user_message.id
-             AND assistant_message.role='assistant'
-             AND assistant_message.created_at=user_message.created_at
-            JOIN autobiographical_events u
-              ON u.user_id=user_message.user_id
-             AND u.source_conversation_id=user_message.id
-             AND u.actor='user'
-            JOIN autobiographical_events a
-              ON a.user_id=assistant_message.user_id
-             AND a.source_conversation_id=assistant_message.id
-             AND a.actor='assistant'
-            WHERE user_message.user_id=?
-              AND user_message.role='user'
-              {link_filter}
-              AND EXISTS (
-                  SELECT 1 FROM conversations user_source
-                  WHERE user_source.id=u.source_conversation_id
-                    AND user_source.user_id=u.user_id
-                    AND user_source.role=u.actor
-                    AND typeof(user_source.content)='text'
-                    AND substr(trim(user_source.content, {_SQL_STRIP_CHARSET}), 1, 8000)=u.content
-                    AND user_source.created_at=u.happened_at
-              )
-              AND EXISTS (
-                  SELECT 1 FROM conversations assistant_source
-                  WHERE assistant_source.id=a.source_conversation_id
-                    AND assistant_source.user_id=a.user_id
-                    AND assistant_source.role=a.actor
-                    AND typeof(assistant_source.content)='text'
-                    AND substr(trim(assistant_source.content, {_SQL_STRIP_CHARSET}), 1, 8000)=a.content
-                    AND assistant_source.created_at=a.happened_at
-              )
-              AND COALESCE((
-                  SELECT previous_same_user.role
-                  FROM conversations previous_same_user
-                  WHERE previous_same_user.user_id=user_message.user_id
-                    AND previous_same_user.id < user_message.id
-                  ORDER BY previous_same_user.id DESC
-                  LIMIT 1
-              ), '') != 'user'
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM conversations between_turn
-                  WHERE between_turn.user_id=user_message.user_id
-                    AND between_turn.id > user_message.id
-                    AND between_turn.id < assistant_message.id
-              )
-            """,
-            link_params,
-        )
     except BaseException:
         if owns_transaction:
             try:

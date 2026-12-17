@@ -56,17 +56,20 @@
       "state": "partiel",
       "evidence": [
         "backend/tests/test_causal_context_recall.py",
-        "backend/tests/test_cognitive_cycle_batch_resume.py"
+        "backend/tests/test_cognitive_cycle_batch_resume.py",
+        "backend/tests/test_autobiographical_bounded_link_repair.py"
       ],
       "tests": [
         "backend/tests/test_causal_context_recall.py",
-        "backend/tests/test_cognitive_cycle_batch_resume.py"
+        "backend/tests/test_cognitive_cycle_batch_resume.py",
+        "backend/tests/test_autobiographical_bounded_link_repair.py"
       ],
-      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
-      "pull_request": 604,
+      "validated_commit": "15812f977d1c8c2a4d7e8939cc793eb2a39b5a83",
+      "pull_request": 625,
       "human_required": true,
-      "dependencies": "Vérifier sur stockage isolé les opérations restantes de synchronisation et de consolidation.",
-      "real_world_verified": false
+      "dependencies": "Confirmer les opérations de synchronisation et de consolidation sur Turso isolé ; aucune validation humaine ou distante revendiquée.",
+      "real_world_verified": false,
+      "scope": "Synchronisation : réparation des liens bornée et vérifiée sur SQLite et libSQL natif isolés, sans requête vers Turso. Budget d’instructions SQLite mesuré sur 1 000 tours ; aucun temps réseau revendiqué."
     },
     {
       "id": "A4",

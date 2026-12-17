@@ -88,3 +88,20 @@ def test_rejects_symlink_or_hardlink_on_observation_files(tmp_path):
         pytest.skip("Symlinks unsupported")
     with pytest.raises(ValueError):
         require_session(folder)
+
+
+def test_shareable_progress_excludes_private_topics_and_cannot_certify(tmp_path):
+    directory = tmp_path / "session"
+    assert run("init", directory).returncode == 0
+    start = json.loads(run("progress", directory).stdout)
+    assert start["missing_observed_days"] == 6 and start["missing_span_days"] == 14
+    for _ in range(3):
+        result = run("observe", directory, data="Comment apprendre ?\nSujetConfidentiel\nResultatConfidentiel\n")
+        assert result.returncode == 0, result.stderr
+    response = run("progress", directory)
+    status = json.loads(response.stdout)
+    assert status["observed_days"] in (1, 2)
+    assert status["observed_days"] + status["missing_observed_days"] == 6
+    assert status["human_acceptance_verified"] is False
+    for field in ("Confidentiel", "prompt", "source_id", "evidence_ids", "session_id", "topic"):
+        assert field not in response.stdout

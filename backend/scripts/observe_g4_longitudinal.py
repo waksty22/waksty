@@ -104,6 +104,31 @@ def report(directory: Path) -> dict:
             "human_acceptance_verified": False, **result}
 
 
+def progress(directory: Path) -> dict:
+    """Shareable counts and next check, never the topic, prompt or raw identifiers."""
+    result = report(directory)
+    trend = result["longitudinal_disposition"]
+    missing = max(0, trend["minimum_observed_days"] - trend["observed_days"])
+    span_gap = max(0, trend["minimum_span_days"] - trend["span_days"])
+    if not trend["observed_days"]:
+        action = "Commencer une observation réelle."
+    elif trend["idle_days"] > trend["maximum_idle_days"]:
+        action = "Reprendre les observations. La dernière mesure est trop ancienne."
+    elif missing or span_gap:
+        action = "Poursuivre les séances à des dates UTC distinctes dans la fenêtre glissante."
+    else:
+        action = "Vérifier la reprise et noter l’adaptation au changement de contexte avec un observateur."
+    return {
+        "observed_at_utc": result["observed_at_utc"],
+        "observed_days": trend["observed_days"], "span_days": trend["span_days"],
+        "missing_observed_days": missing, "missing_span_days": span_gap,
+        "idle_days": trend["idle_days"], "window_days": trend["window_days"],
+        "recent": result["disposition"]["tendency"], "long_term": trend["tendency"],
+        "initiative_basis": result["initiative_basis"], "question_proposed": result["question"] is not None,
+        "next_check": action, "human_acceptance_verified": False,
+    }
+
+
 def observe(directory: Path) -> dict:
     require_session(directory)
     message = input("Interaction réelle et non personnelle (texte) : ").strip()
@@ -127,7 +152,7 @@ def observe(directory: Path) -> dict:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "observe", "report"))
+    parser.add_argument("action", choices=("init", "observe", "report", "progress"))
     parser.add_argument("directory", type=Path, help="Nouveau répertoire dédié, jamais une base Chappie existante")
     args = parser.parse_args()
     _assert_local_runtime()
@@ -138,6 +163,8 @@ def main():
     if args.action == "init":
         initialize(directory)
         print("Recette locale créée ; relancer observe avec ce même répertoire à chaque séance.")
+    elif args.action == "progress":
+        print(json.dumps(progress(directory), ensure_ascii=False, indent=2))
     elif args.action == "observe":
         print(json.dumps(observe(directory), ensure_ascii=False, indent=2))
     else:

@@ -1322,6 +1322,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (dictation) stopDictation();
         if (outDiv) outDiv.textContent = "Chappie réfléchit...";
+        // A disabled, focused button sends the keyboard cursor back to the
+        // document. Move it before disabling, never after an async reply.
+        if (sendBtn && document.activeElement === sendBtn) msgInput.focus();
         if (sendBtn) sendBtn.disabled = true;
 
         const controller = new AbortController();

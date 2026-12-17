@@ -24,6 +24,7 @@ import os
 import random
 import re
 import sqlite3
+import threading
 import time
 _BOOT_IMPORT_STARTED = time.monotonic()
 def _boot_import_mark(stage: str) -> None:
@@ -5764,8 +5765,10 @@ async def api_memory_search(
         "results": results,  
     }
 
+# Keep each blocking storage unit, including connection creation and cleanup,
+# in a single FastAPI worker. Authentication still runs as an async dependency.
 @app.get("/api/memory/summary")
-async def api_memory_summary(auth=Depends(require_auth)):
+def api_memory_summary(auth=Depends(require_auth)):
     user_id = _authenticated_user(auth)
 
     summary = get_latest_summary(user_id)
@@ -5775,7 +5778,7 @@ async def api_memory_summary(auth=Depends(require_auth)):
     }
 
 @app.get("/api/autobiography/timeline")
-async def api_autobiography_timeline(
+def api_autobiography_timeline(
     limit: int = Query(default=30, ge=1, le=100),
     before_id: int | None = Query(default=None, ge=1),
     auth=Depends(require_auth),
@@ -5792,7 +5795,7 @@ async def api_autobiography_timeline(
     }
 
 @app.get("/api/autobiography/search")
-async def api_autobiography_search(
+def api_autobiography_search(
     query: str = Query(min_length=1, max_length=200),
     limit: int = Query(default=10, ge=1, le=30),
     auth=Depends(require_auth),
@@ -5804,7 +5807,7 @@ async def api_autobiography_search(
     return {"query": query, "results": results, "grounded_in_source_messages": True}
 
 @app.get("/api/autobiography/stats")
-async def api_autobiography_stats(auth=Depends(require_auth)):
+def api_autobiography_stats(auth=Depends(require_auth)):
     user_id = _authenticated_user(auth)
     with db_connection() as db:
         sync = sync_autobiographical_events(db, user_id)
@@ -6318,7 +6321,7 @@ async def api_global_persistence(auth=Depends(require_auth)):
 
 
 @app.post("/api/memory/consolidate")
-async def api_consolidate_memory(auth=Depends(require_auth)):
+def api_consolidate_memory(auth=Depends(require_auth)):
     user_id = _authenticated_user(auth)
     return {"ok": True, "consolidation": consolidate_conversation(user_id)}
 
@@ -7381,7 +7384,7 @@ async def api_config(auth=Depends(require_auth)):
     }
 
 @app.get("/api/cognition/shared-brain")
-async def api_shared_brain_snapshot(auth=Depends(require_auth)):
+def api_shared_brain_snapshot(auth=Depends(require_auth)):
     """Expose the same bounded cognitive snapshot used by chat and Gemini Live."""
     user_id = _authenticated_user(auth)
     with db_connection() as db:
@@ -9746,10 +9749,28 @@ async def api_storage_migration_cancel(
                     pass
 
 
+_http_backup_lock = threading.Lock()
+
+
+def _exclusive_http_backup(create_archive):
+    # The archive and its plaintext snapshot can be large. Keep ownership
+    # inside the worker even if the requesting HTTP client disconnects.
+    if not _http_backup_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Une sauvegarde est déjà en cours.")
+    try:
+        return create_archive()
+    finally:
+        _http_backup_lock.release()
+
+
 @app.get("/api/turso/backup")
-async def api_turso_backup(auth=Depends(require_auth)):
+def api_turso_backup(auth=Depends(require_auth)):
     """Create a verified AES-GCM encrypted, read-only logical Turso backup."""
     _authenticated_user(auth)
+    return _exclusive_http_backup(_create_turso_backup)
+
+
+def _create_turso_backup():
     database_url = os.getenv("TURSO_DATABASE_URL", "").strip()
     auth_token = os.getenv("TURSO_AUTH_TOKEN", "").strip()
     encryption_key = os.getenv("BACKUP_ENCRYPTION_KEY", "")
@@ -9832,9 +9853,13 @@ async def api_turso_backup(auth=Depends(require_auth)):
 
 
 @app.get("/api/storage/local-backup")
-async def api_storage_local_backup(auth=Depends(require_auth)):
+def api_storage_local_backup(auth=Depends(require_auth)):
     """Create an encrypted, read-only snapshot of the active local SQLite database."""
     _authenticated_user(auth)
+    return _exclusive_http_backup(_create_storage_local_backup)
+
+
+def _create_storage_local_backup():
     if StorageSettings.from_env().backend != "sqlite":
         raise HTTPException(
             status_code=409,

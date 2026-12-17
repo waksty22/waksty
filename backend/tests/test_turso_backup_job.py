@@ -185,7 +185,6 @@ def test_backup_job_preserves_verification_error_when_temp_cleanup_fails(
 
 
 def test_turso_backup_http_endpoint_returns_verified_archive(monkeypatch):
-    import asyncio
     import hashlib
     import io
 
@@ -232,7 +231,7 @@ def test_turso_backup_http_endpoint_returns_verified_archive(monkeypatch):
     )
 
     try:
-        response = asyncio.run(server.api_turso_backup(auth="creator"))
+        response = server.api_turso_backup(auth="creator")
         assert response.status_code == 200
         assert lifecycle == {"committed": True, "closed": True}
 

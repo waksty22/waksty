@@ -662,20 +662,25 @@ def format_supervised_learning_agenda(
     """Format the learning agenda as bounded, untrusted context for the model."""
     user_id = _user_id(user_id)
     result = suggest_supervised_learning_agenda(db, user_id, limit=limit)
+    return format_agenda_items(result["agenda"], max_chars)
+
+
+def format_agenda_items(items, max_chars: int = 2200) -> str:
+    """Format an already owner-scoped agenda within the current request."""
     lines = [
         "V50.8 — PISTES D'APPRENTISSAGE SUPERVISÉ.",
         "Ces pistes sont des suggestions, pas des actions ni des faits nouveaux.",
         "Tu peux signaler un manque de connaissance et proposer une simulation.",
         "Tu ne crées, ne planifies et n'exécutes aucune expérience sans approbation explicite du Créateur.",
     ]
-    for item in result["agenda"]:
+    for item in items:
         lines.append(
             f"- {item['kind']} #{item['source_id']} : "
             f"{json.dumps(item['topic'], ensure_ascii=False)[:220]} "
             f"| priorité={item['priority']} | {item['reason']} "
             f"| prochaine étape suggérée : {item['suggested_next_step']}"
         )
-    if not result["agenda"]:
+    if not items:
         lines.append("Aucune piste prioritaire issue des données enregistrées.")
     rendered = "\n".join(lines)
     if len(rendered) <= max_chars:

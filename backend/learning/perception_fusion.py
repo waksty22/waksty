@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Iterator
 
 from .sensory import _load_strict_metadata
@@ -67,29 +67,40 @@ def observation_digest(row: Any) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def _nearby_observations(
-    db: sqlite3.Connection, user_id: str, modality: str, lower: str, upper: str,
-) -> Iterator[Any]:
-    # The time index is ordered by (instant, rowid) within this modality.
-    # Advance past rejected rows too, including a burst at the same instant.
-    before = None
+def _observation_page(db, owner, observation_id, window, before=None):
+    """Fetch the source and first indexed page together, without repeating metadata."""
+    fields = """observation_id, modality, content, source, confidence, created_at,
+                metadata_json, julianday(created_at) AS instant, rowid AS position"""
+    anchor = f"SELECT {fields} FROM current_row" if before is None else ""
+    seek = "" if before is None else " AND (julianday(created_at), rowid) < (?, ?)"
+    # The extra second accounts for SQLite's timestamp precision. The actual
+    # cutoff, session, metadata and digest still use the original Python checks.
+    return db.execute(
+        f"""WITH current_row AS (
+                SELECT rowid AS rowid, * FROM sensory_observations
+                WHERE observation_id=? AND user_id=?
+            )
+            {anchor} {"UNION ALL" if anchor else ""}
+            SELECT * FROM (
+                SELECT {fields} FROM sensory_observations
+                WHERE user_id=? AND modality=(SELECT CASE modality WHEN 'audio' THEN 'vision'
+                                                  WHEN 'vision' THEN 'audio' END FROM current_row)
+                  AND julianday(created_at) BETWEEN
+                      (SELECT julianday(created_at) FROM current_row) - (? / 86400.0)
+                      AND (SELECT julianday(created_at) FROM current_row) + (? / 86400.0)
+                  AND source <> 'live_camera_frame_received_by_server' {seek}
+                ORDER BY julianday(created_at) DESC, rowid DESC LIMIT 20
+            )""", (observation_id, owner, owner, window + 1, window + 1, *(before or ())),
+    ).fetchall()
+
+
+def _nearby_observations(db, owner, observation_id, window, rows) -> Iterator[Any]:
     while True:
-        bound = " AND (julianday(created_at), rowid) < (?, ?)" if before else ""
-        rows = db.execute(
-            """SELECT observation_id, modality, content, source, confidence, created_at, metadata_json,
-                      julianday(created_at) AS instant, rowid AS position
-               FROM sensory_observations
-               WHERE user_id=? AND modality=?
-                 AND julianday(created_at) BETWEEN julianday(?) - (1.0 / 86400.0)
-                                               AND julianday(?) + (1.0 / 86400.0)
-                 AND source <> 'live_camera_frame_received_by_server'"""
-            + bound + " ORDER BY julianday(created_at) DESC, rowid DESC LIMIT 20",
-            (user_id, modality, lower, upper, *(before or ())),
-        ).fetchall()
         yield from rows
         if len(rows) < 20:
             return
         before = (rows[-1]["instant"], rows[-1]["position"])
+        rows = _observation_page(db, owner, observation_id, window, before)
 
 
 def init_perception_fusion_tables(db: sqlite3.Connection) -> None:
@@ -130,15 +141,10 @@ def link_temporally_cooccurring_observation(
     if window_seconds < 1:
         raise ValueError("La fenêtre temporelle doit être au moins égale à une seconde.")
     window = min(window_seconds, MAX_WINDOW_SECONDS)
-    current = db.execute(
-        """SELECT observation_id, modality, content, source, confidence, created_at,
-                  metadata_json
-           FROM sensory_observations
-           WHERE observation_id=? AND user_id=?""",
-        (observation_id, user_id),
-    ).fetchone()
-    if current is None:
+    page = _observation_page(db, user_id, observation_id, window)
+    if not page or page[0]["observation_id"] != observation_id:
         raise ValueError("Observation sensorielle introuvable.")
+    current = page[0]
     if current["modality"] not in {"audio", "vision"}:
         return []
     try:
@@ -149,15 +155,9 @@ def link_temporally_cooccurring_observation(
     except (TypeError, ValueError):
         return []
 
-    try:
-        lower = (current_time - timedelta(seconds=window)).isoformat()
-        upper = (current_time + timedelta(seconds=window)).isoformat()
-    except OverflowError:
-        return []
-    other_modality = "vision" if current["modality"] == "audio" else "audio"
     current_digest = observation_digest(current)
-    created = []
-    for other in _nearby_observations(db, user_id, other_modality, lower, upper):
+    pending = []
+    for other in _nearby_observations(db, user_id, observation_id, window, page[1:]):
         try:
             if observation_session(other) != current_session_id:
                 continue
@@ -184,38 +184,47 @@ def link_temporally_cooccurring_observation(
             "audio_excerpt": (current["content"] if current["modality"] == "audio" else other["content"])[:500],
             "vision_excerpt": (current["content"] if current["modality"] == "vision" else other["content"])[:500],
         }
-        cursor = db.execute(
-            """INSERT OR IGNORE INTO perception_fusion_candidates
-               (user_id,audio_observation_id,vision_observation_id,
-                time_delta_seconds,status,evidence_json,created_at)
-               VALUES (?,?,?,?, 'candidate', ?, ?)""",
-            (user_id, audio_id, vision_id, delta,
-             json.dumps(evidence, ensure_ascii=False), _now().isoformat()),
-        )
-        persisted = db.execute(
-            """SELECT id, status, time_delta_seconds
-               FROM perception_fusion_candidates
-               WHERE user_id=? AND audio_observation_id=?
-                 AND vision_observation_id=?""",
-            (user_id, audio_id, vision_id),
-        ).fetchone()
-        if persisted is None:
-            # Defensive fail-closed path: never report a candidate that was
-            # not actually persisted.
+        pending.append((user_id, audio_id, vision_id, delta,
+                        json.dumps(evidence, ensure_ascii=False), _now().isoformat()))
+        if len(pending) == 20:
+            break
+    if not pending:
+        return []
+
+    # RETURNING order is unspecified. Reassemble by pair, using the durable
+    # status and original delta on conflicts, without rewriting reviewed rows.
+    columns = "id,audio_observation_id,vision_observation_id,status,time_delta_seconds"
+    slots = ",".join(["(?,?,?,?,'candidate',?,?)"] * len(pending))
+    inserted = db.execute(
+        f"""INSERT OR IGNORE INTO perception_fusion_candidates
+            (user_id,audio_observation_id,vision_observation_id,
+             time_delta_seconds,status,evidence_json,created_at)
+            VALUES {slots} RETURNING {columns}""",
+        tuple(value for item in pending for value in item),
+    ).fetchall()
+    pairs = [(item[1], item[2]) for item in pending]
+    stored = {(row["audio_observation_id"], row["vision_observation_id"]): row for row in inserted}
+    new = set(stored)
+    missing = [pair for pair in pairs if pair not in new]
+    if missing:
+        slots = ",".join(["(?,?)"] * len(missing))
+        rows = db.execute(
+            f"""SELECT {columns} FROM perception_fusion_candidates
+                WHERE user_id=? AND (audio_observation_id,vision_observation_id) IN (VALUES {slots})""",
+            (user_id, *(value for pair in missing for value in pair)),
+        ).fetchall()
+        stored.update({(row["audio_observation_id"], row["vision_observation_id"]): row for row in rows})
+    created = []
+    for pair in pairs:
+        if pair not in stored:
             continue
+        persisted = stored[pair]
         created.append({
-            "id": persisted["id"],
-            "audio_observation_id": audio_id,
-            "vision_observation_id": vision_id,
-            # Replays must describe the persisted candidate, not a newly
-            # computed temporal delta that may differ from the original.
+            "id": persisted["id"], "audio_observation_id": pair[0], "vision_observation_id": pair[1],
             "time_delta_seconds": round(float(persisted["time_delta_seconds"]), 3),
-            "status": persisted["status"],
-            "created": cursor.rowcount == 1,
+            "status": persisted["status"], "created": pair in new,
             "requires_validation": persisted["status"] == "candidate",
         })
-        if len(created) == 20:
-            break
     return created
 
 

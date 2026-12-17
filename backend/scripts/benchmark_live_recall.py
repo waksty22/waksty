@@ -11,7 +11,6 @@ import asyncio
 import json
 import math
 import os
-import sqlite3
 import sys
 import tempfile
 import time
@@ -22,11 +21,16 @@ from unittest.mock import patch
 
 async def measure(samples: int, directory: Path) -> dict:
     import server
-    from test_chat_live_shared_learning_e2e import FakeClientWebSocket, FakeGeminiLiveSocket
 
     if server.DB_PATH != directory / "synthetic.sqlite" or server.STORAGE_MIGRATION_PENDING_CUTOVER:
         raise RuntimeError("Expected disposable local storage")
     server.init_db()
+    return await _measure_workload(server, samples)
+
+
+async def _measure_workload(server, samples: int, *, timeout=30):
+    """Same synthetic provider and application handlers on an already isolated store."""
+    from test_chat_live_shared_learning_e2e import FakeClientWebSocket, FakeGeminiLiveSocket
 
     class AudioProvider(FakeGeminiLiveSocket):
         async def __anext__(self):
@@ -64,7 +68,7 @@ async def measure(samples: int, directory: Path) -> dict:
             _, chat = await asyncio.wait_for(asyncio.gather(
                 server.websocket_endpoint(client, ticket=ticket),
                 server.api_chat(server.ChatRequest(message="zorbital"), auth="creator"),
-            ), timeout=30)
+            ), timeout=timeout)
             if chat["reply"] != "zorbital" or "turn_complete" not in client.times:
                 raise AssertionError("Missing completed turn")
             startup.append(client.times["connected"] - start)
@@ -72,7 +76,7 @@ async def measure(samples: int, directory: Path) -> dict:
             complete.append(time.perf_counter() - start)
         await asyncio.gather(*server._conversation_finalization_tasks)
 
-    with sqlite3.connect(server.DB_PATH) as db:
+    with server.db_connection() as db:
         turns = db.execute(
             "SELECT count(*) FROM cognitive_cycle_runs WHERE status='completed'"
         ).fetchone()[0]
@@ -80,11 +84,33 @@ async def measure(samples: int, directory: Path) -> dict:
         if turns != samples * 2 or messages != samples * 4:
             raise AssertionError(f"Expected two durable turns per sample, got {turns} cycles and {messages} messages")
 
+        # Check actual decisions and payloads, not just successful HTTP responses.
+        values = db.execute("""
+            SELECT
+              (SELECT COUNT(*) FROM sensory_observations WHERE user_id='creator'
+               AND modality='audio' AND source='gemini_live_transcription' AND content='zorbital'),
+              (SELECT COUNT(*) FROM autobiographical_events e JOIN conversations c
+               ON c.id=e.source_conversation_id AND e.user_id=c.user_id
+               WHERE c.user_id='creator' AND e.content=c.content AND c.content='zorbital'
+               AND e.actor=c.role),
+              (SELECT COUNT(*) FROM conversations WHERE role='user' AND content='zorbital'),
+              (SELECT COUNT(*) FROM conversation_finalization_outbox WHERE status='completed'),
+              (SELECT exposure_count FROM personal_vocabulary
+               WHERE user_id='creator' AND state='heard' AND word='zorbital'),
+              (SELECT COUNT(*) FROM affective_history WHERE user_id='creator' AND source='gemini_live'),
+              (SELECT COUNT(*) FROM affective_history WHERE user_id='creator' AND source='classic_chat')
+        """).fetchone()
+        if tuple(values) != (samples, messages, turns, turns, turns, samples, samples):
+            raise AssertionError("Synthetic transcript, memory, finalization or learning mismatch")
+
     def summary(times):
         return {f"p{p}": round(sorted(times)[math.ceil(p * samples / 100) - 1] * 1000, 2)
                 for p in (50, 95)}
 
-    return {"samples": samples, "cycles": turns, "messages": messages,
+    return {"workload": "synthetic-pcm-chat-zorbital-v1",
+            "checks": dict(zip(("audio", "episodes", "user_messages", "finalized",
+                                "heard_exposures", "live_affect", "chat_affect"), values)),
+            "samples": samples, "cycles": turns, "messages": messages,
             "startup_ms": summary(startup), "pcm_to_first_audio_ms": summary(response),
             "chat_live_completion_ms": summary(complete)}
 

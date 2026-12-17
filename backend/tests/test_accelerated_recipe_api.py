@@ -281,3 +281,64 @@ def test_hosted_recipe_defaults_offline_and_refuses_production_environment(tmp_p
         assert app.get("/recipe/live/status", headers=headers).json() == {"enabled": False, "remaining": 0}
         assert app.post("/recipe/chat", headers=headers, json={"message": "zibou"}).status_code == 200
     assert len(list(tmp_path.glob("chappie-hosted-recipe-*/recipe/recipe.sqlite3"))) == 1
+
+
+def test_natural_identity_requires_confirmation_and_keeps_names_separate(tmp_path):
+    from uuid import uuid4
+
+    def setup(folder):
+        workspace = tmp_path / folder
+        initialize_workspace(workspace)
+        config = build_environment(workspace, {})
+        config["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"
+        return config
+
+    def post(client, cfg, text, **fields):
+        response = client.post(
+            "/recipe/chat",
+            json={"message": text, "request_id": str(uuid4()), **fields},
+            headers={"Authorization": "Bearer " + cfg["CHAPPIE_API_TOKEN"]},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def offline(cfg):
+        return TestClient(create_recipe_app(cfg, lambda *args: "Réponse simulée"))
+
+    cfg = setup("names")
+    with offline(cfg) as client:
+        assert "nom de départ" in post(client, cfg, "Comment tu t’appelles ?")["reply"]
+        assert "pas encore ton prénom" in post(client, cfg, "Et moi ?")["reply"]
+        offer = post(client, cfg, "Tu es Néri")
+        assert "je confirme" in offer["reply"] and not offer["personal_learning"]
+        assert "nom de départ" in post(client, cfg, "Quel est ton surnom ?")["reply"]
+        assert not post(client, cfg, "Je confirme")["personal_learning"]
+
+        post(client, cfg, "Je vais t’appeler Néri")
+        assert post(client, cfg, "Je confirme")["personal_learning"]
+        post(client, cfg, "Je m’appelle Solan")
+        assert post(client, cfg, "Oui, je confirme")["personal_learning"]
+        assert "Néri" in post(client, cfg, "Comment t’appelles-tu ?")["reply"]
+        assert "Solan" in post(client, cfg, "Et moi ?")["reply"]
+
+        assert not post(client, cfg, "Je ne m’appelle pas Maël")["personal_learning"]
+        assert not post(client, cfg, "Je confirme")["personal_learning"]
+        assert not post(client, cfg, "Je m’appelle Maël ?")["personal_learning"]
+        assert not post(client, cfg, "Je confirme")["personal_learning"]
+        post(client, cfg, "Je m’appelle Maël")
+        assert not post(client, cfg, "Non")["personal_learning"]
+        assert "Solan" in post(client, cfg, "Quel est mon prénom ?")["reply"]
+        assert not post(client, cfg, "Je m’appelle Maël", local_speech=True)["personal_learning"]
+        assert not post(client, cfg, "Je confirme")["personal_learning"]
+
+        post(client, cfg, "Mon prénom est Maël")
+        assert post(client, cfg, "Je confirme")["personal_learning"]
+
+    with offline(cfg) as reopened:
+        assert "Maël" in post(reopened, cfg, "Quel est mon prénom ?")["reply"]
+        assert "Néri" in post(reopened, cfg, "Quel est ton surnom ?")["reply"]
+
+    other = setup("other-names")
+    with offline(other) as independent:
+        assert "pas encore ton prénom" in post(independent, other, "Et moi ?")["reply"]
+        assert "pas encore donné de surnom" in post(independent, other, "Quel est ton surnom ?")["reply"]

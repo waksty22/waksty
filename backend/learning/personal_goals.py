@@ -10,7 +10,7 @@ import math
 import sqlite3
 from typing import Any
 
-from learning.causal_learning import suggest_supervised_learning_agenda
+from learning.causal_learning import format_agenda_items, suggest_supervised_learning_agenda
 from storage.learning_transaction import learning_transaction
 
 MAX_GOALS = 10
@@ -73,6 +73,17 @@ def suggest_personal_learning_goals(
     # Apply the requested budget to distinct suggestions, not the first raw
     # agenda entries. The agenda has its own bounded ten-topic window.
     agenda = suggest_supervised_learning_agenda(db, user_id, limit=MAX_GOALS)
+    return _proposals_from_agenda(db, user_id, agenda, limit)
+
+
+def learning_context_agenda(db, user_id):
+    """Reuse the same ten candidates for the five displayed items and distinct proposals."""
+    owner = _user_id(user_id)
+    agenda = suggest_supervised_learning_agenda(db, owner, limit=MAX_GOALS)
+    return format_agenda_items(agenda["agenda"][:5]), _proposals_from_agenda(db, owner, agenda, 5)
+
+
+def _proposals_from_agenda(db, user_id, agenda, limit):
     proposals: dict[str, dict[str, Any]] = {}
 
     for item in agenda.get("agenda", []):

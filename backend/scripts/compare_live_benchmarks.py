@@ -10,8 +10,13 @@ def compare(local, remote):
     if type(n) is not int or not 1 <= n <= 100:
         raise ValueError("Invalid sample count")
     for report in (local, remote):
+        if any(type(report[k]) is not int for k in ("samples", "cycles", "messages")):
+            raise ValueError("Invalid workload counters")
         if (report["samples"], report["cycles"], report["messages"]) != (n, 2*n, 4*n):
             raise ValueError("Workload or durability mismatch")
+    for key in ("workload", "checks"):
+        if local.get(key) != remote.get(key):
+            raise ValueError("Scenario or cognitive results differ")
     result = {}
     metrics = ["startup_ms", "pcm_to_first_audio_ms"]
     extra = "chat_live_completion_ms"

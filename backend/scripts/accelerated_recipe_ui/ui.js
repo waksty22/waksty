@@ -53,7 +53,11 @@ async function loadHistory(older=false) {
   field("identity").hidden = !data.identity;
   field("continuous").hidden = !data.continuous;
   field("one-turn").hidden = !data.one_turn;
-  field("availability").textContent = data.live_remaining ? data.live_remaining + " échange(s) Gemini Live disponibles. Parle jusqu’à six secondes par tour." : "Gemini Live indisponible ou plafond atteint. Tu peux toujours écrire.";
+  field("availability").textContent = !(data.continuous || data.one_turn)
+    ? "Gemini Live n’est pas activé dans cette recette. Tu peux continuer par écrit."
+    : data.live_remaining
+      ? data.live_remaining + " échange(s) Gemini Live disponibles." + (data.one_turn ? " Jusqu’à six secondes par tour." : "")
+      : "La limite d’échanges Gemini Live de cette recette est atteinte. Tu peux continuer par écrit.";
   field("mode").textContent = data.assisted_remaining ? "Assistance sur demande · " + data.assisted_remaining : "Mémoire locale de recette";
 }
 field("login").onsubmit = async event => {
@@ -788,7 +792,16 @@ function listenLocal(owner) {
       text = result[0]?.transcript?.trim() || "";
       if (text.length>1000) { endLocal("Phrase trop longue. Essaie une phrase plus courte."); return; }
     };
-    session.onerror = ()=>{ if (active()) endLocal("Dictée locale interrompue ou micro inaccessible."); };
+    session.onerror = event=>{
+      if (!active()) return;
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        endLocal("Le navigateur a refusé la dictée ou l’accès au micro.");
+      } else if (event.error === "audio-capture") {
+        endLocal("Le navigateur ne trouve pas de micro utilisable.");
+      } else {
+        endLocal("La dictée locale a été interrompue. Tu peux continuer par écrit.");
+      }
+    };
     session.onend = ()=>{
       if (!active()) return;
       owner.recognition = null;
@@ -805,11 +818,20 @@ localStart.onclick = async ()=>{
     localStatus.textContent = "Arrête les autres captures et confirme l’enregistrement des phrases.";
     return;
   }
-  if (typeof Dictation?.available !== "function" || !("processLocally" in Dictation.prototype) ||
-      !frenchVoice() || typeof window.SpeechSynthesisUtterance !== "function") {
-    localStatus.textContent = "Dictée ou voix française locale indisponible. Le chat reste disponible.";
+  if (typeof Dictation?.available !== "function" || !("processLocally" in Dictation.prototype)) {
+    localStatus.textContent = "Ce navigateur ne permet pas de garantir une dictée hors ligne. Aucun micro activé.";
     return;
   }
+  if (typeof window.SpeechSynthesisUtterance !== "function") {
+    localStatus.textContent = "La lecture vocale n’est pas prise en charge par ce navigateur.";
+    return;
+  }
+  if (!frenchVoice()) {
+    localStatus.dataset.waitingVoice = "true";
+    localStatus.textContent = "Aucune voix française locale détectée. Aucun micro activé.";
+    return;
+  }
+  delete localStatus.dataset.waitingVoice;
   stopSpeech();
   const owner = localSession = {};
   localStart.disabled = true;
@@ -820,7 +842,11 @@ localStart.onclick = async ()=>{
     if (owner!==localSession) return;
     if (availability!=="available") {
       speechPrepare.hidden = availability!=="downloadable" || typeof Dictation.install!=="function";
-      endLocal("Le français local n’est pas prêt. Aucun micro activé.");
+      endLocal(!speechPrepare.hidden
+        ? "Le français hors ligne peut être installé avec « Installer le français hors ligne ». Aucun micro activé."
+        : availability === "downloading"
+          ? "Téléchargement du français hors ligne en cours. Aucun micro activé."
+          : "La dictée française hors ligne n’est pas disponible sur cet appareil. Aucun micro activé.");
       return;
     }
     listenLocal(owner);
@@ -828,6 +854,12 @@ localStart.onclick = async ()=>{
     if (owner===localSession) endLocal("Vérification de la dictée locale impossible.");
   }
 };
+window.speechSynthesis?.addEventListener?.("voiceschanged", ()=>{
+  if (localStatus.dataset.waitingVoice && frenchVoice()) {
+    delete localStatus.dataset.waitingVoice;
+    localStatus.textContent = "Voix française locale détectée. Tu peux relancer l’écoute.";
+  }
+});
 localStop.onclick = ()=>endLocal("Écoute et lecture arrêtées.");
 localConsent.onchange = ()=>{if (!localConsent.checked) endLocal("Accord retiré. Micro arrêté.");};
 for (const event of ["pagehide","recipe-stop","recipe-logout"]) {

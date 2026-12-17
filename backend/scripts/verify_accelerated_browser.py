@@ -100,6 +100,20 @@ def exercise(browser, url, token, mobile):
         login()
         expect(history).to_contain_text("un trésor")
     else:
+        def say_by_text(message, expected):
+            page.fill("#message", message)
+            page.click("#submit")
+            expect(history.locator("p").last).to_contain_text(expected)
+
+        say_by_text("Quel est ton surnom ?", "pas encore donné de surnom")
+        say_by_text("Tu t’appelles Néri", "je confirme")
+        say_by_text("Je confirme", "J’ai retenu « Néri »")
+        say_by_text("Je m’appelle Solan", "je confirme")
+        say_by_text("Je confirme", "ton prénom est « Solan »")
+        page.reload()
+        login()
+        say_by_text("Comment tu t’appelles ?", "surnom « Néri »")
+        say_by_text("Et moi ?", "prénom est « Solan »")
         page.fill("#message", "Que veut dire zibou ?")
         page.click("#submit")
         expect(history.locator("p").last).to_contain_text("désigne un trésor")
@@ -208,7 +222,7 @@ def check_local_speech(browser, url, token):
     page.evaluate("window.voiceAllowed=false")
     page.check("#local-consent")
     page.click("#local-start")
-    expect(page.locator("#local-status")).to_contain_text("indisponible")
+    expect(page.locator("#local-status")).to_contain_text("Aucune voix française locale")
     assert page.evaluate("listenCount") == 0
     page.evaluate("window.voiceAllowed=true")
     page.fill("#message", "mon brouillon")

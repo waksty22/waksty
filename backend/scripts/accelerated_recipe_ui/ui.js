@@ -47,3 +47,108 @@ field("turn").addEventListener("submit", async (event) => {
     button.disabled = false;
   }
 });
+
+const camera = field("camera-preview");
+const cameraResult = field("camera-result");
+const cameraStart = field("camera-start");
+const cameraStop = field("camera-stop");
+const cameraSend = field("camera-send");
+let stream = null;
+let generation = 0;
+let upload = null;
+
+function stopCamera(message = "") {
+  generation += 1;
+  if (upload) upload.abort();
+  upload = null;
+  if (stream) stream.getTracks().forEach((track) => track.stop());
+  stream = null;
+  camera.srcObject = null;
+  camera.hidden = true;
+  cameraStart.disabled = false;
+  cameraStop.disabled = true;
+  cameraSend.disabled = true;
+  if (message) cameraResult.textContent = message;
+}
+cameraStop.addEventListener("click", () => stopCamera("Caméra arrêtée."));
+window.addEventListener("pagehide", () => stopCamera());
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && !cameraStop.disabled) stopCamera("Caméra arrêtée en quittant l’écran.");
+});
+cameraStart.addEventListener("click", async () => {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    cameraResult.textContent = "Caméra indisponible : ouvre la recette sur localhost ou en HTTPS.";
+    return;
+  }
+  const attempt = ++generation;
+  cameraStart.disabled = true;
+  cameraStop.disabled = false;
+  try {
+    const acquired = await navigator.mediaDevices.getUserMedia({video: true, audio: false});
+    if (attempt !== generation) {
+      acquired.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    stream = acquired;
+    camera.srcObject = stream;
+    camera.hidden = false;
+    await camera.play();
+    if (attempt !== generation) return;
+    stream.getVideoTracks().forEach((track) => track.addEventListener("ended", () => {
+      if (attempt === generation) stopCamera("Caméra déconnectée.");
+    }));
+    cameraSend.disabled = false;
+    cameraResult.textContent = "Aperçu actif. Aucune image envoyée.";
+  } catch {
+    if (attempt === generation) stopCamera("Accès caméra refusé ou caméra indisponible.");
+  }
+});
+cameraSend.addEventListener("click", async () => {
+  if (!stream || !camera.videoWidth || !camera.videoHeight || upload) return;
+  const token = field("token").value.trim();
+  if (!token) {
+    cameraResult.textContent = "Saisis d’abord le jeton de recette.";
+    return;
+  }
+  const active = generation;
+  const controller = new AbortController();
+  upload = controller;
+  cameraSend.disabled = true;
+  cameraResult.textContent = "Envoi de l’image de test…";
+  try {
+    const scale = Math.min(1, 320 / Math.max(camera.videoWidth, camera.videoHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(camera.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(camera.videoHeight * scale));
+    const context = canvas.getContext("2d");
+    context.drawImage(camera, 0, 0, canvas.width, canvas.height);
+    const frame = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const response = await fetch("/recipe/camera/check?width=" + canvas.width + "&height=" + canvas.height, {
+      method: "POST",
+      credentials: "omit",
+      cache: "no-store",
+      headers: {"Content-Type": "application/octet-stream", "Authorization": "Bearer " + token},
+      body: frame,
+      signal: controller.signal,
+    });
+    if (active !== generation) return;
+    if (response.status === 401) {
+      cameraResult.textContent = "Le jeton de recette n’est pas reconnu.";
+      return;
+    }
+    if (!response.ok) throw new Error("Frame rejected");
+    const result = await response.json();
+    if (active !== generation) return;
+    if (result.received !== true || result.analyzed !== false || result.learned !== false) {
+      throw new Error("Unexpected receipt");
+    }
+    cameraResult.textContent = "Image reçue (" + result.width + " × " + result.height + "). Ni analysée ni apprise.";
+  } catch {
+    if (active === generation) cameraResult.textContent = "Réception de l’image non confirmée.";
+  } finally {
+    if (upload === controller) {
+      upload = null;
+      if (stream) cameraSend.disabled = false;
+    }
+  }
+});

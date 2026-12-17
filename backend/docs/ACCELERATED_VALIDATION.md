@@ -37,6 +37,16 @@ l'enseignement (réponse inconnue), puis sa définition avec la case de
 confirmation. Redémarrer seulement le serveur en gardant le dossier et
 redemander le mot seul. La réponse doit restituer la définition enseignée.
 
-Le serveur écoute uniquement sur localhost ; pas de fournisseur ni de
-périphériques. Cet essai ne couvre ni Android, ni vision, ni voix, ni le mode
-naturel. Deux espaces de recette ne partagent pas leurs définitions.
+Le serveur écoute uniquement sur localhost. Deux espaces de recette ne
+partagent pas leurs définitions. Aucun fournisseur n'est configuré.
+
+## Diagnostic caméra sans fournisseur
+
+Sur la même page, entrer le jeton, autoriser la caméra puis viser un objet
+non personnel. L'aperçu seul n'envoie rien. Cliquer sur « Envoyer une image
+test » : un accusé indique les dimensions de l'image reçue. Le serveur
+ne conserve pas les pixels, ne lance aucune analyse, et ne crée aucun acquis.
+Arrêter la caméra après l'essai. Quitter ou masquer la page coupe aussi
+la capture. L'accès depuis un téléphone réclame une recette HTTPS distincte ;
+le lanceur localhost n'expose pas de port sur le réseau. Cette étape ne
+valide ni reconnaissance d'objet, ni Android réel, ni microphone.

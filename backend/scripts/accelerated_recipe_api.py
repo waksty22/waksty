@@ -2,7 +2,7 @@
 import secrets
 from pathlib import Path
 from typing import Callable
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from accelerated_runtime_guard import validate_runtime_environment
@@ -27,9 +27,10 @@ def create_recipe_app(env: dict[str, str], assistant: Callable) -> FastAPI:
     assets = Path(__file__).with_name("accelerated_recipe_ui")
     page_headers = {
         "Cache-Control": "no-store",
-        "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+        "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer",
+        "Permissions-Policy": "camera=(self), microphone=(), geolocation=()",
     }
 
     @app.get("/recipe")
@@ -40,10 +41,32 @@ def create_recipe_app(env: dict[str, str], assistant: Callable) -> FastAPI:
     def recipe_script():
         return FileResponse(assets / "ui.js", media_type="text/javascript", headers=page_headers)
 
-    @app.post("/recipe/chat")
-    def chat(turn: Turn, authorization: str = Header(default="")):
+    def require_recipe_token(authorization: str) -> None:
         if not secrets.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
             raise HTTPException(status_code=401, detail="Recipe authentication required")
+
+    @app.post("/recipe/camera/check")
+    async def check_frame(request: Request, width: int = Query(ge=1, le=320),
+                          height: int = Query(ge=1, le=320),
+                          authorization: str = Header(default="")):
+        """Acknowledge one raw RGBA frame without saving or interpreting it."""
+        require_recipe_token(authorization)
+        if request.headers.get("content-type") != "application/octet-stream":
+            raise HTTPException(status_code=415, detail="Raw RGBA frame required")
+        expected_bytes = width * height * 4
+        size = 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > expected_bytes:
+                raise HTTPException(status_code=413, detail="Frame exceeds expected size")
+        if size != expected_bytes:
+            raise HTTPException(status_code=422, detail="Incomplete frame")
+        return {"received": True, "width": width, "height": height,
+                "bytes_received": size, "analyzed": False, "learned": False}
+
+    @app.post("/recipe/chat")
+    def chat(turn: Turn, authorization: str = Header(default="")):
+        require_recipe_token(authorization)
         if turn.lesson is not None and not turn.lesson.confirmed:
             raise HTTPException(status_code=422, detail="Explicit lesson confirmation required")
         lesson = (turn.lesson.word, turn.lesson.meaning) if turn.lesson else None

@@ -75,3 +75,31 @@ def test_recipe_api_reopens_and_keeps_workspaces_independent(tmp_path):
     assert request(primary, lesson) == "inconnu"  # The teaching sentence is not an exact recall query.
     assert request(primary) == "objet bleu"
     assert request(independent) == "inconnu"
+
+
+def test_camera_receipt_is_bounded_and_does_not_learn_or_call_provider(tmp_path):
+    workspace = tmp_path / "recipe"
+    database = initialize_workspace(workspace)
+    before = database.read_bytes()
+    env = build_environment(workspace, {})
+    env["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"
+
+    def provider_should_not_run(message, context):
+        raise AssertionError("camera diagnostics must not call the provider")
+
+    with TestClient(create_recipe_app(env, provider_should_not_run)) as client:
+        auth = {"Authorization": "Bearer " + env["CHAPPIE_API_TOKEN"]}
+        headers = {**auth, "Content-Type": "application/octet-stream"}
+        endpoint = "/recipe/camera/check?width=2&height=1"
+        assert client.post(endpoint, content=b"0" * 8).status_code == 401
+        assert client.post(endpoint, headers=auth, content=b"0" * 8).status_code == 415
+        assert client.post(endpoint, headers=headers, content=b"0" * 7).status_code == 422
+        assert client.post(endpoint, headers=headers, content=b"0" * 9).status_code == 413
+        assert client.post("/recipe/camera/check?width=321&height=1",
+                           headers=headers, content=b"").status_code == 422
+        receipt = client.post(endpoint, headers=headers, content=b"0" * 8)
+        assert receipt.status_code == 200
+        assert receipt.json() == {"received": True, "width": 2, "height": 1,
+                                  "bytes_received": 8, "analyzed": False, "learned": False}
+    assert database.read_bytes() == before
+    assert {path.name for path in workspace.iterdir()} == {"recipe.json", "recipe.sqlite3"}

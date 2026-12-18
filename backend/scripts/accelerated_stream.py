@@ -176,7 +176,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
                 raise ValueError("Unexpected brain arguments")
             called = True
             if heard.strip():
-                receipt = await decide(heard.strip(), args["vision"])
+                receipt = await decide(heard.strip(), args["vision"], args["reformulation"]) if args.get("reformulation") else await decide(heard.strip(), args["vision"])
             await session.send_tool_response(function_responses=types.FunctionResponse(
                 id=call.id, name=call.name,
                 response={"texte": receipt["reply"] if receipt else ""},
@@ -326,12 +326,13 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                     metrics["connect_ms"] = round((perf_counter() - started) * 1000, 1)
                 await capture(ws, session, image, control)
             if brain_directed:
-                async def decide(heard, visual_question):
+                async def decide(heard, visual_question, reformulation=None):
                     started = perf_counter()
                     usable_frame = (frame or anchor_at_start) if (image or camera_active_at_turn) else None
                     result = await asyncio.to_thread(
                         decide_live, workspace, secrets.token_hex(16), heard, visual_question,
                         usable_frame, bool(image) or camera_active_at_turn, teaching,
+                        reformulation=reformulation,
                     )
                     metrics["storage_ms"] = round((perf_counter() - started) * 1000, 1)
                     return result

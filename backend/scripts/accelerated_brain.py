@@ -667,15 +667,24 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     message = message.strip()
     outline = None
     frame_status = "inactive"
+    frame_reason = None
     if camera_active:
         frame_status = "missing" if frame is None else "unusable"
         if frame is not None and len(frame) >= 2:
             try:
                 outline = silhouette(frame[2:], frame[0], frame[1])
-            except UnusableSilhouette:
-                pass
+            except UnusableSilhouette as exc:
+                frame_reason = exc.reason
             else:
                 frame_status = "usable"
+    if camera_active and (visual_question or frame is not None):
+        import logging
+        logging.getLogger("uvicorn.error").info(
+            "Recipe vision: status=%s reason=%s dimensions=%s channel=%s",
+            frame_status, frame_reason,
+            (frame[0], frame[1]) if frame is not None and len(frame) >= 2 else None,
+            "chat" if written_visual else "voice",
+        )
     label_source = re.sub(r"^ce que tu vois[\s,:]+", "", message, flags=re.IGNORECASE)
     label = spoken_object_label(label_source) if camera_active else None
     relation = associations.interpret(message) if not label else None

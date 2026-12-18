@@ -6,6 +6,7 @@ import re
 import sqlite3
 from contextlib import closing, contextmanager
 
+from accelerated_teaching_memory import initialize_teaching_memory, learn_once, recall_taught
 from accelerated_confirmed_teaching import teach_in_transaction
 from accelerated_recipe_environment import build_environment
 
@@ -71,6 +72,8 @@ def database(workspace):
             name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
             source_key TEXT NOT NULL REFERENCES recipe_turns(request_id)
                 DEFERRABLE INITIALLY DEFERRED)""")
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'memories_v19'").fetchone():
+            initialize_teaching_memory(db)
         with db:
             yield db
 
@@ -502,10 +505,13 @@ def converse(
     assistant=None,
     live_reply=None,
     local_speech=False,
+    teach_message=False,
 ):
     message = message.strip()
     if not message or len(message) > 4000 or "\x00" in message:
         raise ValueError("Invalid message")
+    if teach_message and (lesson or previous is not None or assistant or local_speech):
+        raise ValueError("A teaching action must carry one source only")
     channel = "voice" if live_reply is not None else "chat"
     if local_speech:
         if lesson or previous is not None or assistant or live_reply is not None:
@@ -513,7 +519,7 @@ def converse(
         channel = "local_voice"
     digest = hashlib.sha256(
         json.dumps(
-            [channel, message, lesson, previous, live_reply, bool(assistant)]
+            [channel, message, lesson, previous, live_reply, bool(assistant)] + ([True] if teach_message else [])
         ).encode()
     ).hexdigest()
     with database(workspace) as db:
@@ -534,6 +540,11 @@ def converse(
                 metadata={"session_turn": key},
             )
             reply = live_reply.strip()
+            if teach_message:
+                learn_once(db, user_message=message, literal_excerpt=message, channel="live", teaching_intent=True)
+        elif teach_message:
+            learn_once(db, user_message=message, literal_excerpt=message, channel="text", teaching_intent=True)
+            reply = f"J’ai retenu ce que tu m’as appris : « {message} »."
         elif lesson:
             word, meaning = normalize_word(lesson[0]), lesson[1].strip()
             if not meaning or "\x00" in meaning:
@@ -593,4 +604,10 @@ def converse(
                         reply, learned = proposed
                         return _store(db, key, digest, message, reply, channel, learned)
                 reply = _local_reply(message, ctx)
-        return _store(db, key, digest, message, reply, channel, bool(lesson))
+                if reply.startswith("Je ne le sais pas encore.") and any(
+                    cue in message.casefold() for cue in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
+                ):
+                    matches = recall_taught(db, message)
+                    if matches:
+                        reply = "Tu m’as appris : " + " ; ".join(f"« {item['content']} »" for item in matches[:2])
+        return _store(db, key, digest, message, reply, channel, bool(lesson or teach_message))

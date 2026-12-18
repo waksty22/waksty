@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import re
 import unicodedata
 import secrets
@@ -13,6 +14,8 @@ from accelerated_brain import context, converse, decide_live, provider_context
 from accelerated_live_turn import MAX_INPUT, MAX_OUTPUT
 from accelerated_visual_recipe import silhouette, UnusableSilhouette, spoken_object_label
 from fastapi import WebSocket, WebSocketDisconnect
+
+_LOG = logging.getLogger("uvicorn.error")
 
 
 def connect_gemini(key, model):
@@ -176,6 +179,15 @@ async def brain_directed_answer(ws, session, metrics, decide):
                 receipt and audio and not compromised and
                 _speech_tokens(said) == _speech_tokens(receipt["reply"])
             )
+            if not spoken:
+                reason = (
+                    "no_brain_reply" if receipt is None else
+                    "provider_spoke_before_script" if compromised else
+                    "provider_no_audio" if not audio else
+                    "provider_no_output_transcript" if not said.strip() else
+                    "provider_words_differ"
+                )
+                _LOG.info("Chappie recipe voice not played: %s", reason)
             if spoken:
                 metrics["first_pcm_ms"] = round((perf_counter() - ended) * 1000, 1)
                 for pos in range(0, len(audio), 4800):

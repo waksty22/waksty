@@ -6,6 +6,8 @@ import re
 import sqlite3
 from contextlib import closing, contextmanager
 
+import accelerated_associations as associations
+
 from accelerated_teaching_memory import initialize_teaching_memory, learn_once, recall_taught, recent_taught
 from accelerated_visual_recipe import (
     UnusableSilhouette, recall_visual, silhouette, spoken_object_label, teach_visual_in_transaction,
@@ -78,6 +80,7 @@ def database(workspace):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'memories_v19'").fetchone():
             initialize_teaching_memory(db)
         with db:
+            associations.init_associations(db)
             yield db
 
 
@@ -307,6 +310,10 @@ def _identity_reply(db, key, message, *, can_teach):
             candidate = _previous_name_offer(db)
             if candidate and candidate[0] == "assistant":
                 return _name_prompt(*candidate), False
+    if intent in {"qui suis je", "est ce que tu sais qui je suis", "sais tu qui je suis"}:
+        remembered = associations.recall_identity(db)
+        if remembered:
+            return remembered, False
     if intent in {"qui es tu", "tu es qui"}:
         return "Je suis Chappie. Je découvre ton monde à travers ce que tu m’apprends.", False
     if intent in {
@@ -319,7 +326,7 @@ def _identity_reply(db, key, message, *, can_teach):
                  "Mon nom de départ est Chappie. Tu ne m’as pas encore donné de surnom."), False)
     if intent in {
         "qui suis je", "comment je m appelle", "comment est ce que je m appelle",
-        "quel est mon prénom", "quel est mon nom", "et moi",
+        "quel est mon prénom", "quel est mon nom", "et moi", "connais tu mon prénom",
     }:
         row = db.execute("SELECT name FROM recipe_conversational_names WHERE role='user'").fetchone()
         return ((f"Tu m’as dit que ton prénom est « {row[0]} »." if row else
@@ -549,7 +556,11 @@ def converse(
             )
             reply = live_reply.strip()
             if teach_message:
-                learn_once(db, user_message=message, literal_excerpt=message, channel="live", teaching_intent=True)
+                relation = associations.interpret(message)
+                if relation and not visual_lesson:
+                    associations.store(db, message, relation, "live")
+                else:
+                    learn_once(db, user_message=message, literal_excerpt=message, channel="live", teaching_intent=True)
                 if visual_lesson:
                     teach_visual_in_transaction(db, *visual_lesson, keep_note=False)
         elif teach_message:
@@ -579,6 +590,13 @@ def converse(
                 )
                 reply = f"Je me corrige. « {word} » désigne maintenant {meaning.rstrip('.')}."
         else:
+            relation = associations.interpret(message) if not local_speech else None
+            if relation:
+                associations.store(db, message, relation, "text")
+                return _store(db, key, digest, message, associations.acknowledgement(relation), channel, True)
+            meaning = _personal_meaning(db, message)
+            if meaning:
+                return _store(db, key, digest, message, meaning, channel, False)
             ctx = _context(db, message)
             if assistant:
                 # Never wait for a provider under a SQLite write lock.
@@ -622,6 +640,12 @@ def converse(
                     reply = _local_reply(message, ctx)
         return _store(db, key, digest, message, reply, channel, bool(lesson or teach_message))
 
+def _personal_meaning(db, message):
+    normalized = _identity_text(message)
+    m = re.fullmatch(r"(?:que (?:veut dire|signifie)|que veut dire pour toi|qu'entends-tu par)\s+[«\"]?([^\"»]+)[»\"]?", normalized)
+    return associations.recall_meaning(db, m[1].strip()) if m else None
+
+
 def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False):
     """Decide from Chappie's own memory; the provider never supplies a reply or a label."""
     message = message.strip()
@@ -632,12 +656,15 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
         except UnusableSilhouette:
             pass
     label = spoken_object_label(message) if camera_active else None
-    explicit = teaching or bool(label) or message.casefold().startswith(
+    relation = associations.interpret(message) if not label else None
+    explicit = teaching or bool(label) or bool(relation) or message.casefold().startswith(
         ("retiens que ", "garde en mémoire que ")
     )
     visual_lesson = (label, outline) if label and outline else None
 
-    if explicit:
+    if relation:
+        reply = associations.acknowledgement(relation)
+    elif explicit:
         reply = (
             f"J’ai retenu que ça s’appelle {label}." if visual_lesson else
             "J’ai retenu tes mots, mais pas la forme." if label else "J’ai retenu ce que tu m’as dit."
@@ -663,7 +690,8 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
             facts = recall_taught(db, message) if any(
                 word in message.casefold() for word in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
             ) else []
-            reply = identity[0] if identity else (
+            meaning = _personal_meaning(db, message)
+            reply = identity[0] if identity else meaning or (
                 "Tu m’as appris : " + " ; ".join(item["content"] for item in facts[:2])
                 if facts else _local_reply(message, ctx)
             )

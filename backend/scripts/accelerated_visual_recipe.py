@@ -2,6 +2,7 @@
 from contextlib import closing
 from pathlib import Path
 import sqlite3
+import re
 
 from accelerated_recipe_environment import build_environment
 from learning.language import advance_word, init_language_tables, normalize_word, record_heard_word
@@ -82,29 +83,57 @@ def teach_visual(workspace: Path, label: str, mask: list[str], *, confirmed: boo
         db.commit()
         with db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT state FROM personal_vocabulary WHERE user_id=? AND word=?",
-                             (OWNER, word)).fetchone()
-            if row is None:
-                record_heard_word(db, OWNER, word, evidence="Isolated visual lesson")
-            if row is None or row["state"] == "heard":
-                advance_word(db, OWNER, word, "imitated", evidence="Confirmed visual lesson")
-            # This is the supervisor's annotation, not an analysis inferred
-            # from transport bytes or a claim that the software knew the label.
-            observation = record_observation(
-                db, OWNER, "vision", word, "recipe_supervised_visual_annotation",
-                metadata={"semantic_analysis_performed": True, "analysis_origin": "human_supervisor"},
-            )
-            associate_word_with_observation(db, OWNER, word, observation["observation_id"],
-                                           "Object explicitly named and confirmed by the supervisor")
-            if not db.execute("SELECT 1 FROM world_entities WHERE id=? AND user_id=?",
-                              ("object:" + word, OWNER)).fetchone():
-                upsert_world_entity(db, OWNER, "object:" + word, "object",
-                                    {"label": word}, "confirmed")
-            receipt = teach_shape(db, OWNER, word, mask, "Confirmed recipe silhouette", approved=True)
-            label_statement = f"Cet objet montré s’appelle {word}."
-            learn_once(db, user_message=label_statement, literal_excerpt=label_statement,
-                       channel="camera", teaching_intent=True)
-            return {"learned": True, "word": word, "observation_id": receipt["observation_id"]}
+            return teach_visual_in_transaction(db, word, mask)
+
+
+def teach_visual_in_transaction(db, word, mask, *, keep_note=True):
+    """Attach the user's label and contour in the caller's transaction."""
+    word = normalize_word(word)
+    describe_mask(mask)
+    row = db.execute("SELECT state FROM personal_vocabulary WHERE user_id=? AND word=?",
+                     (OWNER, word)).fetchone()
+    if row is None:
+        record_heard_word(db, OWNER, word, evidence="Isolated visual lesson")
+    if row is None or row["state"] == "heard":
+        advance_word(db, OWNER, word, "imitated", evidence="Confirmed visual lesson")
+    # This is the supervisor's annotation, not an analysis inferred
+    # from transport bytes or a claim that the software knew the label.
+    observation = record_observation(
+        db, OWNER, "vision", word, "recipe_supervised_visual_annotation",
+        metadata={"semantic_analysis_performed": True, "analysis_origin": "human_supervisor"},
+    )
+    associate_word_with_observation(db, OWNER, word, observation["observation_id"],
+                                   "Object explicitly named and confirmed by the supervisor")
+    if not db.execute("SELECT 1 FROM world_entities WHERE id=? AND user_id=?",
+                      ("object:" + word, OWNER)).fetchone():
+        upsert_world_entity(db, OWNER, "object:" + word, "object",
+                            {"label": word}, "confirmed")
+    receipt = teach_shape(db, OWNER, word, mask, "Confirmed recipe silhouette", approved=True)
+    label_statement = f"Cet objet montré s’appelle {word}."
+    if keep_note:
+        learn_once(db, user_message=label_statement, literal_excerpt=label_statement,
+                   channel="camera", teaching_intent=True)
+    return {"learned": True, "word": word, "observation_id": receipt["observation_id"]}
+
+
+def spoken_object_label(transcript):
+    """Recognize an explicit name given by the user, not the model or the image."""
+    phrase = transcript.strip().casefold().replace("’","'")
+    if "?" in phrase:
+        return None
+    pattern = (
+        r"(?:[çc]a(?:,\s*c'est|\s+c'est|\s+s'appelle)|ceci (?:est|s'appelle)|c'est)"
+        r"\s+(?:(?:une?|des|le|la)\s+)?([^\W\d_]+(?:-[^\W\d_]+)*)"
+        r"(?:[.!]|$)"
+    )
+    candidates = list(re.finditer(rf"(?:^|[.!]\s*){pattern}", phrase))
+    if len(candidates) != 1:
+        return None
+    label = candidates[0][1]
+    if label in {"pas", "non", "rien", "personne", "ça", "ceci"} or len(label) > 80:
+        return None
+    return normalize_word(label)
+
 
 
 def recall_visual(workspace: Path, mask: list[str]):

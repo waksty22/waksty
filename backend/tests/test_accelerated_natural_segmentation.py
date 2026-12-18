@@ -25,13 +25,13 @@ def test_empty_frame_remains_unknown():
         silhouette(bytes([180, 180, 180, 255]) * 4096, 64, 64)
 
 
-@pytest.mark.parametrize("phrase", ["Tu vois une chaussure.", "Ce que tu vois est une chaussure.", "C'est une chaussure."])
+@pytest.mark.parametrize("phrase", ["Ce que tu vois est une chaussure.", "C'est une chaussure."])
 def test_explicit_visual_annotation(phrase):
     from accelerated_visual_recipe import spoken_object_label
     assert spoken_object_label(phrase) == "chaussure"
 
 
-@pytest.mark.parametrize("phrase", ["Tu vois une chaussure ?", "Tu vois pas une chaussure.", "Ce que tu vois est une chaussure ?"])
+@pytest.mark.parametrize("phrase", ["Tu vois une chaussure.", "Tu vois des chaussures.", "Tu vois une chaussure ?", "Tu vois pas une chaussure.", "Ce que tu vois est une chaussure ?"])
 def test_no_visual_annotation(phrase):
     from accelerated_visual_recipe import spoken_object_label
     assert spoken_object_label(phrase) is None

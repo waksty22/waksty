@@ -2,6 +2,7 @@
 
 import shutil
 import socket
+import json
 import sys
 import tempfile
 import threading
@@ -59,8 +60,20 @@ def exercise(browser, url, token, mobile):
         is_mobile=mobile,
         has_touch=mobile,
     )
-    errors, frames = [], []
-    page.on("websocket", lambda ws: ws.on("framesent", lambda item: frames.append(item)))
+    errors, frames, completions = [], [], []
+
+    def watch(ws):
+        ws.on("framesent", lambda item: frames.append(item))
+
+        def record(item):
+            if isinstance(item, str):
+                payload = json.loads(item)
+                if payload.get("type") == "complete":
+                    completions.append(payload)
+
+        ws.on("framereceived", record)
+
+    page.on("websocket", watch)
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.on(
         "request",
@@ -173,10 +186,12 @@ def exercise(browser, url, token, mobile):
         for count in range(2, 7):
             expect(status).to_contain_text("Je t’écoute")
             page.evaluate("pulse()")
-            expect(history.get_by_text(
-                "Tu m’as appris que « zibou » désigne un trésor. Tu m’as aussi montré sa silhouette.",
-                exact=True,
-            )).to_have_count(count - 1)
+            for _ in range(80):
+                if len(completions) >= count:
+                    break
+                page.wait_for_timeout(100)
+            assert len(completions) == count, status.text_content()
+            assert completions[-1]["saved"] and completions[-1]["spoken"], completions[-1]
         assert frames.count("eyes") == sent_while_on and "eyes-off" in frames
         assert "lecture programmée" in page.text_content("#timings")
         page.click("#stop-stream")

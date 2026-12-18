@@ -176,26 +176,54 @@ def _identity_text(message):
     return " ".join(message.strip().replace("’", "'").casefold().rstrip(" ?!.").split())
 
 
+_ASK_SPEAKER_NAME = "Je ne connais pas encore ton prénom. Comment t’appelles-tu ?"
+_NOT_A_NAME = _NAME_EXCLUSIONS | {
+    "oui", "non", "bonjour", "salut", "merci", "coucou", "aucun", "annule", "inconnu", "ok",
+}
+
+
+def _bare_name_after_question(message, previous):
+    if not previous or previous["channel"] != "chat" or previous["reply"] != _ASK_SPEAKER_NAME:
+        return None
+    name = message.strip().replace("’", "'")
+    if len(name) <= 48 and re.fullmatch(_NAME_ATOM, name) and name.casefold() not in _NOT_A_NAME:
+        return "user", name[0].upper() + name[1:]
+    return None
+
+
 def _name_claim(message):
     message = message.strip().replace("’", "'")
     if "?" in message:
         return None
     phrase = re.sub(
+        r"^(?:(?:bonjour|salut|bonsoir|coucou)[\s,!.]+|"
+        r"je te le di(?:s|t)[\s,.!]+)",
+        "", message, count=1, flags=re.IGNORECASE,
+    )
+    reminder = re.match(
+        rf"^({_NAME_ATOM})\s+je viens de te le dire\s*[.,!:]\s*",
+        phrase, flags=re.IGNORECASE,
+    )
+    if reminder:
+        phrase = phrase[reminder.end():]
+    phrase = re.sub(
         r"^(?:garde en m[ée]moire|retiens|souviens-toi)\s+que\s+",
-        "", message.rstrip(" .!"), count=1, flags=re.IGNORECASE,
+        "", phrase.rstrip(" .!"), count=1, flags=re.IGNORECASE,
     )
     for role, prefix in _NAME_CLAIMS + (("assistant", r"tu es"),):
         match = re.fullmatch(rf"{prefix}\s+({_NAME_ATOM})", phrase, flags=re.IGNORECASE)
         if not match:
             continue
         name = match[1]
-        if len(name) > 48 or name.casefold() in _NAME_EXCLUSIONS:
+        if len(name) > 48 or name.casefold() in _NOT_A_NAME:
+            return None
+        if reminder and (role != "user" or name.casefold() != reminder[1].casefold()):
             return None
         # « Tu es drôle » is not a naming command; a capitalized candidate
         # still needs a separate confirmation before it becomes an acquired fact.
         if prefix == r"tu es" and not name[0].isupper():
             return None
-        return role, "Chappie" if role == "assistant" and name.casefold() == "chappie" else name
+        return role, name[0].upper() + name[1:]
     return None
 
 
@@ -204,20 +232,25 @@ def _name_prompt(role, name):
     return f"Tu veux que je retienne « {name} » comme {owner} ? Réponds « je confirme » ou « non »."
 
 
-def _previous_name_offer(db, limit=1):
-    rows = db.execute(
+def _recent_identity_turns(db, limit):
+    return db.execute(
         """SELECT a.content AS message,b.content AS reply,t.channel
            FROM recipe_turns t JOIN conversations a ON a.id=t.first_id
            JOIN conversations b ON b.id=t.last_id
            WHERE a.user_id=? ORDER BY t.last_id DESC LIMIT ?""",
         (OWNER, limit),
     ).fetchall()
+
+
+def _previous_name_offer(db, limit=1):
+    rows = _recent_identity_turns(db, limit)
     if not rows or rows[0]["channel"] != "chat":
         return None
     last = rows[0]
     claim = _name_claim(last["message"])
     if claim is None and len(rows) == 2 and rows[1]["channel"] == "chat":
-        if _identity_text(last["message"]) in (
+        claim = _bare_name_after_question(last["message"], rows[1])
+        if claim is None and _identity_text(last["message"]) in (
             "j'ai décidé de t'appeler comme ça", "j'ai décidé de t'appeler comme sa",
             "j'ai décidé de t'appeller comme ça", "j'ai décidé de t'appeller comme sa"
         ):
@@ -246,6 +279,9 @@ def _identity_reply(db, key, message, *, can_teach):
             return f"J’ai retenu « {name} » comme surnom.", True
     if can_teach:
         claim = _name_claim(message)
+        if claim is None:
+            previous = _recent_identity_turns(db, 1)
+            claim = _bare_name_after_question(message, previous[0] if previous else None)
         if claim:
             return _name_prompt(*claim), False
         if text in ("j'ai décidé de t'appeler comme ça", "j'ai décidé de t'appeler comme sa",
@@ -269,7 +305,7 @@ def _identity_reply(db, key, message, *, can_teach):
     }:
         row = db.execute("SELECT name FROM recipe_conversational_names WHERE role='user'").fetchone()
         return ((f"Tu m’as dit que ton prénom est « {row[0]} »." if row else
-                 "Je ne connais pas encore ton prénom. Comment t’appelles-tu ?"), False)
+                 _ASK_SPEAKER_NAME), False)
     return None
 
 

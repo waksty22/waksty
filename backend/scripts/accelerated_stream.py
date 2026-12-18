@@ -41,6 +41,7 @@ def connect_gemini(key, model):
             ),
             tools=[{"function_declarations": [{
                 "name": "reponse_de_chappie",
+                "behavior": "BLOCKING",
                 "description": "Obtenir du cerveau la réponse à prononcer, une fois à chaque tour.",
                 "parameters": {
                     "type": "OBJECT",

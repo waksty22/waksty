@@ -1,0 +1,52 @@
+"""Shared write boundary for deliberately taught recipe memories.
+
+The interpreter may select a literal span, never confer authority or write.
+All callers supply a user-authored record and explicit teaching intent.
+"""
+from typing import Literal
+
+from memory.episodic_memory import (
+    init_memory_tables,
+    save_episodic_memory,
+    search_episodic_memories,
+)
+
+Channel = Literal["text", "camera", "live"]
+CHANNELS = frozenset({"text", "camera", "live"})
+CATEGORY = "recipe_teaching"
+OWNER = "creator"
+
+
+def initialize_teaching_memory(db):
+    init_memory_tables(db)
+
+
+def _literal_source(value):
+    if not isinstance(value, str) or not value.strip() or len(value) > 4000 or "\x00" in value:
+        raise ValueError("Invalid teaching source")
+    return " ".join(value.split())
+
+
+def learn_once(db, *, user_message: str, literal_excerpt: str, channel: Channel, teaching_intent: bool):
+    """Store the user's words as taught, not the interpreter's deductions.
+
+    The caller owns the transaction. This helper neither commits nor calls
+    a provider. The same literal fact remains one record across channels.
+    """
+    if teaching_intent is not True or channel not in CHANNELS:
+        raise ValueError("An explicit recipe teaching action is required")
+    source = _literal_source(user_message)
+    quote = _literal_source(literal_excerpt)
+    if len(quote) > 1000 or quote not in source:
+        raise ValueError("A lesson must be grounded in the user's own words")
+    return save_episodic_memory(
+        db, OWNER, quote, category=CATEGORY, source_type="taught",
+        confidence=1.0, tags=["recipe_teaching"],
+    )
+
+
+def recall_taught(db, question: str, *, limit=6):
+    """Retrieve personal evidence, without asserting an interpreted claim."""
+    return search_episodic_memories(
+        db, OWNER, _literal_source(question), category=CATEGORY, limit=limit,
+    )

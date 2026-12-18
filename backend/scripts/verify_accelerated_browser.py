@@ -131,7 +131,6 @@ def exercise(browser, url, token, mobile):
         page.click("#camera-start")
         expect(page.locator("video")).to_have_js_property("videoWidth", 240)
         page.fill("#visual-word", "zibou")
-        page.check("#visual-confirmed")
         page.click("#camera-teach")
         expect(page.locator("#camera-result")).to_contain_text("Silhouette enseignée")
         page.click("#camera-recall")

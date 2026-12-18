@@ -12,7 +12,7 @@ from accelerated_recipe_api import create_recipe_app
 from accelerated_recipe_environment import build_environment
 from accelerated_recipe_workspace import initialize_workspace
 from accelerated_teaching_memory import learn_once, recent_taught
-from accelerated_visual_recipe import recall_visual, teach_visual
+from accelerated_visual_recipe import recall_visual, teach_visual, spoken_object_label
 
 
 def test_one_exposure_unifies_isolated_text_camera_and_live(tmp_path):
@@ -70,3 +70,15 @@ def test_provider_cannot_supply_a_new_fact(tmp_path):
             learn_once(db, user_message="Voici une chaise.", literal_excerpt="Voici une chaise.",
                        channel="camera", teaching_intent=False)
         assert not recent_taught(db)
+
+
+@pytest.mark.parametrize(("utterance", "expected"), [
+    ("Ça, ça s’appelle un tavino. On le pose au sol.", "tavino"),
+    ("Ça, c’est une chaise.", "chaise"),
+    ("Ça n’est pas une chaise.", None),
+    ("Ça, c’est une chaise ?", None),
+    ("Ça, c’est une chaise. Ceci est une table.", None),
+    ("Je ne sais pas comment ça s’appelle.", None),
+])
+def test_spoken_label_is_explicit_and_unambiguous(utterance, expected):
+    assert spoken_object_label(utterance) == expected

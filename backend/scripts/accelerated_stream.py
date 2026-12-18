@@ -265,7 +265,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
             photo = await asyncio.wait_for(ws.receive_bytes(), 3)
             anchor = await asyncio.wait_for(ws.receive_bytes(), 3)
             if (not photo.startswith(b"\xff\xd8") or not photo.endswith(b"\xff\xd9")
-                    or len(photo) > 150000 or not 2 <= len(anchor) <= 2 + 96 * 96 * 4):
+                    or len(photo) > 150000 or not 2 <= len(anchor) <= 2 + 128 * 128 * 4):
                 raise ValueError("Invalid live frame")
             now = perf_counter()
             if now - last_frame_at < 1.0:
@@ -304,7 +304,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                         raise ValueError("Invalid photo")
                     if teaching:
                         frame = await ws.receive_bytes()
-                        if not 2 <= len(frame) <= 2 + 96 * 96 * 4:
+                        if not 2 <= len(frame) <= 2 + 128 * 128 * 4:
                             raise ValueError("Invalid teaching frame")
                         try:
                             outline = silhouette(frame[2:], frame[0], frame[1])

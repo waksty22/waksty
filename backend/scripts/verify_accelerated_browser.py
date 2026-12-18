@@ -60,7 +60,7 @@ def exercise(browser, url, token, mobile):
         is_mobile=mobile,
         has_touch=mobile,
     )
-    errors, frames, completions = [], [], []
+    errors, frames, completions, written_posts = [], [], [], []
 
     def watch(ws):
         ws.on("framesent", lambda item: frames.append(item))
@@ -74,6 +74,7 @@ def exercise(browser, url, token, mobile):
         ws.on("framereceived", record)
 
     page.on("websocket", watch)
+    page.on("request", lambda r: written_posts.append(r.post_data_json) if r.url.endswith("/recipe/chat") else None)
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.on(
         "request",
@@ -156,6 +157,10 @@ def exercise(browser, url, token, mobile):
         expect(page.locator("#camera-result")).to_contain_text("Silhouette enseignée")
         page.click("#camera-recall")
         expect(page.locator("#camera-result")).to_contain_text("Ressemblance")
+        say_by_text("Bonjour", "Salut")
+        assert "preview_frame" not in written_posts[-1]
+        say_by_text("Que vois-tu ?", "zibou")
+        assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
         page.evaluate('window.recipeTriangle = true')
         page.wait_for_function("""() => {
             const c = document.createElement('canvas'); c.width=c.height=240;

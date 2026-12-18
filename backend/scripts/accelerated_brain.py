@@ -519,6 +519,7 @@ def converse(
     local_speech=False,
     teach_message=False,
     visual_lesson=None,
+    written_visual=False,
 ):
     message = message.strip()
     if not message or len(message) > 4000 or "\x00" in message:
@@ -527,7 +528,9 @@ def converse(
         raise ValueError("A teaching action must carry one source only")
     if visual_lesson is not None and (not teach_message or live_reply is None):
         raise ValueError("Visual Live teaching requires an explicit teaching turn")
-    channel = "voice" if live_reply is not None else "chat"
+    if written_visual and live_reply is None:
+        raise ValueError("Written vision requires a grounded server reply")
+    channel = "voice" if live_reply is not None and not written_visual else "chat"
     if local_speech:
         if lesson or previous is not None or assistant or live_reply is not None:
             raise ValueError("Local dictation cannot authorize teaching or assistance")
@@ -545,22 +548,19 @@ def converse(
         if live_reply is not None:
             if lesson or not live_reply.strip() or len(live_reply) > 4000:
                 raise ValueError("Incomplete turn")
-            record_observation(
-                db,
-                OWNER,
-                "audio",
-                message,
-                "gemini_live_transcription",
-                confidence=0.8,
-                metadata={"session_turn": key},
-            )
+            if not written_visual:
+                record_observation(
+                    db, OWNER, "audio", message, "gemini_live_transcription",
+                    confidence=0.8, metadata={"session_turn": key},
+                )
             reply = live_reply.strip()
+            source = "camera" if written_visual else "live"
             if teach_message:
                 relation = associations.interpret(message)
                 if relation and not visual_lesson:
-                    associations.store(db, message, relation, "live")
+                    associations.store(db, message, relation, source)
                 else:
-                    learn_once(db, user_message=message, literal_excerpt=message, channel="live", teaching_intent=True)
+                    learn_once(db, user_message=message, literal_excerpt=message, channel=source, teaching_intent=True)
                 if visual_lesson:
                     teach_visual_in_transaction(db, *visual_lesson, keep_note=False)
         elif teach_message:
@@ -646,7 +646,7 @@ def _personal_meaning(db, message):
     return associations.recall_meaning(db, m[1].strip()) if m else None
 
 
-def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False):
+def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False):
     """Decide from Chappie's own memory; the provider never supplies a reply or a label."""
     message = message.strip()
     outline = None
@@ -660,7 +660,8 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                 pass
             else:
                 frame_status = "usable"
-    label = spoken_object_label(message) if camera_active else None
+    label_source = re.sub(r"^ce que tu vois[\s,:]+", "", message, flags=re.IGNORECASE)
+    label = spoken_object_label(label_source) if camera_active else None
     relation = associations.interpret(message) if not label else None
     explicit = teaching or bool(label) or bool(relation) or message.casefold().startswith(
         ("retiens que ", "garde en mémoire que ")
@@ -709,6 +710,6 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     stored = converse(
         workspace, key, message, live_reply=reply,
         teach_message=explicit and (not label or visual_lesson is not None),
-        visual_lesson=visual_lesson
+        visual_lesson=visual_lesson, written_visual=written_visual
     )
     return {**stored, "visual_learned": visual_lesson is not None}

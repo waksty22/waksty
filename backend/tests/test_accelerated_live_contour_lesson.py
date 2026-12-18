@@ -85,3 +85,16 @@ def test_visual_lesson_with_corner_shadow_and_changed_background(tmp_path):
     result = decide_live(ws, "shadow-recall", "Que vois-tu ?", True, second, True)
     assert "zibou" in result["reply"]
     assert not result["personal_learning"]
+
+
+def test_shared_shape_recall_after_half_turn(tmp_path):
+    ws = tmp_path / "recipe"
+    initialize_workspace(ws)
+    def shape(x, y):
+        return (7 <= x < 12 and 6 <= y < 25) or (7 <= x < 25 and 20 <= y < 25)
+    first = _frame(shape)
+    rotated = _frame(lambda x, y: shape(31-x, 31-y))
+    different = _frame(lambda x, y: 7 <= x < 25 and 6 <= y < 25)
+    assert decide_live(ws, "rotation-teach", "C'est un zibou.", False, first, True)["visual_learned"]
+    assert "zibou" in decide_live(ws, "rotation-recall", "Que vois-tu ?", True, rotated, True)["reply"]
+    assert "je ne sais pas" in decide_live(ws, "rotation-negative", "Que vois-tu ?", True, different, True)["reply"]

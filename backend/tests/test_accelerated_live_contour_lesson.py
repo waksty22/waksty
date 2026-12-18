@@ -43,3 +43,26 @@ def test_separates_missing_bad_unknown_and_learned_visual_information(tmp_path):
     learned = decide_live(ws, "good-teach", "Ce sont des chaussures.", False, valid, True)
     assert learned["visual_learned"] and learned["personal_learning"]
     assert "chaussures" in decide_live(ws, "known", "Que vois-tu ?", True, valid, True)["reply"]
+
+
+def test_arbitrary_label_one_experience_survives_new_view_and_isolation(tmp_path):
+    ws = tmp_path / "recipe"
+    other = tmp_path / "other"
+    initialize_workspace(ws)
+    initialize_workspace(other)
+    # A chair-like connected silhouette, not a bird.
+    def chair(x, y):
+        return ((8 <= x < 12 and 5 <= y < 25)
+                or (8 <= x < 24 and 15 <= y < 19)
+                or (20 <= x < 24 and 15 <= y < 25))
+    first = _frame(chair)
+    shifted = _frame(lambda x, y: chair(x - 2, y - 1))
+    assert "je ne sais pas" in decide_live(ws, "before", "Que vois-tu ?", True, first, True)["reply"]
+    taught = decide_live(ws, "teach", "C'est un perroquet.", False, first, True)
+    assert taught["visual_learned"] and taught["personal_learning"]
+    # Each call reopens the isolated persistent workspace.
+    result = decide_live(ws, "new-view", "Que vois-tu ?", True, shifted, True)
+    assert "perroquet" in result["reply"]
+    assert not result["personal_learning"]
+    assert "je ne sais pas" in decide_live(other, "isolated", "Que vois-tu ?", True, shifted, True)["reply"]
+    assert not context(other)["personal_visual_labels"]

@@ -536,3 +536,14 @@ def test_conversational_lesson_confirmation(env):
     assert not say("zibou signifie un chat")["personal_learning"]
     assert not say("je confirme")["personal_learning"]
     assert "un jeu" in say("Que signifie zibou ?")["reply"]
+
+
+@pytest.mark.parametrize("message", ["Je m'appelle Julien.", "Julien, c'est mon prénom."])
+def test_local_voice_understands_name_without_learning(env, message):
+    api = client(env)
+    response = api.post("/recipe/chat", json=turn(message, local_speech=True))
+    response.raise_for_status()
+    assert "Julien" in response.json()["reply"]
+    assert not response.json()["personal_learning"]
+    with brain.database(Path(env["CHAPPIE_DATA_DIR"])) as db:
+        assert db.execute("SELECT count(*) FROM recipe_conversational_names").fetchone()[0] == 0

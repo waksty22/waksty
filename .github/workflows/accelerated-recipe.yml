@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - work/accelerated-validation-diagnostics
+      - fix/recipe-shared-cognition
   pull_request:
     branches:
       - work/accelerated-validation-diagnostics

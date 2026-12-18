@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from accelerated_brain import context, decide_live, history
+from accelerated_brain import context, converse, decide_live, history
 from accelerated_recipe_workspace import initialize_workspace
 from accelerated_stream import brain_directed_answer
 
@@ -82,3 +82,26 @@ def test_voice_only_plays_brain_script(behavior):
     assert calls == ([expected] if behavior != "bypass" else [])
     assert spoken == (behavior == "match")
     assert sent == ([audio] if spoken else [])
+
+
+@pytest.mark.parametrize("offer,confirmation_channel", [
+    ("Je m’appelle Maël.", "voice"), ("Noura, c’est mon prénom.", "chat"),
+])
+def test_identity_learning_uses_same_brain_in_live_and_chat(tmp_path, offer, confirmation_channel):
+    ws = tmp_path / "recipe"
+    initialize_workspace(ws)
+
+    # A provider vision hint must not suppress a clear introduction.
+    proposal = decide_live(ws, "offer", offer, True, None, False)
+    assert "je confirme" in proposal["reply"]
+    assert not proposal["personal_learning"]
+
+    if confirmation_channel == "voice":
+        result = decide_live(ws, "yes", "Oui.", False, None, False)
+    else:
+        result = converse(ws, "yes", "Oui.")
+    assert result["personal_learning"]
+    name = "Maël" if confirmation_channel == "voice" else "Noura"
+
+    assert name in converse(ws, "chat-recall", "Quel est mon prénom ?")["reply"]
+    assert name in decide_live(ws, "voice-recall", "Comment je m’appelle ?", False, None, False)["reply"]

@@ -172,8 +172,14 @@ async function sendTurn(teaching, teachMessage = false) {
     if (teachMessage) payload.teach_message = true;
     else payload.use_assistance = !field("assist-box").hidden && field("assistance").checked;
   }
+  const visual = !teaching && !teachMessage && !payload.use_assistance &&
+    !cameraStop.disabled && wantsVisualTurn(payload.message, writtenVisualContext);
+  if (visual) payload.visual = true;
   const key = JSON.stringify(payload);
-  if (pending?.key !== key) pending = {key, id:crypto.randomUUID()};
+  if (pending?.key !== key) pending = {
+    key, id:crypto.randomUUID(), frame:visual ? sampleWrittenPreview() : null
+  };
+  if (visual && pending.frame !== null) payload.preview_frame = pending.frame;
   payload.request_id = pending.id;
   field("submit").disabled = field("teach").disabled = field("teach-message").disabled = true;
   result.textContent = "Chappie réfléchit…";
@@ -191,6 +197,7 @@ async function sendTurn(teaching, teachMessage = false) {
     const turn = await response.json();
     if (!turn.reply) throw new Error("Réponse vide");
     pending = null;
+    writtenVisualContext = Boolean(visual);
     result.textContent = "";
     if (!teaching && field("message").value===original) field("message").value = "";
     if (teaching) {
@@ -210,6 +217,38 @@ async function sendTurn(teaching, teachMessage = false) {
     field("assistance").checked = false;
     field("submit").disabled = field("teach").disabled = field("teach-message").disabled = false;
     if (!teaching) field("message").focus();
+  }
+}
+
+let writtenVisualContext = false;
+function wantsVisualTurn(message, aboutPreview) {
+  const text = message.toLocaleLowerCase("fr").replaceAll("’", "'").trim();
+  return /(?:^|[\s,])(?:tu vois|vois-tu|tu reconnais|reconnais-tu|ce que tu vois|je te montre|sur l'image|devant toi)\b/u.test(text) ||
+    /^(?:(?:et +)?(?:ça|ceci)\s*[,!?]?$|(?:ça s'appelle|ceci est|qu'est-ce que c'est|comment ça s'appelle)\b)/u.test(text) ||
+    /^(?:[çc]a(?:,\s*|\s+)(?:c'est|ce sont|[çc]a s'appelle)|ceci s'appelle)\s+/u.test(text) ||
+    (aboutPreview && /^(?:ce sont|c'est)\s+(?:un|une|des|le|la|les)\s+\S+/u.test(text));
+}
+
+function sampleWrittenPreview() {
+  if (!camera.srcObject || !camera.videoWidth || !camera.videoHeight) return null;
+  try {
+    const scale = Math.min(1, 128 / Math.max(camera.videoWidth, camera.videoHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(8, Math.round(camera.videoWidth * scale));
+    canvas.height = Math.max(8, Math.round(camera.videoHeight * scale));
+    const surface = canvas.getContext("2d", {willReadFrequently:true});
+    surface.drawImage(camera, 0, 0, canvas.width, canvas.height);
+    const rgba = surface.getImageData(0, 0, canvas.width, canvas.height).data;
+    const bytes = new Uint8Array(rgba.length + 2);
+    bytes.set([canvas.width, canvas.height]);
+    bytes.set(rgba, 2);
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+    }
+    return btoa(binary);
+  } catch {
+    return null;
   }
 }
 
@@ -283,6 +322,8 @@ let generation = 0;
 let upload = null;
 
 function stopCamera(message = "") {
+  writtenVisualContext = false;
+  if (pending?.frame != null) pending = null;
   window.dispatchEvent(new Event("camera-stop"));
   stopSpeech();
   generation += 1;
@@ -330,7 +371,7 @@ cameraStart.addEventListener("click", async () => {
       if (attempt === generation) stopCamera("Caméra déconnectée.");
     }));
     allowCameraActions(true);
-    cameraResult.textContent = "Caméra active. L’image est envoyée uniquement si Gemini est activé.";
+    cameraResult.textContent = "Caméra active. Lorsque tu lui écris à propos de ce que tu montres, Chappie test reçoit une image.";
   } catch {
     if (attempt === generation) stopCamera("Accès caméra refusé ou caméra indisponible.");
   }
@@ -358,7 +399,7 @@ async function sendFrame(mode) {
   allowCameraActions(false);
   cameraResult.textContent = "Envoi de l’image de test…";
   try {
-    const limit = mode === "check" ? 320 : 96;
+    const limit = mode === "check" ? 320 : 128;
     const scale = Math.min(1, limit / Math.max(camera.videoWidth, camera.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(camera.videoWidth * scale));

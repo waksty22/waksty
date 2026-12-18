@@ -21,9 +21,9 @@ class UnusableSilhouette(ValueError):
         self.reason = reason
 
 
-def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
+def _uniform_silhouette(rgba: bytes, width: int, height: int) -> list[str]:
     """Segment one contrasting object against a matte, uniform border."""
-    if not (8 <= width <= 96 and 8 <= height <= 96 and len(rgba) == width * height * 4):
+    if not (8 <= width <= 128 and 8 <= height <= 128 and len(rgba) == width * height * 4):
         raise UnusableSilhouette("invalid_frame")
     def rgb(x, y):
         start = (y * width + x) * 4
@@ -59,6 +59,48 @@ def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
         describe_mask(mask)
     except ValueError:
         raise UnusableSilhouette("object_too_small") from None
+    return mask
+
+
+
+def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
+    """Keep the exact uniform-background path; try conservative foreground segmentation otherwise."""
+    try:
+        return _uniform_silhouette(rgba, width, height)
+    except UnusableSilhouette as exc:
+        if exc.reason not in {"busy_border", "multiple_shapes", "low_contrast"}:
+            raise
+        original_reason = exc.reason
+    import cv2
+    import numpy as np
+    if min(width, height) < 24:
+        raise UnusableSilhouette(original_reason)
+    image = np.frombuffer(rgba, dtype=np.uint8).reshape(height, width, 4)
+    image = cv2.cvtColor(image, cv2.COLOR_RGBA2BGR)
+    margin = max(2, min(width, height) // 10)
+    labels = np.zeros((height, width), dtype=np.uint8)
+    try:
+        cv2.grabCut(image, labels, (margin, margin, width - 2*margin, height - 2*margin),
+                    np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64),
+                    3, cv2.GC_INIT_WITH_RECT)
+    except cv2.error:
+        raise UnusableSilhouette(original_reason) from None
+    foreground = np.isin(labels, [cv2.GC_FGD, cv2.GC_PR_FGD]).astype(np.uint8)
+    count, components, stats, _ = cv2.connectedComponentsWithStats(foreground, connectivity=8)
+    areas = sorted(((int(stats[i, cv2.CC_STAT_AREA]), i) for i in range(1, count)), reverse=True)
+    if not areas:
+        raise UnusableSilhouette(original_reason)
+    area, index = areas[0]
+    if not .03 <= area / (width * height) <= .65 or sum(a for a, _ in areas[1:]) > area * .15:
+        raise UnusableSilhouette(original_reason)
+    selected = components == index
+    if not selected[height//3:2*height//3, width//3:2*width//3].any():
+        raise UnusableSilhouette(original_reason)
+    mask = ["".join("1" if bit else "0" for bit in row) for row in selected]
+    try:
+        describe_mask(mask)
+    except ValueError:
+        raise UnusableSilhouette(original_reason) from None
     return mask
 
 
@@ -119,10 +161,13 @@ def teach_visual_in_transaction(db, word, mask, *, keep_note=True):
 def spoken_object_label(transcript):
     """Recognize an explicit name given by the user, not the model or the image."""
     phrase = transcript.strip().casefold().replace("’","'")
+    # Accept an explicit declarative visual annotation, never a question.
+    if "?" not in phrase:
+        phrase = re.sub(r"^ce que tu vois\s+est\s+", "c'est ", phrase)
     if "?" in phrase:
         return None
     pattern = (
-        r"(?:[çc]a(?:,\s*(?:c'est|[çc]a\s+s'appelle)|\s+c'est|\s+s'appelle)|ceci (?:est|s'appelle)|ce sont|c'est)"
+        r"(?:[çc]a(?:(?:,\s*|\s+)(?:c'est|ce sont|[çc]a\s+s'appelle)|\s+s'appelle)|ceci (?:est|s'appelle)|ce sont|c'est)"
         r"\s+(?:(?:une?|des|les|le|la)\s+)?([^\W\d_]+(?:-[^\W\d_]+)*)"
         r"(?=[.!]|$)"
     )

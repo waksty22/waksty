@@ -114,7 +114,6 @@ field("discard").onclick = clearLesson;
 for (const id of ["word","meaning"]) {
   field(id).addEventListener("input", () => { field("confirmed").checked = false; });
 }
-field("visual-word").addEventListener("input", () => { field("visual-confirmed").checked = false; });
 async function knowledge() {
   const box = field("knowledge");
   const resp = await fetch("/recipe/knowledge?query="+encodeURIComponent(field("lookup").value),{headers:auth(),credentials:"omit"});
@@ -338,8 +337,8 @@ async function sendFrame(mode) {
   const headers = {"Content-Type": "application/octet-stream", "Authorization": "Bearer " + token};
   if (mode === "teach") {
     const word = field("visual-word").value.trim();
-    if (!word || !field("visual-confirmed").checked) {
-      cameraResult.textContent = "Indique le nom de l’objet et confirme que l’image le montre.";
+    if (!word) {
+      cameraResult.textContent = "Indique le nom de l’objet montré.";
       return;
     }
     headers["X-Recipe-Object"] = encodeURIComponent(word);
@@ -384,7 +383,6 @@ async function sendFrame(mode) {
     if (mode === "teach") {
       visualResult(result.learned ? "Silhouette enseignée : " + result.word + "." : "Enseignement non confirmé.");
       field("refresh").click();
-      field("visual-confirmed").checked = false;
       field("visual-word").value = "";
       return;
     }

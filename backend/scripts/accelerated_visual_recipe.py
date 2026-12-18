@@ -122,8 +122,8 @@ def spoken_object_label(transcript):
     if "?" in phrase:
         return None
     pattern = (
-        r"(?:[çc]a(?:,\s*(?:c'est|[çc]a\s+s'appelle)|\s+c'est|\s+s'appelle)|ceci (?:est|s'appelle)|c'est)"
-        r"\s+(?:(?:une?|des|le|la)\s+)?([^\W\d_]+(?:-[^\W\d_]+)*)"
+        r"(?:[çc]a(?:,\s*(?:c'est|[çc]a\s+s'appelle)|\s+c'est|\s+s'appelle)|ceci (?:est|s'appelle)|ce sont|c'est)"
+        r"\s+(?:(?:une?|des|les|le|la)\s+)?([^\W\d_]+(?:-[^\W\d_]+)*)"
         r"(?=[.!]|$)"
     )
     candidates = list(re.finditer(rf"(?:^|[.!]\s*){pattern}", phrase))

@@ -668,7 +668,7 @@ def _personal_meaning(db, message):
     return associations.recall_meaning(db, m[1].strip()) if m else None
 
 
-def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False):
+def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None):
     """Decide from Chappie's own memory; the provider never supplies a reply or a label."""
     message = message.strip()
     outline = None
@@ -728,14 +728,15 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     else:
         with database(workspace) as db:
             db.execute("BEGIN")
-            ctx = _context(db, message)
-            facts = recall_taught(db, message) if any(
-                word in message.casefold() for word in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
+            query = reformulation.strip() if isinstance(reformulation, str) and 0 < len(reformulation.strip()) <= 4000 else message
+            ctx = _context(db, query)
+            facts = recall_taught(db, query) if any(
+                word in query.casefold() for word in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
             ) else []
-            meaning = _personal_meaning(db, message)
+            meaning = _personal_meaning(db, query)
             reply = meaning or (
                 "Tu m’as appris : " + " ; ".join(item["content"] for item in facts[:2])
-                if facts else _local_reply(message, ctx)
+                if facts else _local_reply(query, ctx)
             )
     stored = converse(
         workspace, key, message, live_reply=reply,

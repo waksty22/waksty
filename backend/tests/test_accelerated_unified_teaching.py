@@ -17,7 +17,7 @@ from accelerated_visual_recipe import recall_visual, teach_visual
 
 def test_one_exposure_unifies_isolated_text_camera_and_live(tmp_path):
     shape = ["11000000"] * 3 + ["11111111"] * 2 + ["11000011"] * 3
-    different = ["00011000"] * 8
+    different = ["11111111"] * 2 + ["11000011"] * 6
     workspace, other = tmp_path / "lesson", tmp_path / "other"
     for folder in (workspace, other):
         initialize_workspace(folder)
@@ -43,7 +43,7 @@ def test_one_exposure_unifies_isolated_text_camera_and_live(tmp_path):
         assert "tapis violet" in send(client, "Que t’ai-je appris à propos du toravi ?")["reply"]
 
     assert teach_visual(workspace, "nivoré", shape, confirmed=True)["learned"]
-    assert recall_visual(workspace, shape)["candidate"]["word"] == "nivoré"
+    assert recall_visual(workspace, shape)["candidate"] == "nivoré"
     assert recall_visual(workspace, different)["candidate"] is None
     converse(workspace, str(uuid4()), live_phrase, live_reply="Réponse du fournisseur sans preuve.")
     assert live_phrase not in context(workspace)["taught_facts"]

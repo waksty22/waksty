@@ -6,7 +6,7 @@ import re
 import sqlite3
 from contextlib import closing, contextmanager
 
-from accelerated_teaching_memory import initialize_teaching_memory, learn_once, recall_taught
+from accelerated_teaching_memory import initialize_teaching_memory, learn_once, recall_taught, recent_taught
 from accelerated_confirmed_teaching import teach_in_transaction
 from accelerated_recipe_environment import build_environment
 
@@ -137,6 +137,7 @@ def _context(db, query):
         ][:8]
     return {
         "matching_words": matches,
+        "taught_facts": recent_taught(db),
         "personal_definitions": [dict(row) for row in definitions],
         "personal_visual_labels": [row[0] for row in visual],
         "recent": _history(db, limit=12),
@@ -153,6 +154,7 @@ def context(workspace, query=""):
 def provider_context(ctx):
     """Send only the bounded, explicitly disclosed subset. Never include identity data."""
     return {
+        "taught_facts": [fact[:250] for fact in ctx.get("taught_facts", [])[:6]],
         "personal_definitions": [
             {"word": d["word"], "meaning": d["meaning"][:500]}
             for d in ctx["personal_definitions"][:12]

@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from accelerated_brain import context, converse, provider_context
 from accelerated_live_turn import MAX_INPUT, MAX_OUTPUT
+from accelerated_visual_recipe import silhouette, UnusableSilhouette, spoken_object_label
 from fastapi import WebSocket, WebSocketDisconnect
 
 
@@ -139,6 +140,7 @@ async def bridge(ws, workspace, connect, remaining, spend):
             teaching = start in ("teach", "teach-with-photo")
             async with asyncio.timeout(18):
                 image = None
+                outline = None
                 if start in ("start-with-photo", "teach-with-photo"):
                     image = await ws.receive_bytes()
                     if not (
@@ -147,6 +149,14 @@ async def bridge(ws, workspace, connect, remaining, spend):
                         and len(image) <= 150000
                     ):
                         raise ValueError("Invalid photo")
+                    if teaching:
+                        frame = await ws.receive_bytes()
+                        if not 2 <= len(frame) <= 2 + 96 * 96 * 4:
+                            raise ValueError("Invalid teaching frame")
+                        try:
+                            outline = silhouette(frame[2:], frame[0], frame[1])
+                        except UnusableSilhouette:
+                            pass  # The words can still be retained, never a guessed contour.
                 started = perf_counter()
                 memory = provider_context(await asyncio.to_thread(context, workspace))
                 metrics = {
@@ -163,11 +173,15 @@ async def bridge(ws, workspace, connect, remaining, spend):
             async with asyncio.timeout(18):
                 user, reply = await interruptible_answer(ws, session, metrics)
             saved = bool(user and reply)
+            visual_lesson = None
             if saved:
+                label = spoken_object_label(user) if outline else None
+                if label:
+                    visual_lesson = (label, outline)
                 started = perf_counter()
                 await asyncio.to_thread(
                     converse, workspace, secrets.token_hex(16), user, live_reply=reply,
-                    teach_message=teaching
+                    teach_message=teaching, visual_lesson=visual_lesson
                 )
                 metrics["storage_ms"] = round((perf_counter() - started) * 1000, 1)
                 memory["recent"] = (
@@ -183,6 +197,7 @@ async def bridge(ws, workspace, connect, remaining, spend):
                     "type": "complete",
                     "saved": saved,
                     "learned": saved and teaching,
+                    "visual_learned": visual_lesson is not None,
                     "remaining": remaining(),
                     "metrics": metrics,
                 }

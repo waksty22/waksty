@@ -59,7 +59,8 @@ def exercise(browser, url, token, mobile):
         is_mobile=mobile,
         has_touch=mobile,
     )
-    errors = []
+    errors, frames = [], []
+    page.on("websocket", lambda ws: ws.on("framesent", lambda item: frames.append(item)))
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.on(
         "request",
@@ -86,6 +87,7 @@ def exercise(browser, url, token, mobile):
     history = page.locator("#conversation")
     if not mobile:
         expect(page.locator("#message")).to_be_focused()
+        page.get_by_text("Outils d’apprentissage", exact=True).click()
         page.fill("#message", "Bonjour")
         page.press("#message", "Enter")
         expect(history).to_contain_text("Salut")
@@ -132,6 +134,7 @@ def exercise(browser, url, token, mobile):
         page.fill("#message", "Que veut dire zibou ?")
         page.click("#submit")
         expect(history.locator("p").last).to_contain_text("désigne un trésor")
+        page.get_by_text("Outils d’apprentissage", exact=True).click()
         page.click('[data-open="vision"]')
         page.click("#camera-start")
         expect(page.locator("video")).to_have_js_property("videoWidth", 240)
@@ -146,24 +149,40 @@ def exercise(browser, url, token, mobile):
             const g=c.getContext('2d'); g.drawImage(document.querySelector('video'),0,0);
             return g.getImageData(120,55,1,1).data[0] < 100;
         }""")
-        page.click('[data-open="voice"]')
-        page.check("#stream-consent")
         page.click("#start-stream")
         status = page.locator("#stream-status")
-        for i in [2, 1]:
-            expect(status).to_contain_text(f"{i} tour")
-            if i == 2:
-                page.click("#share-photo")
-                expect(status).to_contain_text("Photo prête")
-                page.check("#stream-teach")
-            page.evaluate("pulse()")
-            expect(history).to_contain_text(f"Réponse {3 - i}")
-        expect(status).to_contain_text("Plafond atteint")
+        expect(status).to_contain_text("Je t’écoute")
+        expect(page.locator("#stop-stream")).to_be_visible()
+        assert page.locator("#share-photo").count() == 0
+        # The eye stream must actually send without a photo button or microphone input.
+        for _ in range(25):
+            if frames.count("eyes") >= 2:
+                break
+            page.wait_for_timeout(100)
+        assert frames.count("eyes") >= 2
+        page.evaluate("pulse()")
+        expect(history).to_contain_text("Réponse 1")
+        expect(status).to_contain_text("Je t’écoute")
         say_by_text("Que t’ai-je appris à propos du farôli ?", "lanterne ambrée")
         page.click("#camera-recall")
         expect(page.locator("#camera-result")).to_contain_text("farôli")
+        page.click("#camera-stop")
+        expect(page.locator("#camera-start")).to_be_visible()
+        expect(page.locator("#stop-stream")).to_be_visible()
+        sent_while_on = frames.count("eyes")
+        for count in range(2, 7):
+            expect(status).to_contain_text("Je t’écoute")
+            page.evaluate("pulse()")
+            expect(history).to_contain_text(f"Réponse {count}")
+        assert frames.count("eyes") == sent_while_on and "eyes-off" in frames
         assert "lecture programmée" in page.text_content("#timings")
-        print(page.text_content("#timings"))
+        page.click("#stop-stream")
+        expect(page.locator("#start-stream")).to_be_visible()
+        sent_before_local = frames.count("eyes")
+        page.click("#camera-start")
+        expect(page.locator("#camera-preview")).to_be_visible()
+        expect(page.locator("#start-stream")).to_be_visible()
+        assert frames.count("eyes") == sent_before_local
         page.click("#camera-stop")
         page.click("#identity summary")
         page.click("#enroll")
@@ -240,6 +259,7 @@ def check_local_speech(browser, url, token):
     page.goto(url)
     page.fill("#token", token)
     page.click("#login button")
+    page.get_by_text("Outils d’apprentissage", exact=True).click()
     page.click('[data-open="voice"]')
     page.click("#local-start")
     assert page.evaluate("listenCount") == 0
@@ -318,7 +338,7 @@ def run(root):
     initialize_workspace(root)
     env = build_environment(root, {})
     env["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"
-    app = create_recipe_app(env, None, stream=connect, live_turn_limit=2, identity=True)
+    app = create_recipe_app(env, None, stream=connect, live_turn_limit=None, identity=True)
     with socket.socket() as sock, sync_playwright() as pw:
         sock.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{sock.getsockname()[1]}/recipe"
@@ -345,14 +365,14 @@ def run(root):
         finally:
             server.should_exit = True
             thread.join(5)
-    assert len(memories) == 2 and len(calls) == 2 and events.count("video") == 1
+    assert len(memories) >= 2 and len(calls) == 6 and events.count("video") >= 1
     assert VOICE_LESSON in memories[1]["taught_facts"]
     assert memories[0]["personal_definitions"] == [
         {"word": "zibou", "meaning": "un trésor"}
     ]
     assert memories[0]["personal_visual_labels"] == ["zibou"]
     print(
-        "OK · desktop + mobile viewport, shared history, correction, camera, two simulated Live turns, voice consent"
+        "OK · desktop + mobile viewport, shared history, correction, camera, six simulated Live turns, independent camera and voice switches"
     )
 
 

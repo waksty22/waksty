@@ -55,7 +55,9 @@ async function loadHistory(older=false) {
   field("one-turn").hidden = !data.one_turn;
   field("availability").textContent = !(data.continuous || data.one_turn)
     ? "Gemini Live n’est pas activé dans cette recette. Tu peux continuer par écrit."
-    : data.live_remaining
+    : data.live_remaining === null
+      ? "Gemini Live disponible."
+      : data.live_remaining
       ? data.live_remaining + " échange(s) Gemini Live disponibles." + (data.one_turn ? " Jusqu’à six secondes par tour." : "")
       : "La limite d’échanges Gemini Live de cette recette est atteinte. Tu peux continuer par écrit.";
   field("mode").textContent = data.assisted_remaining ? "Assistance sur demande · " + data.assisted_remaining : "Mémoire locale de recette";
@@ -94,6 +96,7 @@ field("older").onclick = () => loadHistory(true).catch(()=>field("result").textC
 function openPanel(id) {
   const panel = field(id);
   panel.open = true;
+  for (let parent = panel.parentElement?.closest("details"); parent; parent = parent.parentElement?.closest("details")) parent.open = true;
   panel.scrollIntoView({block:"nearest"});
   panel.querySelector("summary").focus();
 }
@@ -290,7 +293,9 @@ function stopCamera(message = "") {
   camera.srcObject = null;
   camera.hidden = true;
   cameraStart.disabled = false;
+  cameraStart.hidden = false;
   cameraStop.disabled = true;
+  cameraStop.hidden = true;
   allowCameraActions(false);
   if (message) cameraResult.textContent = message;
 }
@@ -306,7 +311,9 @@ cameraStart.addEventListener("click", async () => {
   }
   const attempt = ++generation;
   cameraStart.disabled = true;
+  cameraStart.hidden = true;
   cameraStop.disabled = false;
+  cameraStop.hidden = false;
   try {
     const acquired = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:field("facing").value}},audio:false});
     if (attempt !== generation) {
@@ -317,12 +324,13 @@ cameraStart.addEventListener("click", async () => {
     camera.srcObject = stream;
     camera.hidden = false;
     await camera.play();
+    if (attempt === generation) window.dispatchEvent(new Event("camera-on"));
     if (attempt !== generation) return;
     stream.getVideoTracks().forEach((track) => track.addEventListener("ended", () => {
       if (attempt === generation) stopCamera("Caméra déconnectée.");
     }));
     allowCameraActions(true);
-    cameraResult.textContent = "Aperçu actif. Aucune image envoyée.";
+    cameraResult.textContent = "Caméra active. L’image est envoyée uniquement si Gemini est activé.";
   } catch {
     if (attempt === generation) stopCamera("Accès caméra refusé ou caméra indisponible.");
   }

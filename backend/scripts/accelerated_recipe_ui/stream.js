@@ -1,9 +1,8 @@
 import {createLiveAudioActivityGate} from "./live-audio-vad.js";
 
 const start = field("start-stream"), stop = field("stop-stream");
-const status = field("stream-status"), share = field("share-photo");
-const consent = field("stream-consent");
-let current, photo, capture;
+const status = field("stream-status");
+let current, capture;
 
 function closeMedia(owner) {
   owner.mic?.getTracks().forEach(track => track.stop());
@@ -13,45 +12,46 @@ function closeMedia(owner) {
 function finish(message) {
   const active = current;
   if (!active) return;
-  current = photo = null;
+  current = null;
   clearTimeout(active.timer);
+  clearInterval(active.eyesTimer);
   active.socket?.close();
   closeMedia(active);
-  consent.checked = start.disabled = false;
-  field("stream-teach").checked = false;
-  stop.disabled = share.disabled = true;
+  start.disabled = start.hidden = false;
+  stop.disabled = stop.hidden = true;
   status.textContent = message;
 }
-stop.onclick = () => finish("Conversation arrêtée.");
-consent.onchange = () => { if (!consent.checked) stop.click(); };
-window.addEventListener("camera-stop", () => { photo = null; });
-share.onclick = () => {
-  const active = current, version = generation;
-  if (!active || !stream || !camera.videoWidth) {
-    status.textContent = "Ouvre d’abord la caméra.";
-    return;
-  }
+stop.onclick = () => finish("Gemini désactivé.");
+
+function sendEyes(active) {
+  const ws = active?.socket;
+  if (active !== current || !active?.authorized || !stream || document.hidden ||
+      !camera.videoWidth || camera.readyState < 2 || ws?.readyState !== WebSocket.OPEN ||
+      ws.bufferedAmount > 64000) return;
   const canvas = document.createElement("canvas");
   const scale = Math.min(1,480/Math.max(camera.videoWidth,camera.videoHeight));
   canvas.width = Math.round(camera.videoWidth*scale);
   canvas.height = Math.round(camera.videoHeight*scale);
   canvas.getContext("2d").drawImage(camera,0,0,canvas.width,canvas.height);
-  const thumbnail = document.createElement("canvas");
+  const bytes = Uint8Array.from(atob(canvas.toDataURL("image/jpeg",.7).split(",")[1]), c=>c.charCodeAt(0));
+  if (bytes.length > 150000) return;
+  const small = document.createElement("canvas");
   const shrink = Math.min(1,96/Math.max(canvas.width,canvas.height));
-  thumbnail.width = Math.max(8,Math.round(canvas.width*shrink));
-  thumbnail.height = Math.max(8,Math.round(canvas.height*shrink));
-  const small = thumbnail.getContext("2d");
-  small.drawImage(canvas,0,0,thumbnail.width,thumbnail.height);
-  const bytes = small.getImageData(0,0,thumbnail.width,thumbnail.height).data;
-  const anchor = new Uint8Array(bytes.length + 2);
-  anchor.set([thumbnail.width,thumbnail.height]);
-  anchor.set(bytes,2);
-  canvas.toBlob(blob => {
-    if (active !== current || generation !== version) return;
-    photo = blob && blob.size <= 150000 ? {blob, anchor} : null;
-    status.textContent = photo ? "Photo prête pour ta prochaine phrase." : "Photo indisponible.";
-  }, "image/jpeg", 0.75);
-};
+  small.width = Math.max(8,Math.round(canvas.width*shrink));
+  small.height = Math.max(8,Math.round(canvas.height*shrink));
+  const ctx=small.getContext("2d");
+  ctx.drawImage(canvas,0,0,small.width,small.height);
+  const anchor = new Uint8Array(2+small.width*small.height*4);
+  anchor.set([small.width,small.height]);
+  anchor.set(ctx.getImageData(0,0,small.width,small.height).data,2);
+  ws.send("eyes");
+  ws.send(bytes);
+  ws.send(anchor);
+}
+window.addEventListener("camera-on",()=>{ if (current) sendEyes(current); });
+window.addEventListener("camera-stop",()=>{
+  if (current?.authorized && current.socket?.readyState === WebSocket.OPEN) current.socket.send("eyes-off");
+});
 
 async function microphone(owner, processor) {
   const ctx = owner.context = new AudioContext();
@@ -87,16 +87,16 @@ function play(owner, bytes) {
 }
 
 start.onclick = async () => {
-  if (current || capture || localSession || !consent.checked || !field("token").value.trim()) {
-    status.textContent = "Termine les autres captures et confirme l’envoi à Gemini.";
+  if (current || capture || localSession || !field("token").value.trim()) {
+    status.textContent = "Termine les autres captures avant de démarrer Gemini.";
     return;
   }
   stopSpeech();
   clearDictation();
   resetLive();
   const active = current = {end:0};
-  start.disabled = true;
-  stop.disabled = false;
+  start.disabled = start.hidden = true;
+  stop.disabled = stop.hidden = false;
   status.textContent = "Ouverture du micro…";
   try {
     const node = await microphone(active,"conversation-capture");
@@ -106,7 +106,7 @@ start.onclick = async () => {
     ws.binaryType = "arraybuffer";
     let ready = false, size = 0, gate, last = false, preroll = [];
     ws.onopen = () => {
-      if (current === active) ws.send(JSON.stringify({token:field("token").value.trim(),consent:true}));
+      if (current === active) ws.send(JSON.stringify({token:field("token").value.trim(),consent:true,continuous_eyes:true}));
     };
     ws.onmessage = event => {
       if (active !== current) return;
@@ -117,15 +117,19 @@ start.onclick = async () => {
       }
       const msg = JSON.parse(event.data);
       if (msg.type === "ready") {
+        if (!active.authorized) {
+          active.authorized = true;
+          sendEyes(active);
+          active.eyesTimer = setInterval(()=>sendEyes(active),1100);
+        }
         gate = createLiveAudioActivityGate({hangoverMs:500});
         active.timer = setTimeout(()=>{
           if (current !== active) return;
           ready = true;
-          share.disabled = false;
-          status.textContent = "Je t’écoute · " + msg.remaining + " tour(s) disponible(s)";
+          status.textContent = msg.remaining === null ? "Je t’écoute" : "Je t’écoute · " + msg.remaining + " tour(s) disponible(s)";
         }, Math.max(0,1000*(active.end-ctx.currentTime)+100));
       } else if (msg.type === "complete") {
-        last = !msg.remaining;
+        last = msg.remaining === 0;
         const m = msg.metrics;
         field("timings").textContent = [
           "Parole détectée " + active.duration, "contexte " + m.context_ms,
@@ -141,6 +145,7 @@ start.onclick = async () => {
       if (current !== active) return;
       ready = false;
       clearTimeout(active.timer);
+      clearInterval(active.eyesTimer);
       active.mic.getTracks().forEach(track=>track.stop());
       active.timer = setTimeout(()=>{
         if (current === active) finish(last ? "Plafond atteint. Tu peux continuer par écrit." : "Session terminée ou indisponible. Vérifie la connexion et les crédits.");
@@ -159,15 +164,7 @@ start.onclick = async () => {
           return;
         }
         active.began = now;
-        share.disabled = true;
-        const taught = field("stream-teach").checked;
-        field("stream-teach").checked = false;
-        ws.send(taught ? (photo ? "teach-with-photo" : "teach") : (photo ? "start-with-photo" : "start"));
-        if (photo) {
-          ws.send(photo.blob);
-          if (taught) ws.send(photo.anchor);
-        }
-        photo = null;
+        ws.send("start");
         for (const chunk of preroll) { ws.send(chunk); size += chunk.byteLength; }
         preroll = [];
         status.textContent = "Je t’écoute…";
@@ -193,9 +190,6 @@ function suspend() {
   finish("Micro arrêté.");
   cancelCapture();
 }
-field("voice").addEventListener("toggle",()=>{
-  if (!field("voice").open) finish("Micro arrêté.");
-});
 window.addEventListener("pagehide",suspend);
 window.addEventListener("recipe-stop",suspend);
 document.addEventListener("visibilitychange",()=>{ if (document.hidden) suspend(); });

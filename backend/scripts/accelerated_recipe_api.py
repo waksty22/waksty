@@ -32,8 +32,10 @@ class Turn(BaseModel):
     local_speech: StrictBool = False
     teach_message: StrictBool = False
 
-def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int = 1, stream=None, text_provider=None, text_limit=1, identity=False) -> FastAPI:
-    if not 1 <= live_turn_limit <= 5 or not 1 <= text_limit <= 5:
+def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int | None = 1, stream=None, text_provider=None, text_limit=1, identity=False) -> FastAPI:
+    if ((live_turn_limit is None and (not stream or live_turn))
+            or (live_turn_limit is not None and not 1 <= live_turn_limit <= 5)
+            or not 1 <= text_limit <= 5):
         raise ValueError('Live limit must be between 1 and 5 turns')
     live_lock = asyncio.Lock()
     live_remaining = live_turn_limit if live_turn or stream else 0
@@ -42,6 +44,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
 
     def spend():
         nonlocal live_remaining
+        if live_remaining is None:
+            return
         if live_remaining <= 0:
             raise ValueError("No remaining turn")
         live_remaining -= 1

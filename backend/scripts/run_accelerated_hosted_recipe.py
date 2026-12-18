@@ -39,9 +39,11 @@ def create_hosted_recipe(env: Mapping[str, str], parent: Path):
     if (mode not in ("", "one-turn", "conversation") or bool(mode) != bool(model)
             or bool(key) != bool(mode or text)):
         raise ValueError("Explicit mode, dedicated key and corresponding model required")
-    live_limit = int(env.get("CHAPPIE_RECIPE_LIVE_LIMIT", "1"))
+    raw_live_limit = env.get("CHAPPIE_RECIPE_LIVE_LIMIT", "1")
+    live_limit = None if mode == "conversation" and raw_live_limit == "unlimited" else int(raw_live_limit)
     text_limit = int(env.get("CHAPPIE_RECIPE_TEXT_LIMIT", "1"))
-    if not (1 <= live_limit <= 5 and 1 <= text_limit <= 5) or (mode != "conversation" and live_limit != 1):
+    if (not 1 <= text_limit <= 5 or (live_limit is not None and not 1 <= live_limit <= 5)
+            or (mode != "conversation" and live_limit != 1)):
         raise ValueError("Invalid trial limit")
     work = Path(tempfile.mkdtemp(prefix="chappie-hosted-recipe-", dir=parent)) / "recipe"
     initialize_workspace(work)

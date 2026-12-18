@@ -15,12 +15,22 @@
 <main hidden>
 <header><img src="/recipe/avatar.png" alt="" width="50"><div><h1>Chappie</h1><small id="mode">Mémoire de recette</small></div>
 <button id="logout">Quitter</button></header>
+<section class="features" aria-label="Voix et caméra">
+<div id="continuous" hidden>
+<button id="start-stream" class="primary" type="button">Activer Gemini</button>
+<button id="stop-stream" type="button" hidden disabled>Désactiver Gemini</button>
+<p id="stream-status" role="status"></p>
+</div>
+<button id="camera-start" type="button">Activer la caméra</button>
+<button id="camera-stop" type="button" hidden disabled>Désactiver la caméra</button>
+</section>
+<p id="availability" role="status"></p>
+<small>Activer Gemini envoie le micro et les acquis de test à Google. Si la caméra est aussi activée, elle envoie des images en direct, environ une par seconde. L’écrit reste disponible. Cette utilisation dépend des crédits Google du projet de test.</small>
+<video id="camera-preview" width="300" playsinline muted autoplay hidden aria-label="Aperçu de la caméra"></video>
 <div id="layout">
 <section id="discussion" aria-label="Conversation">
 <div class="history-actions">
 <button id="older" hidden>Messages précédents</button>
-<button id="listen-reply" disabled>Lire la réponse</button>
-<button id="sync">Actualiser les échanges</button>
 </div>
 <div id="conversation" role="log" tabindex="0" aria-label="Historique" aria-live="polite" aria-relevant="additions"></div>
 <form id="turn" autocomplete="off">
@@ -28,14 +38,17 @@
 <div id="assist-box" hidden><label><input id="assistance" type="checkbox"> Pour ce message, partager avec Gemini les acquis et huit messages récents (crédits).</label></div>
 <div class="composer"><textarea aria-label="Ton message" rows="2" id="message" maxlength="1000" placeholder="Écris à Chappie…"></textarea>
 <button id="submit" class="primary" type="submit">Envoyer</button></div>
-<p><button id="teach-message" type="button">Retenir ce message</button></p>
-<div class="features">
+<details><summary>Outils d’apprentissage</summary><div class="features">
+<button id="teach-message" type="button">Retenir ce message</button>
+<button id="listen-reply" type="button" disabled>Lire la réponse</button>
+<button id="sync" type="button">Actualiser les échanges</button>
 <button type="button" data-open="teaching">M’apprendre</button>
 <button type="button" data-open="vision">Caméra</button>
 <button type="button" data-open="voice">Voix</button>
 <button type="button" data-open="memory">Mémoire</button>
-</div></form></section>
+</div></details></form></section>
 <aside aria-label="Activités">
+<details><summary>Outils de test</summary>
 <details id="teaching"><summary>M’apprendre un mot</summary>
 <p>Une explication confirmée suffit. Pour rectifier un mot, ouvre Mémoire.</p>
 <label>Mot <input id="word" maxlength="80" form="turn"></label>
@@ -45,12 +58,10 @@
 <p><button id="teach" class="primary">Enregistrer</button> <button id="discard">Annuler</button></p>
 </details>
 <details id="vision"><summary>Caméra</summary>
-<p>Seules les images choisies sont transmises. Chappie conserve les contours enseignés, sans photo brute.</p>
+<p>Ces outils ne transmettent pas les images à Gemini. Chappie conserve les contours enseignés, sans photo brute.</p>
 <label>Objectif <select id="facing"><option value="environment">Arrière</option><option value="user">Avant</option></select></label>
-<video id="camera-preview" width="300" playsinline muted autoplay hidden aria-label="Aperçu de la caméra"></video>
-<p><button id="camera-start" type="button">Activer la caméra</button>
-<button id="camera-send" type="button" disabled>Tester le cadrage</button>
-<button id="camera-stop" type="button" disabled>Arrêter la caméra</button></p>
+
+<p><button id="camera-send" type="button" disabled>Tester le cadrage</button></p>
 <fieldset>
 <legend>Apprendre une silhouette</legend>
 <p>Cadre un seul objet contrasté sur un fond uni, sans toucher les bords.</p>
@@ -70,17 +81,6 @@
 <label><input id="local-consent" type="checkbox"> J’accepte d’envoyer les phrases transcrites au serveur de recette et de les enregistrer dans l’historique.</label>
 <p><button id="local-start">Discuter sans Gemini</button> <button id="local-stop" disabled>Arrêter l’écoute et la lecture</button></p>
 <p role="status" id="local-status"></p>
-<h2>Gemini Live</h2>
-<p id="availability"></p>
-<div id="continuous" hidden>
-<label><input type="checkbox" id="stream-consent"> J’accepte d’envoyer ma voix, mes acquis de test (dont six enseignements récents) et huit messages récents à Gemini pour cette session. Utilise des crédits. Les transcriptions complètes rejoignent l’historique.</label>
-<p><button id="start-stream" class="primary">Parler à Chappie</button>
-<button id="stop-stream" disabled>Arrêter</button></p>
-<button id="share-photo" disabled>Joindre une photo au prochain tour Gemini</button>
-<p><label><input id="stream-teach" type="checkbox"> Retenir ce que je vais dire au prochain échange.</label></p>
-<p id="stream-status" role="status"></p>
-<details><summary>Durées du dernier tour</summary><small id="timings">En attente d’un échange.</small></details>
-</div>
 <div id="one-turn" hidden><p>Enregistre une phrase de six secondes maximum. Rien n’est envoyé automatiquement.</p>
 <p><button id="live-record" type="button">Enregistrer une phrase</button>
 <button id="live-stop" type="button" disabled>Finir l’enregistrement</button>
@@ -109,6 +109,8 @@
 <button id="revoke">Révoquer et effacer</button>
 <p role="status" id="identity-status"></p></details>
 <p class="hint">Les réponses générées restent dans l’historique. Seul ton accord transforme une explication en acquis.</p>
+<details><summary>Durées du dernier tour</summary><small id="timings">En attente d’un échange.</small></details>
+</details>
 </aside>
 </div></main>
 <script src="/recipe/ui.js" defer></script><script type="module" src="/recipe/stream.js"></script>

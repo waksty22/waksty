@@ -123,7 +123,7 @@ start.onclick = async () => {
           "stockage " + (m.storage_ms ?? "—"),
           "fin de parole à la lecture programmée " + active.first
         ].join(" · ") + " (ms). Ces durées se chevauchent. Sortie audible à vérifier.";
-        field("result").textContent = msg.saved ? "" : "Transcription incomplète. Échange non enregistré.";
+        field("result").textContent = msg.learned ? "Enseignement retenu dans la mémoire de test." : msg.saved ? "" : "Transcription incomplète. Échange non enregistré.";
         loadHistory().catch(()=>field("result").textContent="Historique indisponible.");
       }
     };

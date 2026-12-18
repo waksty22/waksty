@@ -348,7 +348,9 @@ def test_real_sdk_wire_contract_offline(env, monkeypatch):
         for frame in sent[1:5]
     ] == ["activityStart", "video", "audio", "activityEnd"]
     assert setup["tools"]
-    assert sent[5]["toolResponse"]["functionResponses"][0]["response"]["texte"].startswith("Salut")
+    tool_response = sent[5].get("toolResponse", sent[5].get("tool_response"))
+    responses = tool_response.get("functionResponses", tool_response.get("function_responses"))
+    assert responses[0]["response"]["texte"].startswith("Salut")
 
 
 def test_hosted_guards_and_capabilities(tmp_path):

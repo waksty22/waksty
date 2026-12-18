@@ -37,7 +37,7 @@ def _uniform_silhouette(rgba: bytes, width: int, height: int) -> list[str]:
     background = tuple(median(sample[i] for sample in samples) for i in range(3))
     def distance(x, y):
         return max(abs(a - b) for a, b in zip(rgb(x, y), background))
-    if any(distance(x, y) > 24 for x, y in border):
+    if sum(distance(x, y) > 24 for x, y in border) > max(1, len(border) // 20):
         raise UnusableSilhouette("busy_border")
     mask = ["".join("1" if distance(x, y) >= 55 else "0" for x in range(width))
             for y in range(height)]

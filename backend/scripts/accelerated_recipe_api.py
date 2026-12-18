@@ -34,7 +34,7 @@ class Turn(BaseModel):
     local_speech: StrictBool = False
     teach_message: StrictBool = False
     visual: StrictBool = False
-    preview_frame: str | None = Field(default=None, max_length=49156)
+    preview_frame: str | None = Field(default=None, max_length=87384)
 
 def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int | None = 1, stream=None, text_provider=None, text_limit=1, identity=False) -> FastAPI:
     if ((live_turn_limit is None and (not stream or live_turn))
@@ -143,8 +143,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
         return await run_in_threadpool(silhouette, bytes(frame), width, height)
 
     @app.post("/recipe/camera/teach")
-    async def teach_image(request: Request, width: int = Query(ge=8, le=96),
-                          height: int = Query(ge=8, le=96), confirmed: bool = False,
+    async def teach_image(request: Request, width: int = Query(ge=8, le=128),
+                          height: int = Query(ge=8, le=128), confirmed: bool = False,
                           x_recipe_object: str = Header(default="", max_length=480),
                           authorization: str = Header(default="")):
         require_recipe_token(authorization)
@@ -160,8 +160,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             raise HTTPException(status_code=422, detail="Invalid visual label") from None
 
     @app.post("/recipe/camera/recall")
-    async def recall_image(request: Request, width: int = Query(ge=8, le=96),
-                           height: int = Query(ge=8, le=96),
+    async def recall_image(request: Request, width: int = Query(ge=8, le=128),
+                           height: int = Query(ge=8, le=128),
                            authorization: str = Header(default="")):
         require_recipe_token(authorization)
         try:
@@ -267,7 +267,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
                         frame = base64.b64decode(turn.preview_frame, validate=True)
                     except (binascii.Error, ValueError):
                         raise ValueError("Invalid preview frame") from None
-                    if (len(frame) < 2 or not (8 <= frame[0] <= 96 and 8 <= frame[1] <= 96)
+                    if (len(frame) < 2 or not (8 <= frame[0] <= 128 and 8 <= frame[1] <= 128)
                             or len(frame) != 2 + frame[0] * frame[1] * 4):
                         raise ValueError("Invalid preview frame")
                 return brain.decide_live(

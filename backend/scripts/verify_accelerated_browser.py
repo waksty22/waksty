@@ -28,7 +28,10 @@ navigator.mediaDevices.getUserMedia = async constraints => {
         const g = c.getContext('2d');
         function draw() {
             g.fillStyle='white'; g.fillRect(0,0,240,240);
-            g.fillStyle='black'; g.fillRect(80,60,80,120);
+            g.fillStyle='black';
+            if (window.recipeTriangle) {
+                g.beginPath(); g.moveTo(120,50); g.lineTo(50,190); g.lineTo(190,190); g.fill();
+            } else g.fillRect(80,60,80,120);
         }
         draw();
         setInterval(draw,100);
@@ -135,6 +138,12 @@ def exercise(browser, url, token, mobile):
         expect(page.locator("#camera-result")).to_contain_text("Silhouette enseignée")
         page.click("#camera-recall")
         expect(page.locator("#camera-result")).to_contain_text("Ressemblance")
+        page.evaluate('window.recipeTriangle = true')
+        page.wait_for_function("""() => {
+            const c = document.createElement('canvas'); c.width=c.height=240;
+            const g=c.getContext('2d'); g.drawImage(document.querySelector('video'),0,0);
+            return g.getImageData(120,55,1,1).data[0] < 100;
+        }""")
         page.click('[data-open="voice"]')
         page.check("#stream-consent")
         page.click("#start-stream")
@@ -149,6 +158,8 @@ def exercise(browser, url, token, mobile):
             expect(history).to_contain_text(f"Réponse {3 - i}")
         expect(status).to_contain_text("Plafond atteint")
         say_by_text("Que t’ai-je appris à propos du farôli ?", "lanterne ambrée")
+        page.click("#camera-recall")
+        expect(page.locator("#camera-result")).to_contain_text("farôli")
         assert "lecture programmée" in page.text_content("#timings")
         print(page.text_content("#timings"))
         page.click("#camera-stop")
@@ -291,7 +302,7 @@ def run(root):
                 interrupted=False,
                 turn_complete=True,
                 input_transcription=SimpleNamespace(text=(
-                    "Le farôli est une lanterne ambrée." if len(calls) == 1 else "zibou ?"
+                    "Ça s’appelle un farôli. Il sert de lanterne ambrée." if len(calls) == 1 else "zibou ?"
                 )),
                 output_transcription=SimpleNamespace(text=f"Réponse {len(calls)}"),
             )

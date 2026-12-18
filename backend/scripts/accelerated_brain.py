@@ -180,7 +180,10 @@ def _name_claim(message):
     message = message.strip().replace("’", "'")
     if "?" in message:
         return None
-    phrase = message.rstrip(" .!")
+    phrase = re.sub(
+        r"^(?:garde en m[ée]moire|retiens|souviens-toi)\s+que\s+",
+        "", message.rstrip(" .!"), count=1, flags=re.IGNORECASE,
+    )
     for role, prefix in _NAME_CLAIMS + (("assistant", r"tu es"),):
         match = re.fullmatch(rf"{prefix}\s+({_NAME_ATOM})", phrase, flags=re.IGNORECASE)
         if not match:
@@ -192,7 +195,7 @@ def _name_claim(message):
         # still needs a separate confirmation before it becomes an acquired fact.
         if prefix == r"tu es" and not name[0].isupper():
             return None
-        return role, name
+        return role, "Chappie" if role == "assistant" and name.casefold() == "chappie" else name
     return None
 
 

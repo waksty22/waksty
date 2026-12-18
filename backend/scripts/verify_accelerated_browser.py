@@ -106,7 +106,7 @@ def exercise(browser, url, token, mobile):
             expect(history.locator("p").last).to_contain_text(expected)
 
         say_by_text("Quel est ton surnom ?", "pas encore donné de surnom")
-        say_by_text("Tu t’appelles Néri", "je confirme")
+        say_by_text("Garde en memoire que tu t\u0027appelle Néri", "je confirme")
         say_by_text("Je confirme", "J’ai retenu « Néri »")
         say_by_text("Je m’appelle Solan", "je confirme")
         say_by_text("Je confirme", "ton prénom est « Solan »")
@@ -185,7 +185,7 @@ window.say = phrase => {
     window.rec.onend();
 };
 window.SpeechSynthesisUtterance=class {constructor(text) {this.text=text;}};
-Object.defineProperty(window,'speechSynthesis',{value:{
+Object.defineProperty(window,'speechSynthesis',{value:Object.assign(new EventTarget(), {
     getVoices:()=>[{lang:'fr-FR',localService:window.voiceAllowed}],
     speak:utterance=>{
         if (!utterance.voice.localService) throw Error('remote speech');
@@ -193,7 +193,7 @@ Object.defineProperty(window,'speechSynthesis',{value:{
         window.reading=utterance;
     },
     cancel:()=>{window.stopped=true;}
-}});
+})});
 """
 
 
@@ -224,7 +224,10 @@ def check_local_speech(browser, url, token):
     page.click("#local-start")
     expect(page.locator("#local-status")).to_contain_text("Aucune voix française locale")
     assert page.evaluate("listenCount") == 0
-    page.evaluate("window.voiceAllowed=true")
+    page.evaluate("window.voiceAllowed=true; speechSynthesis.dispatchEvent(new Event('voiceschanged'))")
+    expect(page.locator("#local-status")).to_contain_text("Le micro est coupé")
+    expect(page.locator("#local-status")).to_contain_text("Appuie à nouveau")
+    assert page.evaluate("listenCount") == 0
     page.fill("#message", "mon brouillon")
     page.click("#local-start")
     status = page.locator("#local-status")

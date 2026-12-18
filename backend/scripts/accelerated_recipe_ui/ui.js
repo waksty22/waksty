@@ -828,7 +828,7 @@ localStart.onclick = async ()=>{
   }
   if (!frenchVoice()) {
     localStatus.dataset.waitingVoice = "true";
-    localStatus.textContent = "Aucune voix française locale détectée. Aucun micro activé.";
+    localStatus.textContent = "Aucune voix française locale détectée pour lire les réponses. Le micro est coupé.";
     return;
   }
   delete localStatus.dataset.waitingVoice;
@@ -836,6 +836,7 @@ localStart.onclick = async ()=>{
   const owner = localSession = {};
   localStart.disabled = true;
   localStop.disabled = false;
+  localStatus.textContent = "Vérification de la dictée française. Le micro est encore coupé…";
   localTimeout(owner,10000);
   try {
     const availability = await Dictation.available(speechOptions);
@@ -849,6 +850,7 @@ localStart.onclick = async ()=>{
           : "La dictée française hors ligne n’est pas disponible sur cet appareil. Aucun micro activé.");
       return;
     }
+    localStatus.textContent = "Ouverture du micro. Attends « Je t’écoute » avant de parler.";
     listenLocal(owner);
   } catch {
     if (owner===localSession) endLocal("Vérification de la dictée locale impossible.");
@@ -857,7 +859,7 @@ localStart.onclick = async ()=>{
 window.speechSynthesis?.addEventListener?.("voiceschanged", ()=>{
   if (localStatus.dataset.waitingVoice && frenchVoice()) {
     delete localStatus.dataset.waitingVoice;
-    localStatus.textContent = "Voix française locale détectée. Tu peux relancer l’écoute.";
+    localStatus.textContent = "Voix française détectée pour lire les réponses. Le micro est coupé. Appuie à nouveau sur « Discuter sans Gemini » pour lancer la dictée.";
   }
 });
 localStop.onclick = ()=>endLocal("Écoute et lecture arrêtées.");

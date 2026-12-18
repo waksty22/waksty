@@ -194,7 +194,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
                     "provider_no_output_transcript" if not said.strip() else
                     "provider_words_differ"
                 )
-                _LOG.info("Chappie recipe voice not played: %s", reason)
+                _LOG.info("Chappie recipe voice not played: %s tool_called=%s input_chars=%d output_chars=%d audio_bytes=%d", reason, called, len(heard.strip()), len(said.strip()), len(audio))
             if spoken:
                 metrics["first_pcm_ms"] = round((perf_counter() - ended) * 1000, 1)
                 for pos in range(0, len(audio), 4800):

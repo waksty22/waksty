@@ -7,6 +7,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 
 from accelerated_teaching_memory import initialize_teaching_memory, learn_once, recall_taught, recent_taught
+from accelerated_visual_recipe import teach_visual_in_transaction
 from accelerated_confirmed_teaching import teach_in_transaction
 from accelerated_recipe_environment import build_environment
 
@@ -508,12 +509,15 @@ def converse(
     live_reply=None,
     local_speech=False,
     teach_message=False,
+    visual_lesson=None,
 ):
     message = message.strip()
     if not message or len(message) > 4000 or "\x00" in message:
         raise ValueError("Invalid message")
     if teach_message and (lesson or previous is not None or assistant or local_speech):
         raise ValueError("A teaching action must carry one source only")
+    if visual_lesson is not None and (not teach_message or live_reply is None):
+        raise ValueError("Visual Live teaching requires an explicit teaching turn")
     channel = "voice" if live_reply is not None else "chat"
     if local_speech:
         if lesson or previous is not None or assistant or live_reply is not None:
@@ -521,7 +525,7 @@ def converse(
         channel = "local_voice"
     digest = hashlib.sha256(
         json.dumps(
-            [channel, message, lesson, previous, live_reply, bool(assistant)] + ([True] if teach_message else [])
+            [channel, message, lesson, previous, live_reply, bool(assistant)] + ([True, visual_lesson] if teach_message else [])
         ).encode()
     ).hexdigest()
     with database(workspace) as db:
@@ -544,6 +548,8 @@ def converse(
             reply = live_reply.strip()
             if teach_message:
                 learn_once(db, user_message=message, literal_excerpt=message, channel="live", teaching_intent=True)
+                if visual_lesson:
+                    teach_visual_in_transaction(db, *visual_lesson, keep_note=False)
         elif teach_message:
             learn_once(db, user_message=message, literal_excerpt=message, channel="text", teaching_intent=True)
             reply = f"J’ai retenu ce que tu m’as appris : « {message} »."

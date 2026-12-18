@@ -137,7 +137,7 @@ start.onclick = async () => {
           "stockage " + (m.storage_ms ?? "—"),
           "fin de parole à la lecture programmée " + active.first
         ].join(" · ") + " (ms). Ces durées se chevauchent. Sortie audible à vérifier.";
-        field("result").textContent = msg.visual_learned ? "Nom et contour retenus ensemble." : msg.learned ? "Tes mots sont retenus. Aucun contour ajouté." : msg.saved ? "" : "Transcription incomplète. Échange non enregistré.";
+        field("result").textContent = msg.visual_learned ? "Nom et contour retenus ensemble." : msg.learned ? "Tes mots sont retenus. Aucun contour ajouté." : msg.saved ? (msg.spoken === false ? "La réponse de Chappie est disponible par écrit." : "") : "Transcription incomplète. Échange non enregistré.";
         loadHistory().catch(()=>field("result").textContent="Historique indisponible.");
       }
     };

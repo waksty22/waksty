@@ -2,6 +2,7 @@
 
 import shutil
 import socket
+import json
 import sys
 import tempfile
 import threading
@@ -59,8 +60,20 @@ def exercise(browser, url, token, mobile):
         is_mobile=mobile,
         has_touch=mobile,
     )
-    errors, frames = [], []
-    page.on("websocket", lambda ws: ws.on("framesent", lambda item: frames.append(item)))
+    errors, frames, completions = [], [], []
+
+    def watch(ws):
+        ws.on("framesent", lambda item: frames.append(item))
+
+        def record(item):
+            if isinstance(item, str):
+                payload = json.loads(item)
+                if payload.get("type") == "complete":
+                    completions.append(payload)
+
+        ws.on("framereceived", record)
+
+    page.on("websocket", watch)
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.on(
         "request",
@@ -161,7 +174,7 @@ def exercise(browser, url, token, mobile):
             page.wait_for_timeout(100)
         assert frames.count("eyes") >= 2
         page.evaluate("pulse()")
-        expect(history).to_contain_text("Réponse 1")
+        expect(history).to_contain_text("J’ai retenu que ça s’appelle farôli")
         expect(status).to_contain_text("Je t’écoute")
         say_by_text("Que t’ai-je appris à propos du farôli ?", "lanterne ambrée")
         page.click("#camera-recall")
@@ -173,7 +186,12 @@ def exercise(browser, url, token, mobile):
         for count in range(2, 7):
             expect(status).to_contain_text("Je t’écoute")
             page.evaluate("pulse()")
-            expect(history).to_contain_text(f"Réponse {count}")
+            for _ in range(80):
+                if len(completions) >= count:
+                    break
+                page.wait_for_timeout(100)
+            assert len(completions) == count, status.text_content()
+            assert completions[-1]["saved"] and completions[-1]["spoken"], completions[-1]
         assert frames.count("eyes") == sent_while_on and "eyes-off" in frames
         assert "lecture programmée" in page.text_content("#timings")
         page.click("#stop-stream")
@@ -318,23 +336,34 @@ def run(root):
         async def send_realtime_input(self, **frame):
             events.extend(frame)
 
+        async def send_tool_response(self, *, function_responses):
+            self.script = function_responses.response["texte"]
+
         async def receive(self):
             calls.append(1)
-            content = SimpleNamespace(
-                interrupted=False,
-                turn_complete=True,
-                input_transcription=SimpleNamespace(text=(
-                    VOICE_LESSON if len(calls) == 1 else "zibou ?"
-                )),
-                output_transcription=SimpleNamespace(text=f"Réponse {len(calls)}"),
+            call = SimpleNamespace(id="call", name="reponse_de_chappie", args={"vision": len(calls) == 1})
+            yield SimpleNamespace(
+                data=None, tool_call=SimpleNamespace(function_calls=[call]),
+                server_content=SimpleNamespace(
+                    interrupted=False, turn_complete=False,
+                    input_transcription=SimpleNamespace(text=VOICE_LESSON if len(calls) == 1 else "zibou ?"),
+                    output_transcription=None,
+                ),
             )
-            yield SimpleNamespace(data=bytes(4800), server_content=content)
+            yield SimpleNamespace(
+                data=bytes(4800), tool_call=None,
+                server_content=SimpleNamespace(
+                    interrupted=False, turn_complete=True,
+                    input_transcription=None, output_transcription=SimpleNamespace(text=self.script),
+                ),
+            )
 
     @asynccontextmanager
     async def connect(ctx):
         memories.append(ctx)
         yield Session()
 
+    connect.brain_directed = True
     initialize_workspace(root)
     env = build_environment(root, {})
     env["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"

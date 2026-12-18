@@ -182,6 +182,10 @@ async def brain_directed_answer(ws, session, metrics, decide):
                 response={"texte": receipt["reply"] if receipt else ""},
             ))
         if content and content.turn_complete:
+            # Recover a late user transcription once; never play unapproved audio.
+            if receipt is None and called and heard.strip():
+                receipt = await decide(heard.strip(), args["vision"])
+                compromised = True
             spoken = bool(
                 receipt and audio and not compromised and
                 _speech_tokens(said) == _speech_tokens(receipt["reply"])

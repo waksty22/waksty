@@ -150,7 +150,8 @@ field("message").onkeydown = event => {
 };
 field("turn").onsubmit = event => {event.preventDefault(); sendTurn(false);};
 field("teach").onclick = () => sendTurn(true);
-async function sendTurn(teaching) {
+field("teach-message").onclick = () => sendTurn(false, true);
+async function sendTurn(teaching, teachMessage = false) {
   if (field("submit").disabled) return;
   const result = teaching ? field("old-meaning") : field("result");
   const original = field("message").value;
@@ -166,12 +167,13 @@ async function sendTurn(teaching) {
     payload.previous = previous;
   } else {
     if (!payload.message) return;
-    payload.use_assistance = !field("assist-box").hidden && field("assistance").checked;
+    if (teachMessage) payload.teach_message = true;
+    else payload.use_assistance = !field("assist-box").hidden && field("assistance").checked;
   }
   const key = JSON.stringify(payload);
   if (pending?.key !== key) pending = {key, id:crypto.randomUUID()};
   payload.request_id = pending.id;
-  field("submit").disabled = field("teach").disabled = true;
+  field("submit").disabled = field("teach").disabled = field("teach-message").disabled = true;
   result.textContent = "Chappie réfléchit…";
   try {
     const response = await fetch("/recipe/chat", {
@@ -204,7 +206,7 @@ async function sendTurn(teaching) {
     result.textContent = "Connexion interrompue. Tu peux réessayer sans dupliquer le message.";
   } finally {
     field("assistance").checked = false;
-    field("submit").disabled = field("teach").disabled = false;
+    field("submit").disabled = field("teach").disabled = field("teach-message").disabled = false;
     if (!teaching) field("message").focus();
   }
 }

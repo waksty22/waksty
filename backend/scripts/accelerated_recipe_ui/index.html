@@ -31,8 +31,6 @@
 <section id="discussion" aria-label="Conversation">
 <div class="history-actions">
 <button id="older" hidden>Messages précédents</button>
-<button id="listen-reply" disabled>Lire la réponse</button>
-<button id="sync">Actualiser les échanges</button>
 </div>
 <div id="conversation" role="log" tabindex="0" aria-label="Historique" aria-live="polite" aria-relevant="additions"></div>
 <form id="turn" autocomplete="off">
@@ -40,8 +38,10 @@
 <div id="assist-box" hidden><label><input id="assistance" type="checkbox"> Pour ce message, partager avec Gemini les acquis et huit messages récents (crédits).</label></div>
 <div class="composer"><textarea aria-label="Ton message" rows="2" id="message" maxlength="1000" placeholder="Écris à Chappie…"></textarea>
 <button id="submit" class="primary" type="submit">Envoyer</button></div>
-<p><button id="teach-message" type="button">Retenir ce message</button></p>
 <details><summary>Outils d’apprentissage</summary><div class="features">
+<button id="teach-message" type="button">Retenir ce message</button>
+<button id="listen-reply" type="button" disabled>Lire la réponse</button>
+<button id="sync" type="button">Actualiser les échanges</button>
 <button type="button" data-open="teaching">M’apprendre</button>
 <button type="button" data-open="vision">Caméra</button>
 <button type="button" data-open="voice">Voix</button>

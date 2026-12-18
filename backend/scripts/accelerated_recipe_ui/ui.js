@@ -55,7 +55,9 @@ async function loadHistory(older=false) {
   field("one-turn").hidden = !data.one_turn;
   field("availability").textContent = !(data.continuous || data.one_turn)
     ? "Gemini Live n’est pas activé dans cette recette. Tu peux continuer par écrit."
-    : data.live_remaining
+    : data.live_remaining === null
+      ? "Gemini Live disponible."
+      : data.live_remaining
       ? data.live_remaining + " échange(s) Gemini Live disponibles." + (data.one_turn ? " Jusqu’à six secondes par tour." : "")
       : "La limite d’échanges Gemini Live de cette recette est atteinte. Tu peux continuer par écrit.";
   field("mode").textContent = data.assisted_remaining ? "Assistance sur demande · " + data.assisted_remaining : "Mémoire locale de recette";

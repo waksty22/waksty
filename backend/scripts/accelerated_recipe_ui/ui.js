@@ -292,7 +292,9 @@ function stopCamera(message = "") {
   camera.srcObject = null;
   camera.hidden = true;
   cameraStart.disabled = false;
+  cameraStart.hidden = false;
   cameraStop.disabled = true;
+  cameraStop.hidden = true;
   allowCameraActions(false);
   if (message) cameraResult.textContent = message;
 }
@@ -308,7 +310,9 @@ cameraStart.addEventListener("click", async () => {
   }
   const attempt = ++generation;
   cameraStart.disabled = true;
+  cameraStart.hidden = true;
   cameraStop.disabled = false;
+  cameraStop.hidden = false;
   try {
     const acquired = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:field("facing").value}},audio:false});
     if (attempt !== generation) {
@@ -319,6 +323,7 @@ cameraStart.addEventListener("click", async () => {
     camera.srcObject = stream;
     camera.hidden = false;
     await camera.play();
+    if (attempt === generation) window.dispatchEvent(new Event("camera-on"));
     if (attempt !== generation) return;
     stream.getVideoTracks().forEach((track) => track.addEventListener("ended", () => {
       if (attempt === generation) stopCamera("Caméra déconnectée.");

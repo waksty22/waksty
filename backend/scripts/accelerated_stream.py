@@ -47,7 +47,10 @@ def connect_gemini(key, model):
                     "type": "OBJECT",
                     "properties": {"vision": {"type": "BOOLEAN", "description": (
                         "La question porte sur l'image actuellement montrée ou sur la capacité de voir. "
-                        "Ne propose aucun nom d'objet." )}},
+                        "Ne propose aucun nom d'objet." )},
+                    "reformulation": {"type": "STRING", "description": (
+                        "Reformulation fidèle de la demande entendue, sans réponse, sans fait ajouté, "
+                        "sans nom déduit de la caméra. Conserve les mots enseignés exactement.")}},
                     "required": ["vision"],
                 },
             }]}],
@@ -166,7 +169,10 @@ async def brain_directed_answer(ws, session, metrics, decide):
             call = calls[0]
             args = call.args or {}
             if (not call.id or call.name != "reponse_de_chappie"
-                    or set(args) != {"vision"} or type(args["vision"]) is not bool):
+                    or not {"vision"} <= set(args) <= {"vision", "reformulation"}
+                    or type(args["vision"]) is not bool
+                    or ("reformulation" in args and (not isinstance(args["reformulation"], str)
+                        or len(args["reformulation"]) > 4000))):
                 raise ValueError("Unexpected brain arguments")
             called = True
             if heard.strip():

@@ -173,7 +173,10 @@ def exercise(browser, url, token, mobile):
         for count in range(2, 7):
             expect(status).to_contain_text("Je t’écoute")
             page.evaluate("pulse()")
-            expect(history.get_by_text("Tu m’as appris que « zibou » désigne un trésor.", exact=True)).to_have_count(count - 1)
+            expect(history.get_by_text(
+                "Tu m’as appris que « zibou » désigne un trésor. Tu m’as aussi montré sa silhouette.",
+                exact=True,
+            )).to_have_count(count - 1)
         assert frames.count("eyes") == sent_while_on and "eyes-off" in frames
         assert "lecture programmée" in page.text_content("#timings")
         page.click("#stop-stream")

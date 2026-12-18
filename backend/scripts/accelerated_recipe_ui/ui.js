@@ -96,6 +96,7 @@ field("older").onclick = () => loadHistory(true).catch(()=>field("result").textC
 function openPanel(id) {
   const panel = field(id);
   panel.open = true;
+  for (let parent = panel.parentElement?.closest("details"); parent; parent = parent.parentElement?.closest("details")) parent.open = true;
   panel.scrollIntoView({block:"nearest"});
   panel.querySelector("summary").focus();
 }
@@ -329,7 +330,7 @@ cameraStart.addEventListener("click", async () => {
       if (attempt === generation) stopCamera("Caméra déconnectée.");
     }));
     allowCameraActions(true);
-    cameraResult.textContent = "Aperçu actif. Aucune image envoyée.";
+    cameraResult.textContent = "Caméra active. L’image est envoyée uniquement si Gemini est activé.";
   } catch {
     if (attempt === generation) stopCamera("Accès caméra refusé ou caméra indisponible.");
   }

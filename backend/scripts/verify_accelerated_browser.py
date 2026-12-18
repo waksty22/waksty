@@ -18,6 +18,8 @@ from accelerated_recipe_api import create_recipe_app
 from accelerated_recipe_environment import build_environment
 from accelerated_recipe_workspace import initialize_workspace
 
+VOICE_LESSON = "Ça s’appelle un farôli. Il sert de lanterne ambrée."
+
 MEDIA = """
 window.tracks = [];
 navigator.mediaDevices.getUserMedia = async constraints => {
@@ -302,7 +304,7 @@ def run(root):
                 interrupted=False,
                 turn_complete=True,
                 input_transcription=SimpleNamespace(text=(
-                    "Ça s’appelle un farôli. Il sert de lanterne ambrée." if len(calls) == 1 else "zibou ?"
+                    VOICE_LESSON if len(calls) == 1 else "zibou ?"
                 )),
                 output_transcription=SimpleNamespace(text=f"Réponse {len(calls)}"),
             )
@@ -344,7 +346,7 @@ def run(root):
             server.should_exit = True
             thread.join(5)
     assert len(memories) == 2 and len(calls) == 2 and events.count("video") == 1
-    assert "Le farôli est une lanterne ambrée." in memories[1]["taught_facts"]
+    assert VOICE_LESSON in memories[1]["taught_facts"]
     assert memories[0]["personal_definitions"] == [
         {"word": "zibou", "meaning": "un trésor"}
     ]

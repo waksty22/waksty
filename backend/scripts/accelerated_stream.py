@@ -134,11 +134,12 @@ async def bridge(ws, workspace, connect, remaining, spend):
         while remaining():
             await ws.send_json({"type": "ready", "remaining": remaining()})
             start = await asyncio.wait_for(ws.receive_text(), 30)
-            if start not in ("start", "start-with-photo"):
+            if start not in ("start", "start-with-photo", "teach", "teach-with-photo"):
                 raise ValueError("Expected speech")
+            teaching = start in ("teach", "teach-with-photo")
             async with asyncio.timeout(18):
                 image = None
-                if start == "start-with-photo":
+                if start in ("start-with-photo", "teach-with-photo"):
                     image = await ws.receive_bytes()
                     if not (
                         image.startswith(b"\xff\xd8")
@@ -165,7 +166,8 @@ async def bridge(ws, workspace, connect, remaining, spend):
             if saved:
                 started = perf_counter()
                 await asyncio.to_thread(
-                    converse, workspace, secrets.token_hex(16), user, live_reply=reply
+                    converse, workspace, secrets.token_hex(16), user, live_reply=reply,
+                    teach_message=teaching
                 )
                 metrics["storage_ms"] = round((perf_counter() - started) * 1000, 1)
                 memory["recent"] = (
@@ -180,6 +182,7 @@ async def bridge(ws, workspace, connect, remaining, spend):
                 {
                     "type": "complete",
                     "saved": saved,
+                    "learned": saved and teaching,
                     "remaining": remaining(),
                     "metrics": metrics,
                 }

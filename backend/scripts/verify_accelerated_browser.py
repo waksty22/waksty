@@ -85,9 +85,9 @@ def exercise(browser, url, token, mobile):
 
     login()
     history = page.locator("#conversation")
-    page.get_by_text("Outils d’apprentissage", exact=True).click()
     if not mobile:
         expect(page.locator("#message")).to_be_focused()
+        page.get_by_text("Outils d’apprentissage", exact=True).click()
         page.fill("#message", "Bonjour")
         page.press("#message", "Enter")
         expect(history).to_contain_text("Salut")
@@ -107,6 +107,7 @@ def exercise(browser, url, token, mobile):
         login()
         expect(history).to_contain_text("un trésor")
     else:
+        page.get_by_text("Outils d’apprentissage", exact=True).click()
         def say_by_text(message, expected):
             page.fill("#message", message)
             page.click("#submit")
@@ -177,6 +178,12 @@ def exercise(browser, url, token, mobile):
         assert "lecture programmée" in page.text_content("#timings")
         page.click("#stop-stream")
         expect(page.locator("#start-stream")).to_be_visible()
+        sent_before_local = frames.count("eyes")
+        page.click("#camera-start")
+        expect(page.locator("#camera-preview")).to_be_visible()
+        expect(page.locator("#start-stream")).to_be_visible()
+        assert frames.count("eyes") == sent_before_local
+        page.click("#camera-stop")
         page.click("#identity summary")
         page.click("#enroll")
         expect(page.locator("#identity-status")).to_contain_text("accords")

@@ -232,7 +232,7 @@ function wantsVisualTurn(message, aboutPreview) {
 function sampleWrittenPreview() {
   if (!camera.srcObject || !camera.videoWidth || !camera.videoHeight) return null;
   try {
-    const scale = 96 / Math.max(camera.videoWidth, camera.videoHeight);
+    const scale = Math.min(1, 128 / Math.max(camera.videoWidth, camera.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(8, Math.round(camera.videoWidth * scale));
     canvas.height = Math.max(8, Math.round(camera.videoHeight * scale));
@@ -242,7 +242,11 @@ function sampleWrittenPreview() {
     const bytes = new Uint8Array(rgba.length + 2);
     bytes.set([canvas.width, canvas.height]);
     bytes.set(rgba, 2);
-    return btoa(String.fromCharCode(...bytes));
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+    }
+    return btoa(binary);
   } catch {
     return null;
   }
@@ -395,7 +399,7 @@ async function sendFrame(mode) {
   allowCameraActions(false);
   cameraResult.textContent = "Envoi de l’image de test…";
   try {
-    const limit = mode === "check" ? 320 : 96;
+    const limit = mode === "check" ? 320 : 128;
     const scale = Math.min(1, limit / Math.max(camera.videoWidth, camera.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(camera.videoWidth * scale));

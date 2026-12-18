@@ -65,6 +65,9 @@ def _database(workspace: Path) -> Path:
     return Path(build_environment(workspace, {})["CHAPPIE_SQLITE_PATH"])
 
 
+from accelerated_teaching_memory import initialize_teaching_memory, learn_once
+
+
 def teach_visual(workspace: Path, label: str, mask: list[str], *, confirmed: bool):
     if confirmed is not True:
         raise ValueError("Explicit visual confirmation required.")
@@ -75,6 +78,7 @@ def teach_visual(workspace: Path, label: str, mask: list[str], *, confirmed: boo
         init_language_tables(db)
         init_sensory_tables(db)
         init_world_tables(db)
+        initialize_teaching_memory(db)
         db.commit()
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -97,6 +101,9 @@ def teach_visual(workspace: Path, label: str, mask: list[str], *, confirmed: boo
                 upsert_world_entity(db, OWNER, "object:" + word, "object",
                                     {"label": word}, "confirmed")
             receipt = teach_shape(db, OWNER, word, mask, "Confirmed recipe silhouette", approved=True)
+            label_statement = f"Cet objet montré s’appelle {word}."
+            learn_once(db, user_message=label_statement, literal_excerpt=label_statement,
+                       channel="camera", teaching_intent=True)
             return {"learned": True, "word": word, "observation_id": receipt["observation_id"]}
 
 

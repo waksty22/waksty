@@ -145,9 +145,11 @@ def exercise(browser, url, token, mobile):
             if i == 2:
                 page.click("#share-photo")
                 expect(status).to_contain_text("Photo prête")
+                page.check("#stream-teach")
             page.evaluate("pulse()")
             expect(history).to_contain_text(f"Réponse {3 - i}")
         expect(status).to_contain_text("Plafond atteint")
+        say_by_text("Que t’ai-je appris à propos du farôli ?", "lanterne ambrée")
         assert "lecture programmée" in page.text_content("#timings")
         print(page.text_content("#timings"))
         page.click("#camera-stop")
@@ -289,7 +291,9 @@ def run(root):
             content = SimpleNamespace(
                 interrupted=False,
                 turn_complete=True,
-                input_transcription=SimpleNamespace(text="zibou ?"),
+                input_transcription=SimpleNamespace(text=(
+                    "Le farôli est une lanterne ambrée." if len(calls) == 1 else "zibou ?"
+                )),
                 output_transcription=SimpleNamespace(text=f"Réponse {len(calls)}"),
             )
             yield SimpleNamespace(data=bytes(4800), server_content=content)
@@ -329,7 +333,8 @@ def run(root):
         finally:
             server.should_exit = True
             thread.join(5)
-    assert len(memories) == 1 and len(calls) == 2 and events.count("video") == 1
+    assert len(memories) == 2 and len(calls) == 2 and events.count("video") == 1
+    assert "Le farôli est une lanterne ambrée." in memories[1]["taught_facts"]
     assert memories[0]["personal_definitions"] == [
         {"word": "zibou", "meaning": "un trésor"}
     ]

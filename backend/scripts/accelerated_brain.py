@@ -194,7 +194,7 @@ _NOT_A_NAME = _NAME_EXCLUSIONS | {
 
 
 def _bare_name_after_question(message, previous):
-    if not previous or previous["channel"] != "chat" or previous["reply"] != _ASK_SPEAKER_NAME:
+    if not previous or previous["channel"] not in {"chat", "voice"} or previous["reply"] != _ASK_SPEAKER_NAME:
         return None
     name = message.strip().replace("’", "'")
     if len(name) <= 48 and re.fullmatch(_NAME_ATOM, name) and name.casefold() not in _NOT_A_NAME:
@@ -231,6 +231,14 @@ def _name_claim(message):
         name, relationship = intro.groups()
         if (relationship or name[0].isupper()) and len(name) <= 48 and name.casefold() not in _NOT_A_NAME:
             return "user", name[0].upper() + name[1:]
+    inverted = re.fullmatch(
+        rf"({_NAME_ATOM})\s*,?\s+c'est\s+mon\s+(?:pr[ée]nom|nom)",
+        phrase, flags=re.IGNORECASE,
+    )
+    if inverted and not reminder:
+        name = inverted[1]
+        if len(name) <= 48 and name.casefold() not in _NOT_A_NAME:
+            return "user", name[0].upper() + name[1:]
     for role, prefix in _NAME_CLAIMS + (("assistant", r"tu es"),):
         match = re.fullmatch(rf"{prefix}\s+({_NAME_ATOM})", phrase, flags=re.IGNORECASE)
         if not match:
@@ -265,11 +273,11 @@ def _recent_identity_turns(db, limit):
 
 def _previous_name_offer(db, limit=1):
     rows = _recent_identity_turns(db, limit)
-    if not rows or rows[0]["channel"] != "chat":
+    if not rows or rows[0]["channel"] not in {"chat", "voice"}:
         return None
     last = rows[0]
     claim = _name_claim(last["message"])
-    if claim is None and len(rows) == 2 and rows[1]["channel"] == "chat":
+    if claim is None and len(rows) == 2 and rows[1]["channel"] in {"chat", "voice"}:
         claim = _bare_name_after_question(last["message"], rows[1])
         if claim is None and _identity_text(last["message"]) in (
             "j'ai décidé de t'appeler comme ça", "j'ai décidé de t'appeler comme sa",
@@ -516,6 +524,7 @@ def converse(
     previous=None,
     assistant=None,
     live_reply=None,
+    live_identity=False,
     local_speech=False,
     teach_message=False,
     visual_lesson=None,
@@ -534,7 +543,7 @@ def converse(
         channel = "local_voice"
     digest = hashlib.sha256(
         json.dumps(
-            [channel, message, lesson, previous, live_reply, bool(assistant)] + ([True, visual_lesson] if teach_message else [])
+            [channel, message, lesson, previous, live_reply, bool(assistant)] + (["shared_identity"] if live_identity else []) + ([True, visual_lesson] if teach_message else [])
         ).encode()
     ).hexdigest()
     with database(workspace) as db:
@@ -554,6 +563,11 @@ def converse(
                 confidence=0.8,
                 metadata={"session_turn": key},
             )
+            if live_identity:
+                identity = _identity_reply(db, key, message, can_teach=True)
+                if identity is not None:
+                    reply, learned = identity
+                    return _store(db, key, digest, message, reply, channel, learned)
             reply = live_reply.strip()
             if teach_message:
                 relation = associations.interpret(message)
@@ -697,17 +711,17 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
         with database(workspace) as db:
             db.execute("BEGIN")
             ctx = _context(db, message)
-            identity = _identity_reply(db, key, message, can_teach=False)
             facts = recall_taught(db, message) if any(
                 word in message.casefold() for word in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
             ) else []
             meaning = _personal_meaning(db, message)
-            reply = identity[0] if identity else meaning or (
+            reply = meaning or (
                 "Tu m’as appris : " + " ; ".join(item["content"] for item in facts[:2])
                 if facts else _local_reply(message, ctx)
             )
     stored = converse(
         workspace, key, message, live_reply=reply,
+        live_identity=not (teaching or label or relation),
         teach_message=explicit and (not label or visual_lesson is not None),
         visual_lesson=visual_lesson
     )

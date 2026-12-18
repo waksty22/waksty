@@ -196,7 +196,7 @@ def _name_claim(message):
     if "?" in message:
         return None
     phrase = re.sub(
-        r"^(?:(?:bonjour|salut|bonsoir|coucou)[\s,!.]+|"
+        r"^(?:(?:bonjour|salut|bonsoir|coucou)(?:[\s,]+chappie\b)?[\s,!.]+|"
         r"je te le di(?:s|t)[\s,.!]+)",
         "", message, count=1, flags=re.IGNORECASE,
     )
@@ -210,6 +210,16 @@ def _name_claim(message):
         r"^(?:garde en m[ée]moire|retiens|souviens-toi)\s+que\s+",
         "", phrase.rstrip(" .!"), count=1, flags=re.IGNORECASE,
     )
+    # A self-introduction proposes a display name only. The reported relationship
+    # is not stored here and cannot grant ownership or any permission.
+    intro = re.fullmatch(
+        rf"je suis\s+({_NAME_ATOM})(?:[\s,]+(ton cr[ée]ateur|ta cr[ée]atrice))?",
+        phrase, flags=re.IGNORECASE,
+    )
+    if intro and not reminder:
+        name, relationship = intro.groups()
+        if (relationship or name[0].isupper()) and len(name) <= 48 and name.casefold() not in _NOT_A_NAME:
+            return "user", name[0].upper() + name[1:]
     for role, prefix in _NAME_CLAIMS + (("assistant", r"tu es"),):
         match = re.fullmatch(rf"{prefix}\s+({_NAME_ATOM})", phrase, flags=re.IGNORECASE)
         if not match:

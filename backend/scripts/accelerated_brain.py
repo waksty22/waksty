@@ -611,11 +611,11 @@ def converse(
                     if proposed is not None:
                         reply, learned = proposed
                         return _store(db, key, digest, message, reply, channel, learned)
-                reply = _local_reply(message, ctx)
-                if reply.startswith("Je ne le sais pas encore.") and any(
-                    cue in message.casefold() for cue in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
-                ):
+                matches = []
+                if any(cue in message.casefold() for cue in ("souviens", "rappelle", "appris", "enseigné", "ai dit")):
                     matches = recall_taught(db, message)
-                    if matches:
-                        reply = "Tu m’as appris : " + " ; ".join(f"« {item['content']} »" for item in matches[:2])
+                if matches:
+                    reply = "Tu m’as appris : " + " ; ".join(f"« {item['content']} »" for item in matches[:2])
+                else:
+                    reply = _local_reply(message, ctx)
         return _store(db, key, digest, message, reply, channel, bool(lesson or teach_message))

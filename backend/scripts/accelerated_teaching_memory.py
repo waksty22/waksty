@@ -47,6 +47,8 @@ def learn_once(db, *, user_message: str, literal_excerpt: str, channel: Channel,
 
 def recall_taught(db, question: str, *, limit=6):
     """Retrieve personal evidence, without asserting an interpreted claim."""
-    return search_episodic_memories(
-        db, OWNER, _literal_source(question), category=CATEGORY, limit=limit,
-    )
+    if type(limit) is not int or not 1 <= limit <= 12:
+        raise ValueError("Invalid recall limit")
+    candidates = search_episodic_memories(db, OWNER, _literal_source(question), limit=30)
+    return [entry for entry in candidates if entry["category"] == CATEGORY
+            and entry["source_type"] == "taught"][:limit]

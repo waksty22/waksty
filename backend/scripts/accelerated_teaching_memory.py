@@ -52,3 +52,12 @@ def recall_taught(db, question: str, *, limit=6):
     candidates = search_episodic_memories(db, OWNER, _literal_source(question), limit=30)
     return [entry for entry in candidates if entry["category"] == CATEGORY
             and entry["source_type"] == "taught"][:limit]
+
+
+def recent_taught(db, limit=6):
+    """Bounded read-only context; no notes from unrelated memory categories."""
+    return [r[0] for r in db.execute(
+        """SELECT content FROM memories_v19 WHERE user_id=? AND category=?
+           AND source_type='taught' ORDER BY updated_at DESC,id DESC LIMIT ?""",
+        (OWNER, CATEGORY, limit),
+    )]

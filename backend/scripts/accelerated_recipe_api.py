@@ -1,5 +1,7 @@
 """Separate recipe API factory; no production server or provider imports."""
 import asyncio
+import base64
+import binascii
 import secrets
 from threading import Lock
 from uuid import UUID
@@ -31,6 +33,8 @@ class Turn(BaseModel):
     use_assistance: StrictBool = False
     local_speech: StrictBool = False
     teach_message: StrictBool = False
+    visual: StrictBool = False
+    preview_frame: str | None = Field(default=None, max_length=49156)
 
 def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int | None = 1, stream=None, text_provider=None, text_limit=1, identity=False) -> FastAPI:
     if ((live_turn_limit is None and (not stream or live_turn))
@@ -252,6 +256,24 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             raise HTTPException(status_code=422, detail="Explicit lesson confirmation required")
         lesson = (turn.lesson.word, turn.lesson.meaning) if turn.lesson else None
         try:
+            if turn.preview_frame is not None and not turn.visual:
+                raise ValueError("A frame must be intentionally attached")
+            if turn.visual:
+                if not turn.request_id or lesson or turn.previous is not None or turn.local_speech or turn.use_assistance or turn.teach_message:
+                    raise ValueError("Visual chat is local and requires its own turn")
+                frame = None
+                if turn.preview_frame is not None:
+                    try:
+                        frame = base64.b64decode(turn.preview_frame, validate=True)
+                    except (binascii.Error, ValueError):
+                        raise ValueError("Invalid preview frame") from None
+                    if (len(frame) < 2 or not (8 <= frame[0] <= 96 and 8 <= frame[1] <= 96)
+                            or len(frame) != 2 + frame[0] * frame[1] * 4):
+                        raise ValueError("Invalid preview frame")
+                return brain.decide_live(
+                    workspace, str(turn.request_id), turn.message, True, frame, True,
+                    written_visual=True,
+                )
             if turn.local_speech and (not turn.request_id or lesson or turn.use_assistance):
                 raise ValueError("Local speech requires an independent unassisted turn")
             if turn.previous is not None and not lesson:

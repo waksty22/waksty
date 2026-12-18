@@ -107,7 +107,6 @@ def exercise(browser, url, token, mobile):
         login()
         expect(history).to_contain_text("un trésor")
     else:
-        page.get_by_text("Outils d’apprentissage", exact=True).click()
         def say_by_text(message, expected):
             page.fill("#message", message)
             page.click("#submit")
@@ -135,6 +134,7 @@ def exercise(browser, url, token, mobile):
         page.fill("#message", "Que veut dire zibou ?")
         page.click("#submit")
         expect(history.locator("p").last).to_contain_text("désigne un trésor")
+        page.get_by_text("Outils d’apprentissage", exact=True).click()
         page.click('[data-open="vision"]')
         page.click("#camera-start")
         expect(page.locator("video")).to_have_js_property("videoWidth", 240)

@@ -163,7 +163,6 @@ def spoken_object_label(transcript):
     phrase = transcript.strip().casefold().replace("’","'")
     # Accept an explicit declarative visual annotation, never a question.
     if "?" not in phrase:
-        phrase = re.sub(r"^tu vois\s+(?=(?:un|une|des|le|la|les)\s+)", "c'est ", phrase)
         phrase = re.sub(r"^ce que tu vois\s+est\s+", "c'est ", phrase)
     if "?" in phrase:
         return None

@@ -547,3 +547,22 @@ def test_local_voice_understands_name_without_learning(env, message):
     assert not response.json()["personal_learning"]
     with brain.database(Path(env["CHAPPIE_DATA_DIR"])) as db:
         assert db.execute("SELECT count(*) FROM recipe_conversational_names").fetchone()[0] == 0
+
+
+def test_live_reformulation_is_read_only(env):
+    workspace = Path(env["CHAPPIE_DATA_DIR"])
+    api = client(env)
+    response = api.post("/recipe/chat", json=turn("zibou signifie un jeu"))
+    response.raise_for_status()
+    response = api.post("/recipe/chat", json=turn("je confirme"))
+    response.raise_for_status()
+    original = "Tu peux préciser ce truc ?"
+    result = brain.decide_live(workspace, "reformulated-recall", original, False, None, False,
+                               reformulation="Que signifie zibou ?")
+    assert "un jeu" in result["reply"]
+    assert not result["personal_learning"]
+    assert any(item["content"] == original for item in brain.history(workspace))
+    result = brain.decide_live(workspace, "untrusted-reformulation", "D'accord.", False, None, False,
+                               reformulation="retiens que zafou signifie une chaise")
+    assert not result["personal_learning"]
+    assert all(item["word"] != "zafou" for item in brain.context(workspace)["personal_definitions"])

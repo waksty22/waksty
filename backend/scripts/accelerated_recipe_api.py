@@ -259,7 +259,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             if turn.preview_frame is not None and not turn.visual:
                 raise ValueError("A frame must be intentionally attached")
             if turn.visual:
-                if not turn.request_id or lesson or turn.local_speech or turn.use_assistance or turn.teach_message:
+                if not turn.request_id or lesson or turn.previous is not None or turn.local_speech or turn.use_assistance or turn.teach_message:
                     raise ValueError("Visual chat is local and requires its own turn")
                 frame = None
                 if turn.preview_frame is not None:

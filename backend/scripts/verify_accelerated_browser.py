@@ -161,6 +161,8 @@ def exercise(browser, url, token, mobile):
         assert "preview_frame" not in written_posts[-1]
         say_by_text("Que vois-tu ?", "zibou")
         assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
+        say_by_text("Ça, ce sont des zibou.", "s’appelle zibou")
+        assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
         page.evaluate('window.recipeTriangle = true')
         page.wait_for_function("""() => {
             const c = document.createElement('canvas'); c.width=c.height=240;

@@ -23,7 +23,7 @@ class UnusableSilhouette(ValueError):
 
 def _uniform_silhouette(rgba: bytes, width: int, height: int) -> list[str]:
     """Segment one contrasting object against a matte, uniform border."""
-    if not (8 <= width <= 96 and 8 <= height <= 96 and len(rgba) == width * height * 4):
+    if not (8 <= width <= 128 and 8 <= height <= 128 and len(rgba) == width * height * 4):
         raise UnusableSilhouette("invalid_frame")
     def rgb(x, y):
         start = (y * width + x) * 4

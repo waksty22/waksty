@@ -167,3 +167,12 @@ un autre objet qui doit rester inconnu. Noter la latence audible séparément.
 La reconnaissance reste une comparaison de contours, pas une identification
 générale sous tous les angles. Render utilise toujours une mémoire de recette
 isolée et temporaire ; aucun accès à la base Turso du Chappie naturel.
+
+La recette ne précharge pas d'étiquettes apprises. Les relations déclarées
+par le testeur et les équivalences personnelles sont des données de recette,
+pas un dictionnaire ni des permissions. Essai hors caméra : faire retenir un
+prénom, se donner un rôle, enseigner une équivalence avec n'importe quel mot,
+puis demander qui on est sous une autre forme. Vérifier qu'une question ne
+crée pas d'acquis ; vérifier aussi que la même mémoire répond à l'écrit et
+dans le parcours vocal. L'essai visuel peut volontairement employer une
+étiquette qui n'est pas le nom courant de l'objet.

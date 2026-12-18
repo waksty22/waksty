@@ -161,6 +161,10 @@ def teach_visual_in_transaction(db, word, mask, *, keep_note=True):
 def spoken_object_label(transcript):
     """Recognize an explicit name given by the user, not the model or the image."""
     phrase = transcript.strip().casefold().replace("’","'")
+    # Accept an explicit declarative visual annotation, never a question.
+    if "?" not in phrase:
+        phrase = re.sub(r"^tu vois\s+(?=(?:un|une|des|le|la|les)\s+)", "c'est ", phrase)
+        phrase = re.sub(r"^ce que tu vois\s+est\s+", "c'est ", phrase)
     if "?" in phrase:
         return None
     pattern = (

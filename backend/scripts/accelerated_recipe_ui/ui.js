@@ -114,7 +114,6 @@ field("discard").onclick = clearLesson;
 for (const id of ["word","meaning"]) {
   field(id).addEventListener("input", () => { field("confirmed").checked = false; });
 }
-field("visual-word").addEventListener("input", () => { field("visual-confirmed").checked = false; });
 async function knowledge() {
   const box = field("knowledge");
   const resp = await fetch("/recipe/knowledge?query="+encodeURIComponent(field("lookup").value),{headers:auth(),credentials:"omit"});
@@ -150,7 +149,8 @@ field("message").onkeydown = event => {
 };
 field("turn").onsubmit = event => {event.preventDefault(); sendTurn(false);};
 field("teach").onclick = () => sendTurn(true);
-async function sendTurn(teaching) {
+field("teach-message").onclick = () => sendTurn(false, true);
+async function sendTurn(teaching, teachMessage = false) {
   if (field("submit").disabled) return;
   const result = teaching ? field("old-meaning") : field("result");
   const original = field("message").value;
@@ -166,12 +166,13 @@ async function sendTurn(teaching) {
     payload.previous = previous;
   } else {
     if (!payload.message) return;
-    payload.use_assistance = !field("assist-box").hidden && field("assistance").checked;
+    if (teachMessage) payload.teach_message = true;
+    else payload.use_assistance = !field("assist-box").hidden && field("assistance").checked;
   }
   const key = JSON.stringify(payload);
   if (pending?.key !== key) pending = {key, id:crypto.randomUUID()};
   payload.request_id = pending.id;
-  field("submit").disabled = field("teach").disabled = true;
+  field("submit").disabled = field("teach").disabled = field("teach-message").disabled = true;
   result.textContent = "Chappie réfléchit…";
   try {
     const response = await fetch("/recipe/chat", {
@@ -204,7 +205,7 @@ async function sendTurn(teaching) {
     result.textContent = "Connexion interrompue. Tu peux réessayer sans dupliquer le message.";
   } finally {
     field("assistance").checked = false;
-    field("submit").disabled = field("teach").disabled = false;
+    field("submit").disabled = field("teach").disabled = field("teach-message").disabled = false;
     if (!teaching) field("message").focus();
   }
 }
@@ -336,8 +337,8 @@ async function sendFrame(mode) {
   const headers = {"Content-Type": "application/octet-stream", "Authorization": "Bearer " + token};
   if (mode === "teach") {
     const word = field("visual-word").value.trim();
-    if (!word || !field("visual-confirmed").checked) {
-      cameraResult.textContent = "Indique le nom de l’objet et confirme que l’image le montre.";
+    if (!word) {
+      cameraResult.textContent = "Indique le nom de l’objet montré.";
       return;
     }
     headers["X-Recipe-Object"] = encodeURIComponent(word);
@@ -382,7 +383,6 @@ async function sendFrame(mode) {
     if (mode === "teach") {
       visualResult(result.learned ? "Silhouette enseignée : " + result.word + "." : "Enseignement non confirmé.");
       field("refresh").click();
-      field("visual-confirmed").checked = false;
       field("visual-word").value = "";
       return;
     }

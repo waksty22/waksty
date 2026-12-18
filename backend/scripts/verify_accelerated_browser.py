@@ -18,6 +18,8 @@ from accelerated_recipe_api import create_recipe_app
 from accelerated_recipe_environment import build_environment
 from accelerated_recipe_workspace import initialize_workspace
 
+VOICE_LESSON = "Ça s’appelle un farôli. Il sert de lanterne ambrée."
+
 MEDIA = """
 window.tracks = [];
 navigator.mediaDevices.getUserMedia = async constraints => {
@@ -28,7 +30,10 @@ navigator.mediaDevices.getUserMedia = async constraints => {
         const g = c.getContext('2d');
         function draw() {
             g.fillStyle='white'; g.fillRect(0,0,240,240);
-            g.fillStyle='black'; g.fillRect(80,60,80,120);
+            g.fillStyle='black';
+            if (window.recipeTriangle) {
+                g.beginPath(); g.moveTo(120,50); g.lineTo(50,190); g.lineTo(190,190); g.fill();
+            } else g.fillRect(80,60,80,120);
         }
         draw();
         setInterval(draw,100);
@@ -131,11 +136,16 @@ def exercise(browser, url, token, mobile):
         page.click("#camera-start")
         expect(page.locator("video")).to_have_js_property("videoWidth", 240)
         page.fill("#visual-word", "zibou")
-        page.check("#visual-confirmed")
         page.click("#camera-teach")
         expect(page.locator("#camera-result")).to_contain_text("Silhouette enseignée")
         page.click("#camera-recall")
         expect(page.locator("#camera-result")).to_contain_text("Ressemblance")
+        page.evaluate('window.recipeTriangle = true')
+        page.wait_for_function("""() => {
+            const c = document.createElement('canvas'); c.width=c.height=240;
+            const g=c.getContext('2d'); g.drawImage(document.querySelector('video'),0,0);
+            return g.getImageData(120,55,1,1).data[0] < 100;
+        }""")
         page.click('[data-open="voice"]')
         page.check("#stream-consent")
         page.click("#start-stream")
@@ -145,9 +155,13 @@ def exercise(browser, url, token, mobile):
             if i == 2:
                 page.click("#share-photo")
                 expect(status).to_contain_text("Photo prête")
+                page.check("#stream-teach")
             page.evaluate("pulse()")
             expect(history).to_contain_text(f"Réponse {3 - i}")
         expect(status).to_contain_text("Plafond atteint")
+        say_by_text("Que t’ai-je appris à propos du farôli ?", "lanterne ambrée")
+        page.click("#camera-recall")
+        expect(page.locator("#camera-result")).to_contain_text("farôli")
         assert "lecture programmée" in page.text_content("#timings")
         print(page.text_content("#timings"))
         page.click("#camera-stop")
@@ -289,7 +303,9 @@ def run(root):
             content = SimpleNamespace(
                 interrupted=False,
                 turn_complete=True,
-                input_transcription=SimpleNamespace(text="zibou ?"),
+                input_transcription=SimpleNamespace(text=(
+                    VOICE_LESSON if len(calls) == 1 else "zibou ?"
+                )),
                 output_transcription=SimpleNamespace(text=f"Réponse {len(calls)}"),
             )
             yield SimpleNamespace(data=bytes(4800), server_content=content)
@@ -329,7 +345,8 @@ def run(root):
         finally:
             server.should_exit = True
             thread.join(5)
-    assert len(memories) == 1 and len(calls) == 2 and events.count("video") == 1
+    assert len(memories) == 2 and len(calls) == 2 and events.count("video") == 1
+    assert VOICE_LESSON in memories[1]["taught_facts"]
     assert memories[0]["personal_definitions"] == [
         {"word": "zibou", "meaning": "un trésor"}
     ]

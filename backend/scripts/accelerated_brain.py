@@ -6,6 +6,8 @@ import re
 import sqlite3
 from contextlib import closing, contextmanager
 
+from accelerated_teaching_memory import initialize_teaching_memory, learn_once, recall_taught, recent_taught
+from accelerated_visual_recipe import teach_visual_in_transaction
 from accelerated_confirmed_teaching import teach_in_transaction
 from accelerated_recipe_environment import build_environment
 
@@ -71,6 +73,8 @@ def database(workspace):
             name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
             source_key TEXT NOT NULL REFERENCES recipe_turns(request_id)
                 DEFERRABLE INITIALLY DEFERRED)""")
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'memories_v19'").fetchone():
+            initialize_teaching_memory(db)
         with db:
             yield db
 
@@ -134,6 +138,7 @@ def _context(db, query):
         ][:8]
     return {
         "matching_words": matches,
+        "taught_facts": recent_taught(db),
         "personal_definitions": [dict(row) for row in definitions],
         "personal_visual_labels": [row[0] for row in visual],
         "recent": _history(db, limit=12),
@@ -150,6 +155,7 @@ def context(workspace, query=""):
 def provider_context(ctx):
     """Send only the bounded, explicitly disclosed subset. Never include identity data."""
     return {
+        "taught_facts": [fact[:250] for fact in ctx.get("taught_facts", [])[:6]],
         "personal_definitions": [
             {"word": d["word"], "meaning": d["meaning"][:500]}
             for d in ctx["personal_definitions"][:12]
@@ -502,10 +508,16 @@ def converse(
     assistant=None,
     live_reply=None,
     local_speech=False,
+    teach_message=False,
+    visual_lesson=None,
 ):
     message = message.strip()
     if not message or len(message) > 4000 or "\x00" in message:
         raise ValueError("Invalid message")
+    if teach_message and (lesson or previous is not None or assistant or local_speech):
+        raise ValueError("A teaching action must carry one source only")
+    if visual_lesson is not None and (not teach_message or live_reply is None):
+        raise ValueError("Visual Live teaching requires an explicit teaching turn")
     channel = "voice" if live_reply is not None else "chat"
     if local_speech:
         if lesson or previous is not None or assistant or live_reply is not None:
@@ -513,7 +525,7 @@ def converse(
         channel = "local_voice"
     digest = hashlib.sha256(
         json.dumps(
-            [channel, message, lesson, previous, live_reply, bool(assistant)]
+            [channel, message, lesson, previous, live_reply, bool(assistant)] + ([True, visual_lesson] if teach_message else [])
         ).encode()
     ).hexdigest()
     with database(workspace) as db:
@@ -534,6 +546,13 @@ def converse(
                 metadata={"session_turn": key},
             )
             reply = live_reply.strip()
+            if teach_message:
+                learn_once(db, user_message=message, literal_excerpt=message, channel="live", teaching_intent=True)
+                if visual_lesson:
+                    teach_visual_in_transaction(db, *visual_lesson, keep_note=False)
+        elif teach_message:
+            learn_once(db, user_message=message, literal_excerpt=message, channel="text", teaching_intent=True)
+            reply = f"J’ai retenu ce que tu m’as appris : « {message} »."
         elif lesson:
             word, meaning = normalize_word(lesson[0]), lesson[1].strip()
             if not meaning or "\x00" in meaning:
@@ -592,5 +611,11 @@ def converse(
                     if proposed is not None:
                         reply, learned = proposed
                         return _store(db, key, digest, message, reply, channel, learned)
-                reply = _local_reply(message, ctx)
-        return _store(db, key, digest, message, reply, channel, bool(lesson))
+                matches = []
+                if any(cue in message.casefold() for cue in ("souviens", "rappelle", "appris", "enseigné", "ai dit")):
+                    matches = recall_taught(db, message)
+                if matches:
+                    reply = "Tu m’as appris : " + " ; ".join(f"« {item['content']} »" for item in matches[:2])
+                else:
+                    reply = _local_reply(message, ctx)
+        return _store(db, key, digest, message, reply, channel, bool(lesson or teach_message))

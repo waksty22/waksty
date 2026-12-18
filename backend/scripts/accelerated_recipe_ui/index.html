@@ -28,6 +28,7 @@
 <div id="assist-box" hidden><label><input id="assistance" type="checkbox"> Pour ce message, partager avec Gemini les acquis et huit messages récents (crédits).</label></div>
 <div class="composer"><textarea aria-label="Ton message" rows="2" id="message" maxlength="1000" placeholder="Écris à Chappie…"></textarea>
 <button id="submit" class="primary" type="submit">Envoyer</button></div>
+<p><button id="teach-message" type="button">Retenir ce message</button></p>
 <div class="features">
 <button type="button" data-open="teaching">M’apprendre</button>
 <button type="button" data-open="vision">Caméra</button>
@@ -76,6 +77,7 @@
 <p><button id="start-stream" class="primary">Parler à Chappie</button>
 <button id="stop-stream" disabled>Arrêter</button></p>
 <button id="share-photo" disabled>Joindre une photo au prochain tour Gemini</button>
+<p><label><input id="stream-teach" type="checkbox"> Retenir ce que je vais dire au prochain échange.</label></p>
 <p id="stream-status" role="status"></p>
 <details><summary>Durées du dernier tour</summary><small id="timings">En attente d’un échange.</small></details>
 </div>

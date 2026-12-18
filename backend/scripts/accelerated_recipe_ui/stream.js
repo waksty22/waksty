@@ -18,6 +18,7 @@ function finish(message) {
   active.socket?.close();
   closeMedia(active);
   consent.checked = start.disabled = false;
+  field("stream-teach").checked = false;
   stop.disabled = share.disabled = true;
   status.textContent = message;
 }
@@ -149,7 +150,9 @@ start.onclick = async () => {
         }
         active.began = now;
         share.disabled = true;
-        ws.send(photo?"start-with-photo":"start");
+        const taught = field("stream-teach").checked;
+        field("stream-teach").checked = false;
+        ws.send(taught ? (photo ? "teach-with-photo" : "teach") : (photo ? "start-with-photo" : "start"));
         if (photo) ws.send(photo);
         photo = null;
         for (const chunk of preroll) { ws.send(chunk); size += chunk.byteLength; }

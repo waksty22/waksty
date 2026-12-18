@@ -54,7 +54,7 @@ def connect_gemini(key, model):
     return connect
 
 
-async def capture(ws, session, image):
+async def capture(ws, session, image, control=None):
     from google.genai import types
 
     await session.send_realtime_input(activity_start=types.ActivityStart())
@@ -67,6 +67,8 @@ async def capture(ws, session, image):
         event = await ws.receive()
         if event["type"] == "websocket.disconnect":
             raise WebSocketDisconnect()
+        if control and await control(event.get("text")):
+            continue
         if event.get("text") == "end" and count >= 3200:
             await session.send_realtime_input(activity_end=types.ActivityEnd())
             return
@@ -111,9 +113,17 @@ async def answer(ws, session, metrics):
     raise ValueError("Incomplete turn")
 
 
-async def interruptible_answer(ws, session, metrics):
+async def interruptible_answer(ws, session, metrics, control=None):
     response = asyncio.create_task(answer(ws, session, metrics))
-    cancelled = asyncio.create_task(ws.receive())
+    async def wait_for_stop():
+        while True:
+            event = await ws.receive()
+            if event["type"] == "websocket.disconnect" or not control:
+                return
+            if not await control(event.get("text")):
+                return
+
+    cancelled = asyncio.create_task(wait_for_stop())
     try:
         done, _ = await asyncio.wait(
             (response, cancelled), return_when=asyncio.FIRST_COMPLETED
@@ -127,17 +137,66 @@ async def interruptible_answer(ws, session, metrics):
         await asyncio.gather(response, cancelled, return_exceptions=True)
 
 
-async def bridge(ws, workspace, connect, remaining, spend):
-    # Reconnect only when an external lesson, image or written turn changes
-    # context. Consecutive spoken turns normally keep the same provider socket.
+def _available(remaining):
+    count = remaining()
+    return count is None or count > 0
+
+
+async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=False):
+    from google.genai import types
+
     session = previous = None
+    eyes_on = False
+    last_frame_at = 0.0
+    latest_anchor = None
+    camera_active_at_turn = False
     async with AsyncExitStack() as stack:
-        while remaining():
+        async def open_session(memory):
+            nonlocal session, previous
+            await stack.aclose()
+            session = await stack.enter_async_context(connect(memory))
+            previous = memory
+
+        async def control(signal):
+            nonlocal eyes_on, latest_anchor, previous, last_frame_at, camera_active_at_turn
+            if not continuous_eyes:
+                return False
+            if signal == "eyes-off":
+                eyes_on = camera_active_at_turn = False
+                latest_anchor = previous = None
+                return True
+            if signal != "eyes":
+                return False
+            # The live camera and its small local descriptor are from the same
+            # frame. Neither raw payload is retained in the workspace.
+            photo = await asyncio.wait_for(ws.receive_bytes(), 3)
+            anchor = await asyncio.wait_for(ws.receive_bytes(), 3)
+            if (not photo.startswith(b"\xff\xd8") or not photo.endswith(b"\xff\xd9")
+                    or len(photo) > 150000 or not 2 <= len(anchor) <= 2 + 96 * 96 * 4):
+                raise ValueError("Invalid live frame")
+            now = perf_counter()
+            if now - last_frame_at < 0.85:
+                return True
+            last_frame_at = now
+            eyes_on = True
+            latest_anchor = anchor
+            if session is None:
+                async with asyncio.timeout(12):
+                    await open_session(provider_context(await asyncio.to_thread(context, workspace)))
+            await session.send_realtime_input(video=types.Blob(data=photo, mime_type="image/jpeg"))
+            return True
+
+        while _available(remaining):
             await ws.send_json({"type": "ready", "remaining": remaining()})
-            start = await asyncio.wait_for(ws.receive_text(), 30)
+            while True:
+                start = await asyncio.wait_for(ws.receive_text(), 300 if remaining() is None else 30)
+                if not await control(start):
+                    break
             if start not in ("start", "start-with-photo", "teach", "teach-with-photo"):
                 raise ValueError("Expected speech")
             teaching = start in ("teach", "teach-with-photo")
+            camera_active_at_turn = eyes_on
+            anchor_at_start = latest_anchor
             async with asyncio.timeout(18):
                 image = None
                 outline = None
@@ -156,7 +215,7 @@ async def bridge(ws, workspace, connect, remaining, spend):
                         try:
                             outline = silhouette(frame[2:], frame[0], frame[1])
                         except UnusableSilhouette:
-                            pass  # The words can still be retained, never a guessed contour.
+                            pass
                 started = perf_counter()
                 memory = provider_context(await asyncio.to_thread(context, workspace))
                 metrics = {
@@ -164,20 +223,30 @@ async def bridge(ws, workspace, connect, remaining, spend):
                     "connect_ms": 0,
                 }
                 spend()
-                if session is None or previous != memory:
+                # With live eyes on, retain the provider socket carrying the
+                # current image stream. Closing the camera clears this context
+                # before the next audio-only turn.
+                if session is None or (not eyes_on and previous != memory):
                     started = perf_counter()
-                    await stack.aclose()
-                    session = await stack.enter_async_context(connect(memory))
+                    await open_session(memory)
                     metrics["connect_ms"] = round((perf_counter() - started) * 1000, 1)
-                await capture(ws, session, image)
+                await capture(ws, session, image, control)
             async with asyncio.timeout(18):
-                user, reply = await interruptible_answer(ws, session, metrics)
+                user, reply = await interruptible_answer(ws, session, metrics, control)
             saved = bool(user and reply)
             visual_lesson = None
             if saved:
-                label = spoken_object_label(user) if outline else None
-                if label:
+                label = spoken_object_label(user) if (outline or camera_active_at_turn) else None
+                if label and not outline and anchor_at_start:
+                    try:
+                        outline = silhouette(anchor_at_start[2:], anchor_at_start[0], anchor_at_start[1])
+                    except UnusableSilhouette:
+                        pass
+                if label and outline:
                     visual_lesson = (label, outline)
+                # With the camera on, an explicit naming statement itself is
+                # the user's teaching act. Ordinary chat is not an acquisition.
+                teaching = teaching or bool(label) or user.casefold().startswith(("retiens que ", "garde en mémoire que "))
                 started = perf_counter()
                 await asyncio.to_thread(
                     converse, workspace, secrets.token_hex(16), user, live_reply=reply,
@@ -191,7 +260,7 @@ async def bridge(ws, workspace, connect, remaining, spend):
                         {"role": "assistant", "content": reply[:500]},
                     ]
                 )[-8:]
-            previous = memory if saved else None
+            previous = memory if saved and (eyes_on or anchor_at_start is None) else None
             await ws.send_json(
                 {
                     "type": "complete",
@@ -232,12 +301,12 @@ def register_stream(app, workspace, token, connect, lock, remaining, spend):
                 or not isinstance(auth.get("token"), str)
                 or not secrets.compare_digest(auth["token"].encode(), token.encode())
                 or lock.locked()
-                or not remaining()
+                or not _available(remaining)
             ):
                 await ws.close(code=1008)
                 return
-            async with lock, asyncio.timeout(150):
-                await bridge(ws, workspace, connect, remaining, spend)
+            async with lock, asyncio.timeout(None if remaining() is None else 150):
+                await bridge(ws, workspace, connect, remaining, spend, continuous_eyes=(auth.get("continuous_eyes") is True))
             await ws.close()
         except WebSocketDisconnect:
             return

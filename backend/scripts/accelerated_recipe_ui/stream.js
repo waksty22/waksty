@@ -36,9 +36,19 @@ share.onclick = () => {
   canvas.width = Math.round(camera.videoWidth*scale);
   canvas.height = Math.round(camera.videoHeight*scale);
   canvas.getContext("2d").drawImage(camera,0,0,canvas.width,canvas.height);
+  const thumbnail = document.createElement("canvas");
+  const shrink = Math.min(1,96/Math.max(canvas.width,canvas.height));
+  thumbnail.width = Math.max(8,Math.round(canvas.width*shrink));
+  thumbnail.height = Math.max(8,Math.round(canvas.height*shrink));
+  const small = thumbnail.getContext("2d");
+  small.drawImage(canvas,0,0,thumbnail.width,thumbnail.height);
+  const bytes = small.getImageData(0,0,thumbnail.width,thumbnail.height).data;
+  const anchor = new Uint8Array(bytes.length + 2);
+  anchor.set([thumbnail.width,thumbnail.height]);
+  anchor.set(bytes,2);
   canvas.toBlob(blob => {
     if (active !== current || generation !== version) return;
-    photo = blob && blob.size <= 150000 ? blob : null;
+    photo = blob && blob.size <= 150000 ? {blob, anchor} : null;
     status.textContent = photo ? "Photo prête pour ta prochaine phrase." : "Photo indisponible.";
   }, "image/jpeg", 0.75);
 };
@@ -123,7 +133,7 @@ start.onclick = async () => {
           "stockage " + (m.storage_ms ?? "—"),
           "fin de parole à la lecture programmée " + active.first
         ].join(" · ") + " (ms). Ces durées se chevauchent. Sortie audible à vérifier.";
-        field("result").textContent = msg.learned ? "Enseignement retenu dans la mémoire de test." : msg.saved ? "" : "Transcription incomplète. Échange non enregistré.";
+        field("result").textContent = msg.visual_learned ? "Nom et contour retenus ensemble." : msg.learned ? "Tes mots sont retenus. Aucun contour ajouté." : msg.saved ? "" : "Transcription incomplète. Échange non enregistré.";
         loadHistory().catch(()=>field("result").textContent="Historique indisponible.");
       }
     };
@@ -153,7 +163,10 @@ start.onclick = async () => {
         const taught = field("stream-teach").checked;
         field("stream-teach").checked = false;
         ws.send(taught ? (photo ? "teach-with-photo" : "teach") : (photo ? "start-with-photo" : "start"));
-        if (photo) ws.send(photo);
+        if (photo) {
+          ws.send(photo.blob);
+          if (taught) ws.send(photo.anchor);
+        }
         photo = null;
         for (const chunk of preroll) { ws.send(chunk); size += chunk.byteLength; }
         preroll = [];

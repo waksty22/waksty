@@ -175,7 +175,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                     or len(photo) > 150000 or not 2 <= len(anchor) <= 2 + 96 * 96 * 4):
                 raise ValueError("Invalid live frame")
             now = perf_counter()
-            if now - last_frame_at < 0.85:
+            if now - last_frame_at < 1.0:
                 return True
             last_frame_at = now
             eyes_on = True

@@ -686,7 +686,7 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
             "chat" if written_visual else "voice",
         )
     label_source = re.sub(r"^ce que tu vois[\s,:]+", "", message, flags=re.IGNORECASE)
-    label = spoken_object_label(label_source) if camera_active else None
+    label = (spoken_object_label(message) or spoken_object_label(label_source)) if camera_active else None
     relation = associations.interpret(message) if not label else None
     explicit = teaching or bool(label) or bool(relation) or message.casefold().startswith(
         ("retiens que ", "garde en mémoire que ")

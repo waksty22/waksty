@@ -47,7 +47,10 @@ def connect_gemini(key, model):
                     "type": "OBJECT",
                     "properties": {"vision": {"type": "BOOLEAN", "description": (
                         "La question porte sur l'image actuellement montrée ou sur la capacité de voir. "
-                        "Ne propose aucun nom d'objet." )}},
+                        "Ne propose aucun nom d'objet." )},
+                    "reformulation": {"type": "STRING", "description": (
+                        "Reformulation fidèle de la demande entendue, sans réponse, sans fait ajouté, "
+                        "sans nom déduit de la caméra. Conserve les mots enseignés exactement.")}},
                     "required": ["vision"],
                 },
             }]}],
@@ -166,11 +169,14 @@ async def brain_directed_answer(ws, session, metrics, decide):
             call = calls[0]
             args = call.args or {}
             if (not call.id or call.name != "reponse_de_chappie"
-                    or set(args) != {"vision"} or type(args["vision"]) is not bool):
+                    or not {"vision"} <= set(args) <= {"vision", "reformulation"}
+                    or type(args["vision"]) is not bool
+                    or ("reformulation" in args and (not isinstance(args["reformulation"], str)
+                        or len(args["reformulation"]) > 4000))):
                 raise ValueError("Unexpected brain arguments")
             called = True
             if heard.strip():
-                receipt = await decide(heard.strip(), args["vision"])
+                receipt = await decide(heard.strip(), args["vision"], args["reformulation"]) if args.get("reformulation") else await decide(heard.strip(), args["vision"])
             await session.send_tool_response(function_responses=types.FunctionResponse(
                 id=call.id, name=call.name,
                 response={"texte": receipt["reply"] if receipt else ""},
@@ -320,12 +326,13 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                     metrics["connect_ms"] = round((perf_counter() - started) * 1000, 1)
                 await capture(ws, session, image, control)
             if brain_directed:
-                async def decide(heard, visual_question):
+                async def decide(heard, visual_question, reformulation=None):
                     started = perf_counter()
                     usable_frame = (frame or anchor_at_start) if (image or camera_active_at_turn) else None
                     result = await asyncio.to_thread(
                         decide_live, workspace, secrets.token_hex(16), heard, visual_question,
                         usable_frame, bool(image) or camera_active_at_turn, teaching,
+                        reformulation=reformulation,
                     )
                     metrics["storage_ms"] = round((perf_counter() - started) * 1000, 1)
                     return result

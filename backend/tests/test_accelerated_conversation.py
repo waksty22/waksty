@@ -347,7 +347,7 @@ def test_real_sdk_wire_contract_offline(env, monkeypatch):
         next(iter(frame.get("realtimeInput", frame.get("realtime_input"))))
         for frame in sent[1:5]
     ] == ["activityStart", "video", "audio", "activityEnd"]
-    assert setup["tools"]
+    assert setup["tools"][0]["functionDeclarations"][0]["behavior"] == "BLOCKING"
     tool_response = sent[5].get("toolResponse", sent[5].get("tool_response"))
     responses = tool_response.get("functionResponses", tool_response.get("function_responses"))
     assert responses[0]["response"]["texte"].startswith("Salut")

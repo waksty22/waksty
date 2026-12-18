@@ -650,11 +650,16 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     """Decide from Chappie's own memory; the provider never supplies a reply or a label."""
     message = message.strip()
     outline = None
-    if frame and camera_active:
-        try:
-            outline = silhouette(frame[2:], frame[0], frame[1])
-        except UnusableSilhouette:
-            pass
+    frame_status = "inactive"
+    if camera_active:
+        frame_status = "missing" if frame is None else "unusable"
+        if frame is not None and len(frame) >= 2:
+            try:
+                outline = silhouette(frame[2:], frame[0], frame[1])
+            except UnusableSilhouette:
+                pass
+            else:
+                frame_status = "usable"
     label = spoken_object_label(message) if camera_active else None
     relation = associations.interpret(message) if not label else None
     explicit = teaching or bool(label) or bool(relation) or message.casefold().startswith(
@@ -664,16 +669,22 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
 
     if relation:
         reply = associations.acknowledgement(relation)
+    elif label:
+        if visual_lesson:
+            reply = f"J’ai retenu que ça s’appelle {label}."
+        elif frame_status == "missing":
+            reply = "Je n’ai pas d’image récente. Montre-moi l’objet et redis son nom. Je ne l’ai pas appris."
+        else:
+            reply = "Je ne distingue pas la forme. Montre-moi un seul objet sur un fond uni et redis son nom. Je ne l’ai pas appris."
     elif explicit:
-        reply = (
-            f"J’ai retenu que ça s’appelle {label}." if visual_lesson else
-            "J’ai retenu tes mots, mais pas la forme." if label else "J’ai retenu ce que tu m’as dit."
-        )
+        reply = "J’ai retenu ce que tu m’as dit."
     elif visual_question:
         if not camera_active:
             reply = "Je ne vois rien pour l’instant."
-        elif not outline:
-            reply = "Je reçois l’image, mais je ne sais pas ce que c’est."
+        elif frame_status == "missing":
+            reply = "Je n’ai pas d’image récente. Montre-moi l’objet face à la caméra."
+        elif frame_status == "unusable":
+            reply = "Je reçois l’image, mais je ne distingue pas la forme. Montre-moi un seul objet sur un fond uni."
         else:
             match = recall_visual(workspace, outline)
             candidate = match.get("candidate")
@@ -696,6 +707,8 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                 if facts else _local_reply(message, ctx)
             )
     stored = converse(
-        workspace, key, message, live_reply=reply, teach_message=explicit, visual_lesson=visual_lesson
+        workspace, key, message, live_reply=reply,
+        teach_message=explicit and (not label or visual_lesson is not None),
+        visual_lesson=visual_lesson
     )
     return {**stored, "visual_learned": visual_lesson is not None}

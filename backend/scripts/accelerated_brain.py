@@ -221,6 +221,7 @@ def _name_claim(message):
         r"^(?:garde en m[ée]moire|retiens|souviens-toi)\s+que\s+",
         "", phrase.rstrip(" .!"), count=1, flags=re.IGNORECASE,
     )
+    phrase = phrase.rstrip(" .!")
     # A self-introduction proposes a display name only. The reported relationship
     # is not stored here and cannot grant ownership or any permission.
     intro = re.fullmatch(

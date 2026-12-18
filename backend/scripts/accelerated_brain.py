@@ -7,7 +7,9 @@ import sqlite3
 from contextlib import closing, contextmanager
 
 from accelerated_teaching_memory import initialize_teaching_memory, learn_once, recall_taught, recent_taught
-from accelerated_visual_recipe import teach_visual_in_transaction
+from accelerated_visual_recipe import (
+    UnusableSilhouette, recall_visual, silhouette, spoken_object_label, teach_visual_in_transaction,
+)
 from accelerated_confirmed_teaching import teach_in_transaction
 from accelerated_recipe_environment import build_environment
 
@@ -619,3 +621,53 @@ def converse(
                 else:
                     reply = _local_reply(message, ctx)
         return _store(db, key, digest, message, reply, channel, bool(lesson or teach_message))
+
+def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False):
+    """Decide from Chappie's own memory; the provider never supplies a reply or a label."""
+    message = message.strip()
+    outline = None
+    if frame and camera_active:
+        try:
+            outline = silhouette(frame[2:], frame[0], frame[1])
+        except UnusableSilhouette:
+            pass
+    label = spoken_object_label(message) if camera_active else None
+    explicit = teaching or bool(label) or message.casefold().startswith(
+        ("retiens que ", "garde en mémoire que ")
+    )
+    visual_lesson = (label, outline) if label and outline else None
+
+    if explicit:
+        reply = (
+            f"J’ai retenu que ça s’appelle {label}." if visual_lesson else
+            "J’ai retenu tes mots, mais pas la forme." if label else "J’ai retenu ce que tu m’as dit."
+        )
+    elif visual_question:
+        if not camera_active:
+            reply = "Je ne vois rien pour l’instant."
+        elif not outline:
+            reply = "Je reçois l’image, mais je ne sais pas ce que c’est."
+        else:
+            match = recall_visual(workspace, outline)
+            candidate = match.get("candidate")
+            reply = (
+                f"Ça ressemble à ce que tu m’as appris à appeler {candidate}." if candidate else
+                "Je vois, mais j’hésite entre plusieurs choses que tu m’as apprises." if match["conflict"] else
+                "Je vois quelque chose, mais je ne sais pas comment ça s’appelle."
+            )
+    else:
+        with database(workspace) as db:
+            db.execute("BEGIN")
+            ctx = _context(db, message)
+            identity = _identity_reply(db, key, message, can_teach=False)
+            facts = recall_taught(db, message) if any(
+                word in message.casefold() for word in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
+            ) else []
+            reply = identity[0] if identity else (
+                "Tu m’as appris : " + " ; ".join(item["content"] for item in facts[:2])
+                if facts else _local_reply(message, ctx)
+            )
+    stored = converse(
+        workspace, key, message, live_reply=reply, teach_message=explicit, visual_lesson=visual_lesson
+    )
+    return {**stored, "visual_learned": visual_lesson is not None}

@@ -288,9 +288,12 @@ def test_real_sdk_wire_contract_offline(env, monkeypatch):
         [
             {"setupComplete": {"sessionId": "synthetic"}},
             {"serverContent": {"inputTranscription": {"text": "Bonjour"}}},
+            {"toolCall": {"functionCalls": [
+                {"id": "fic", "name": "reponse_de_chappie", "args": {"vision": False}}
+            ]}},
             {
                 "serverContent": {
-                    "outputTranscription": {"text": "Salut"},
+                    "outputTranscription": {"text": "Salut ! Tu veux me raconter quelque chose ou me montrer un objet ?"},
                     "modelTurn": {
                         "parts": [
                             {
@@ -332,7 +335,8 @@ def test_real_sdk_wire_contract_offline(env, monkeypatch):
         ws.send_bytes(bytes(6400))
         ws.send_text("end")
         assert ws.receive_bytes() == bytes(4)
-        assert ws.receive_json()["saved"]
+        complete = ws.receive_json()
+        assert complete["saved"] and complete["spoken"]
     setup = sent[0]["setup"]
     realtime = setup["realtimeInputConfig"]
     assert realtime.get(
@@ -341,8 +345,10 @@ def test_real_sdk_wire_contract_offline(env, monkeypatch):
     assert "inputAudioTranscription" in setup and "outputAudioTranscription" in setup
     assert [
         next(iter(frame.get("realtimeInput", frame.get("realtime_input"))))
-        for frame in sent[1:]
+        for frame in sent[1:5]
     ] == ["activityStart", "video", "audio", "activityEnd"]
+    assert setup["tools"]
+    assert sent[5]["toolResponse"]["functionResponses"][0]["response"]["texte"].startswith("Salut")
 
 
 def test_hosted_guards_and_capabilities(tmp_path):

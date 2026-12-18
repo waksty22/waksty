@@ -149,3 +149,21 @@ Le mode USB est facultatif. Il utilise la base de recette du PC et fonctionne sa
 Le test de routage simule ADB. Le parcours du navigateur remplace les voix et la dictée par des événements synthétiques. Seul un essai sur appareils réels valide les permissions, le micro, les haut-parleurs et le câble.
 
 Sur Render, le contrôle GET `/healthz` renvoie le statut 204 et l’en-tête `X-Recipe-Commit` lorsque le service fournit un SHA valide dans `RENDER_GIT_COMMIT`. Comparer la valeur au SHA de fusion de la branche de recette et au tableau Render avant d’attribuer un résultat au code livré.
+
+
+### Gemini Live : voix du cerveau de recette
+
+En conversation, Gemini transcrit ce que dit le testeur et demande au cerveau
+de recette la phrase à dire. Pour la vision, ce dernier n'autorise qu'une
+correspondance de contour enseignée dans cet espace ; l'image seule n'est pas
+une leçon. Si Gemini parle avant d'avoir reçu le texte ou si sa transcription
+de sortie diffère du texte validé, le serveur ne joue pas cet audio. La réponse
+du cerveau reste dans le chat lorsqu'elle a pu être calculée. L'audio est
+donc vérifié par tour, pas diffusé au fil de sa génération.
+
+Critère réel : montrer un objet du quotidien non enseigné ; obtenir un aveu
+d'ignorance ; le nommer une fois ; le remontrer ; vérifier le nom appris et
+un autre objet qui doit rester inconnu. Noter la latence audible séparément.
+La reconnaissance reste une comparaison de contours, pas une identification
+générale sous tous les angles. Render utilise toujours une mémoire de recette
+isolée et temporaire ; aucun accès à la base Turso du Chappie naturel.

@@ -73,7 +73,7 @@ def test_voice_only_plays_brain_script(behavior):
             assert not sent
             yield event(said=said, pcm=audio, done=True)
 
-    async def decide(heard, visual):
+    async def decide(heard, visual, reformulation=None, *, preview=False):
         assert heard == "C’est quoi ?" and visual
         return {"reply": expected}
 
@@ -116,11 +116,11 @@ def test_split_input_transcript_cannot_teach_from_prefix(tmp_path, early, late, 
     initialize_workspace(workspace)
     sent, accepted = [], []
 
-    def event(heard, *, call=None, done=False):
+    def event(heard, *, call=None, done=False, audio=None, said=""):
         return NS(
-            data=None, tool_call=call, server_content=NS(
+            data=audio, tool_call=call, server_content=NS(
                 interrupted=False, turn_complete=done,
-                input_transcription=NS(text=heard), output_transcription=NS(text=""),
+                input_transcription=NS(text=heard), output_transcription=NS(text=said),
             ),
         )
 
@@ -129,18 +129,28 @@ def test_split_input_transcript_cannot_teach_from_prefix(tmp_path, early, late, 
             sent.append(data)
 
     class Session:
+        script = ""
+
         async def send_tool_response(self, *, function_responses):
-            pass
+            self.script = function_responses.response["texte"]
 
         async def receive(self):
             yield event(early, call=NS(function_calls=[
                 NS(id="t", name="reponse_de_chappie", args={"vision": False})
             ]))
+            # Gemini can already render the provisional text. A stale
+            # acknowledgement must never reach the browser's audio queue.
+            if self.script:
+                yield event("", audio=bytes(4800), said=self.script)
             yield event(late, done=True)
 
-    async def decide(heard, visual):
-        accepted.append(heard)
-        return decide_live(workspace, "late-camera-lesson", heard, visual, anchor(), True)
+    async def decide(heard, visual, reformulation=None, *, preview=False):
+        if not preview:
+            accepted.append(heard)
+        answer = decide_live(workspace, "late-camera-lesson", heard, visual, anchor(), True, live_preview=preview)
+        if preview:
+            assert not context(workspace)["personal_visual_labels"]
+        return answer
 
     result, spoken = asyncio.run(brain_directed_answer(Socket(), Session(), {}, decide))
     assert bool(result["visual_learned"]) == should_learn

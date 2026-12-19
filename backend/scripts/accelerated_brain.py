@@ -531,6 +531,7 @@ def converse(
     visual_lesson=None,
     written_visual=False,
     preview_digest=None,
+    live_preview=False,
 ):
     message = message.strip()
     if not message or len(message) > 4000 or "\x00" in message:
@@ -560,6 +561,13 @@ def converse(
         if live_reply is not None:
             if lesson or not live_reply.strip() or len(live_reply) > 4000:
                 raise ValueError("Incomplete turn")
+            if live_preview:
+                # Identity confirmation uses the existing decision logic, but
+                # even a proposed write is rolled back before returning.
+                identity = _identity_reply(db, key, message, can_teach=True) if live_identity else None
+                db.rollback()
+                return {"reply": identity[0] if identity is not None else live_reply.strip(),
+                        "personal_learning": False}
             if not written_visual:
                 record_observation(
                     db, OWNER, "audio", message, "gemini_live_transcription",
@@ -668,7 +676,7 @@ def _personal_meaning(db, message):
     return associations.recall_meaning(db, m[1].strip()) if m else None
 
 
-def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None):
+def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None, live_preview=False):
     """Decide from Chappie's own memory; the provider never supplies a reply or a label."""
     message = message.strip()
     outline = None
@@ -744,5 +752,6 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
         teach_message=explicit and (not label or visual_lesson is not None),
         visual_lesson=visual_lesson, written_visual=written_visual,
         preview_digest=hashlib.sha256(frame).hexdigest() if written_visual and frame else None,
+        live_preview=live_preview,
     )
-    return {**stored, "visual_learned": visual_lesson is not None}
+    return {**stored, "visual_learned": not live_preview and visual_lesson is not None}

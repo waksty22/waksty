@@ -182,6 +182,10 @@ async def brain_directed_answer(ws, session, metrics, decide):
                 response={"texte": receipt["reply"] if receipt else ""},
             ))
         if content and content.turn_complete:
+            # Recover a late user transcription once; never play unapproved audio.
+            if receipt is None and called and heard.strip():
+                receipt = await decide(heard.strip(), args["vision"])
+                compromised = True
             spoken = bool(
                 receipt and audio and not compromised and
                 _speech_tokens(said) == _speech_tokens(receipt["reply"])
@@ -194,7 +198,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
                     "provider_no_output_transcript" if not said.strip() else
                     "provider_words_differ"
                 )
-                _LOG.info("Chappie recipe voice not played: %s", reason)
+                _LOG.info("Chappie recipe voice not played: %s tool_called=%s input_chars=%d output_chars=%d audio_bytes=%d", reason, called, len(heard.strip()), len(said.strip()), len(audio))
             if spoken:
                 metrics["first_pcm_ms"] = round((perf_counter() - ended) * 1000, 1)
                 for pos in range(0, len(audio), 4800):
@@ -265,7 +269,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
             photo = await asyncio.wait_for(ws.receive_bytes(), 3)
             anchor = await asyncio.wait_for(ws.receive_bytes(), 3)
             if (not photo.startswith(b"\xff\xd8") or not photo.endswith(b"\xff\xd9")
-                    or len(photo) > 150000 or not 2 <= len(anchor) <= 2 + 96 * 96 * 4):
+                    or len(photo) > 150000 or not 2 <= len(anchor) <= 2 + 128 * 128 * 4):
                 raise ValueError("Invalid live frame")
             now = perf_counter()
             if now - last_frame_at < 1.0:
@@ -289,7 +293,6 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                 raise ValueError("Expected speech")
             teaching = start in ("teach", "teach-with-photo")
             camera_active_at_turn = eyes_on
-            anchor_at_start = latest_anchor if perf_counter() - last_frame_at <= 3 else None
             async with asyncio.timeout(18):
                 image = None
                 outline = None
@@ -304,7 +307,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                         raise ValueError("Invalid photo")
                     if teaching:
                         frame = await ws.receive_bytes()
-                        if not 2 <= len(frame) <= 2 + 96 * 96 * 4:
+                        if not 2 <= len(frame) <= 2 + 128 * 128 * 4:
                             raise ValueError("Invalid teaching frame")
                         try:
                             outline = silhouette(frame[2:], frame[0], frame[1])
@@ -325,10 +328,14 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                     await open_session(memory)
                     metrics["connect_ms"] = round((perf_counter() - started) * 1000, 1)
                 await capture(ws, session, image, control)
+            # Camera frames may arrive during speech. Pin the freshest accepted
+            # one now, never from a later provider/tool callback.
+            camera_active_at_turn = eyes_on
+            anchor_at_end = latest_anchor if eyes_on and perf_counter() - last_frame_at <= 3 else None
             if brain_directed:
                 async def decide(heard, visual_question, reformulation=None):
                     started = perf_counter()
-                    usable_frame = (frame or anchor_at_start) if (image or camera_active_at_turn) else None
+                    usable_frame = (frame or anchor_at_end) if (image or camera_active_at_turn) else None
                     result = await asyncio.to_thread(
                         decide_live, workspace, secrets.token_hex(16), heard, visual_question,
                         usable_frame, bool(image) or camera_active_at_turn, teaching,
@@ -352,9 +359,9 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
             visual_lesson = None
             if saved:
                 label = spoken_object_label(user) if (outline or camera_active_at_turn) else None
-                if label and not outline and anchor_at_start:
+                if label and not outline and camera_active_at_turn and anchor_at_end:
                     try:
-                        outline = silhouette(anchor_at_start[2:], anchor_at_start[0], anchor_at_start[1])
+                        outline = silhouette(anchor_at_end[2:], anchor_at_end[0], anchor_at_end[1])
                     except UnusableSilhouette:
                         pass
                 if label and outline:
@@ -375,7 +382,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                         {"role": "assistant", "content": reply[:500]},
                     ]
                 )[-8:]
-            previous = memory if saved and (eyes_on or anchor_at_start is None) else None
+            previous = memory if saved and (eyes_on or anchor_at_end is None) else None
             await ws.send_json(
                 {
                     "type": "complete",

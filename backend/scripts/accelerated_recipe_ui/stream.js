@@ -36,7 +36,7 @@ function sendEyes(active) {
   const bytes = Uint8Array.from(atob(canvas.toDataURL("image/jpeg",.7).split(",")[1]), c=>c.charCodeAt(0));
   if (bytes.length > 150000) return;
   const small = document.createElement("canvas");
-  const shrink = Math.min(1,96/Math.max(canvas.width,canvas.height));
+  const shrink = Math.min(1,128/Math.max(canvas.width,canvas.height));
   small.width = Math.max(8,Math.round(canvas.width*shrink));
   small.height = Math.max(8,Math.round(canvas.height*shrink));
   const ctx=small.getContext("2d");

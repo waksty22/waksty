@@ -105,3 +105,45 @@ def test_identity_learning_uses_same_brain_in_live_and_chat(tmp_path, offer, con
 
     assert name in converse(ws, "chat-recall", "Quel est mon prénom ?")["reply"]
     assert name in decide_live(ws, "voice-recall", "Comment je m’appelle ?", False, None, False)["reply"]
+
+
+@pytest.mark.parametrize("early,late,should_learn", [
+    ("", "Ça c’est un naviro.", True),
+    ("Ça c’est un naviro", " bleu.", False),
+])
+def test_split_input_transcript_cannot_teach_from_prefix(tmp_path, early, late, should_learn):
+    workspace = tmp_path / "recipe"
+    initialize_workspace(workspace)
+    sent, accepted = [], []
+
+    def event(heard, *, call=None, done=False):
+        return NS(
+            data=None, tool_call=call, server_content=NS(
+                interrupted=False, turn_complete=done,
+                input_transcription=NS(text=heard), output_transcription=NS(text=""),
+            ),
+        )
+
+    class Socket:
+        async def send_bytes(self, data):
+            sent.append(data)
+
+    class Session:
+        async def send_tool_response(self, *, function_responses):
+            pass
+
+        async def receive(self):
+            yield event(early, call=NS(function_calls=[
+                NS(id="t", name="reponse_de_chappie", args={"vision": False})
+            ]))
+            yield event(late, done=True)
+
+    async def decide(heard, visual):
+        accepted.append(heard)
+        return decide_live(workspace, "late-camera-lesson", heard, visual, anchor(), True)
+
+    result, spoken = asyncio.run(brain_directed_answer(Socket(), Session(), {}, decide))
+    assert bool(result["visual_learned"]) == should_learn
+    assert (context(workspace)["personal_visual_labels"] == ["naviro"]) == should_learn
+    assert accepted == [early + late]
+    assert not spoken and not sent

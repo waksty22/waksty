@@ -293,7 +293,6 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                 raise ValueError("Expected speech")
             teaching = start in ("teach", "teach-with-photo")
             camera_active_at_turn = eyes_on
-            anchor_at_start = latest_anchor if perf_counter() - last_frame_at <= 3 else None
             async with asyncio.timeout(18):
                 image = None
                 outline = None
@@ -329,10 +328,14 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                     await open_session(memory)
                     metrics["connect_ms"] = round((perf_counter() - started) * 1000, 1)
                 await capture(ws, session, image, control)
+            # Camera frames may arrive during speech. Pin the freshest accepted
+            # one now, never from a later provider/tool callback.
+            camera_active_at_turn = eyes_on
+            anchor_at_end = latest_anchor if eyes_on and perf_counter() - last_frame_at <= 3 else None
             if brain_directed:
                 async def decide(heard, visual_question, reformulation=None):
                     started = perf_counter()
-                    usable_frame = (frame or anchor_at_start) if (image or camera_active_at_turn) else None
+                    usable_frame = (frame or anchor_at_end) if (image or camera_active_at_turn) else None
                     result = await asyncio.to_thread(
                         decide_live, workspace, secrets.token_hex(16), heard, visual_question,
                         usable_frame, bool(image) or camera_active_at_turn, teaching,
@@ -356,9 +359,9 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
             visual_lesson = None
             if saved:
                 label = spoken_object_label(user) if (outline or camera_active_at_turn) else None
-                if label and not outline and anchor_at_start:
+                if label and not outline and camera_active_at_turn and anchor_at_end:
                     try:
-                        outline = silhouette(anchor_at_start[2:], anchor_at_start[0], anchor_at_start[1])
+                        outline = silhouette(anchor_at_end[2:], anchor_at_end[0], anchor_at_end[1])
                     except UnusableSilhouette:
                         pass
                 if label and outline:
@@ -379,7 +382,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                         {"role": "assistant", "content": reply[:500]},
                     ]
                 )[-8:]
-            previous = memory if saved and (eyes_on or anchor_at_start is None) else None
+            previous = memory if saved and (eyes_on or anchor_at_end is None) else None
             await ws.send_json(
                 {
                     "type": "complete",

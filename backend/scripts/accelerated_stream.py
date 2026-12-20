@@ -336,22 +336,23 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
             # one now, never from a later provider/tool callback.
             camera_active_at_turn = eyes_on
             anchor_at_end = latest_anchor if eyes_on and perf_counter() - last_frame_at <= 3 else None
+            turn_id = secrets.token_hex(16)
             if brain_directed:
                 async def decide(heard, visual_question, reformulation=None, *, preview=False):
                     started = perf_counter()
                     usable_frame = (frame or anchor_at_end) if (image or camera_active_at_turn) else None
                     result = await asyncio.to_thread(
-                        decide_live, workspace, secrets.token_hex(16), heard, visual_question,
+                        decide_live, workspace, turn_id, heard, visual_question,
                         usable_frame, bool(image) or camera_active_at_turn, teaching,
                         reformulation=reformulation, live_preview=preview,
                     )
-                    metrics["storage_ms"] = round((perf_counter() - started) * 1000, 1)
+                    metrics["preview_ms" if preview else "storage_ms"] = round((perf_counter() - started) * 1000, 1)
                     return result
 
                 async with asyncio.timeout(18):
                     receipt, spoken = await interruptible_answer(ws, session, metrics, control, decide=decide)
                 await ws.send_json({
-                    "type": "complete", "saved": receipt is not None, "spoken": spoken,
+                    "type": "complete", "turn_id": turn_id, "saved": receipt is not None, "spoken": spoken,
                     "learned": bool(receipt and receipt["personal_learning"]),
                     "visual_learned": bool(receipt and receipt["visual_learned"]),
                     "remaining": remaining(), "metrics": metrics,
@@ -375,7 +376,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                 teaching = teaching or bool(label) or user.casefold().startswith(("retiens que ", "garde en mémoire que "))
                 started = perf_counter()
                 await asyncio.to_thread(
-                    converse, workspace, secrets.token_hex(16), user, live_reply=reply,
+                    converse, workspace, turn_id, user, live_reply=reply,
                     teach_message=teaching, visual_lesson=visual_lesson
                 )
                 metrics["storage_ms"] = round((perf_counter() - started) * 1000, 1)
@@ -389,7 +390,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
             previous = memory if saved and (eyes_on or anchor_at_end is None) else None
             await ws.send_json(
                 {
-                    "type": "complete",
+                    "type": "complete", "turn_id": turn_id,
                     "saved": saved,
                     "learned": saved and teaching,
                     "visual_learned": visual_lesson is not None,

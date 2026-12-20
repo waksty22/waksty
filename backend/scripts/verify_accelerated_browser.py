@@ -120,6 +120,23 @@ def exercise(browser, url, token, mobile):
         page.reload()
         login()
         expect(history).to_contain_text("un trésor")
+        page.click("#validation summary")
+        expect(page.locator("#check")).to_be_visible()
+        page.select_option("#stage", "I")
+        page.select_option("#check", "I1")
+        page.select_option("#device", "Windows")
+        page.select_option("#outcome", "interface")
+        page.click("#record-check")
+        expect(page.locator("#attempts")).to_contain_text("Test humain échoué")
+        page.reload()
+        login()
+        page.click("#validation summary")
+        page.select_option("#stage", "I")
+        expect(page.locator("#attempts")).to_contain_text("Commande ou annonce inaccessible")
+        with page.expect_download() as downloaded:
+            page.click("#download-checks")
+        exported = downloaded.value.path().read_text(encoding="utf-8")
+        assert token not in exported and "un trésor" not in exported
     else:
         def say_by_text(message, expected):
             page.fill("#message", message)

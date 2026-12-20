@@ -1,5 +1,7 @@
 """Separate recipe API factory; no production server or provider imports."""
 import asyncio
+from time import perf_counter
+from accelerated_validation import register_validation
 import base64
 import binascii
 import secrets
@@ -36,7 +38,7 @@ class Turn(BaseModel):
     visual: StrictBool = False
     preview_frame: str | None = Field(default=None, max_length=87384)
 
-def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int | None = 1, stream=None, text_provider=None, text_limit=1, identity=False) -> FastAPI:
+def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int | None = 1, stream=None, text_provider=None, text_limit=1, identity=False, version=None, hosted=False) -> FastAPI:
     if ((live_turn_limit is None and (not stream or live_turn))
             or (live_turn_limit is not None and not 1 <= live_turn_limit <= 5)
             or not 1 <= text_limit <= 5):
@@ -72,7 +74,10 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
 
     @app.middleware("http")
     async def private_responses(request, call_next):
+        started = perf_counter()
         response = await call_next(request)
+        if request.url.path == "/recipe/chat":
+            response.headers["Server-Timing"] = f"chat;dur={(perf_counter()-started)*1000:.1f}"
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -105,6 +110,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
         if not secrets.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
             raise HTTPException(status_code=401, detail="Recipe authentication required")
 
+    register_validation(app, require_recipe_token, workspace, version=version, hosted=hosted,
+                        live=bool(stream), identity=identity)
     if identity:
         from accelerated_identity import register_identity
         register_identity(app, require_recipe_token)

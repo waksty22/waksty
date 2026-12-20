@@ -8,7 +8,7 @@
 <h1>Bonjour, je suis Chappie.</h1>
 <p>Raconte-moi ton monde. On peut discuter, apprendre un mot ou regarder un objet ensemble.</p>
 <label for="token">Clé de la recette mobile</label>
-<input id="token" type="password" autocomplete="current-password" required placeholder="Colle ta clé privée">
+<input id="token" type="password" autocomplete="current-password" required placeholder="Clé d’accès de la recette">
 <button class="primary">Ouvrir la conversation</button><p role="status" id="login-status"></p>
 <small>Espace de test partagé par les détenteurs de cette clé. Utilise des exemples fictifs. La recette hébergée repart à vide au redémarrage. Sur PC, les acquis restent dans le dossier de recette.</small>
 </form>
@@ -48,6 +48,26 @@
 <button type="button" data-open="memory">Mémoire</button>
 </div></details></form></section>
 <aside aria-label="Activités">
+<details id="validation"><summary>Centre de validation</summary>
+<p>Les essais humains restent distincts des tests automatiques de Chappie normal. Aucun transfert automatique.</p>
+<p id="validation-note" role="status"></p>
+<div id="validation-panel" hidden>
+<label>Étape<select id="stage"></select></label>
+<label>Objectif<select id="check"></select></label>
+<div id="protocol"></div>
+<form id="observation">
+<label>Appareil<select id="device" required><option value="">Choisir</option><option>Android</option><option>Windows</option><option>Autre</option></select></label>
+<label>Résultat observé<select id="outcome" required></select></label>
+<label>Délai mesuré en ms (facultatif)<input type="number" id="elapsed" min="0" max="3600000" step="1"></label>
+<label id="trace-option" hidden><input type="checkbox" id="attach-turn"> Joindre la référence de l’échange <span id="turn-code"></span></label>
+<button id="record-check" type="submit">Enregistrer mon essai</button>
+</form>
+<p id="validation-status" role="status"></p>
+<h2>Essais humains déclarés</h2>
+<div id="attempts"></div>
+<button type="button" id="download-checks">Exporter la checklist et les résultats</button>
+</div></details>
+
 <details><summary>Outils de test</summary>
 <details id="teaching"><summary>M’apprendre un mot</summary>
 <p>Une explication confirmée suffit. Pour rectifier un mot, ouvre Mémoire.</p>
@@ -108,7 +128,7 @@
 <button id="verify">Comparer</button>
 <button id="revoke">Révoquer et effacer</button>
 <p role="status" id="identity-status"></p></details>
-<p class="hint">Les réponses générées restent dans l’historique. Seul ton accord transforme une explication en acquis.</p>
+<p class="hint">Les réponses générées restent dans l’historique. Les enseignements explicites sont conservés. Une correction peut demander confirmation.</p>
 <details><summary>Durées du dernier tour</summary><small id="timings">En attente d’un échange.</small></details>
 </details>
 </aside>

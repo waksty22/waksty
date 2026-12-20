@@ -130,8 +130,10 @@ start.onclick = async () => {
         }, Math.max(0,1000*(active.end-ctx.currentTime)+100));
       } else if (msg.type === "complete") {
         last = msg.remaining === 0;
+        lastRecipeTurn = msg.saved ? msg.turn_id : null;
         const m = msg.metrics;
         field("timings").textContent = [
+          "Échange " + msg.turn_id, "décision provisoire " + (m.preview_ms ?? "—"),
           "Parole détectée " + active.duration, "contexte " + m.context_ms,
           "ouverture fournisseur " + m.connect_ms, "fin d’envoi au premier PCM " + m.first_pcm_ms,
           "stockage " + (m.storage_ms ?? "—"),

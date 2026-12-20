@@ -2,6 +2,7 @@
 const field = id => document.getElementById(id);
 const transcript = field("conversation");
 const auth = () => ({Authorization:"Bearer " + field("token").value.trim()});
+let lastRecipeTurn = null;
 let before = null, loading = 0, pending = null, previous = null;
 function proposedLesson(message) {
   return message.trim().match(/^(?:(?:le mot|un|une|le|la) )?([\p{L}\-’']+)\s*(?:,\s*|\s+)(?:désigne|signifie|veut dire|correspond à|c[’']est|est)\s+([^.!?;\n]{2,500})\.?$/iu);
@@ -184,6 +185,7 @@ async function sendTurn(teaching, teachMessage = false) {
   field("submit").disabled = field("teach").disabled = field("teach-message").disabled = true;
   result.textContent = "Chappie réfléchit…";
   try {
+    const started = performance.now();
     const response = await fetch("/recipe/chat", {
       method:"POST", credentials:"omit", cache:"no-store",
       headers:{"Content-Type":"application/json", ...auth()}, body:JSON.stringify(payload)
@@ -197,6 +199,11 @@ async function sendTurn(teaching, teachMessage = false) {
     const turn = await response.json();
     if (!turn.reply) throw new Error("Réponse vide");
     pending = null;
+    lastRecipeTurn = payload.request_id;
+    const duration = response.headers.get("Server-Timing")?.match(/chat;dur=([0-9.]+)/)?.[1];
+    field("timings").textContent = "Échange " + lastRecipeTurn + " · aller-retour " +
+      Math.round(performance.now()-started) + " ms · serveur " + (duration || "inconnu") +
+      " ms · image " + (payload.preview_frame ? "transmise" : "absente");
     writtenVisualContext = Boolean(visual);
     result.textContent = "";
     if (!teaching && field("message").value===original) field("message").value = "";
@@ -926,3 +933,130 @@ field("voice").addEventListener("toggle",()=>{
     resetLive();
   }
 });
+
+// Only structured observations and optional turn references enter the journal.
+(() => {
+  const panel = field("validation-panel"), note = field("validation-note");
+  const stage = field("stage"), check = field("check"), form = field("observation");
+  const outcome = field("outcome"), status = field("validation-status");
+  const area = field("validation"), submit = field("record-check");
+  let report, pendingAttempt, trace;
+  const labels = ["Architecture cognitive", "Mémoire", "Langage", "Communication",
+    "Perception", "Raisonnement", "Personnalité", "Autonomie", "Interface"];
+  labels.forEach((name,i) => stage.add(new Option(name, String.fromCharCode(65+i))));
+  function paragraph(parent, text) {
+    const row = document.createElement("p");
+    row.textContent = text;
+    parent.append(row);
+  }
+  function showAttempts() {
+    const list = field("attempts");
+    list.replaceChildren();
+    const rows = report.attempts.filter(a => a.objective === check.value);
+    if (!rows.length) paragraph(list,"Aucun essai enregistré pour cet objectif.");
+    for (const a of rows) {
+      paragraph(list,[a.recorded_at + " UTC", a.device, a.outcome === "observed" ?
+        "Test humain réussi" : "Test humain échoué", report.outcomes[a.outcome],
+        a.elapsed_ms === null ? "" : a.elapsed_ms + " ms", a.version || "Version inconnue",
+        a.turn && "Échange " + a.turn].filter(Boolean).join(" · "));
+    }
+  }
+  function protocol() {
+    const item = report.objectives.find(o => o.id === check.value);
+    const box = field("protocol");
+    box.replaceChildren();
+    paragraph(box,item.status + " · " + item.module);
+    paragraph(box,item.conditions);
+    paragraph(box,item.exercise);
+    paragraph(box,"Critère de Chappie normal — " + item.expected);
+    paragraph(box,"En cas d’échec — " + item.diagnostic);
+    const proof = document.createElement("details");
+    const title = document.createElement("summary");
+    title.textContent = "Preuves du registre normal";
+    proof.append(title);
+    paragraph(proof,[item.normal.state, item.normal.validated_commit, ...item.normal.tests].join(" · "));
+    box.append(proof);
+    form.hidden = item.scope !== "recette";
+    outcome.replaceChildren(new Option("Sélectionner un résultat",""));
+    for (const [key,label] of Object.entries(report.outcomes)) {
+      if (key !== "observed" || item.status !== "Bloqué") outcome.add(new Option(label,key));
+    }
+    field("elapsed").value = "";
+    field("attach-turn").checked = false;
+    trace = lastRecipeTurn;
+    field("trace-option").hidden = !trace;
+    field("turn-code").textContent = trace || "";
+    status.textContent = "";
+    showAttempts();
+  }
+  function selectStage() {
+    check.replaceChildren();
+    report.objectives.filter(o => o.id.startsWith(stage.value)).forEach(o => {
+      const row = report.attempts.find(a => a.objective === o.id && a.version && a.version === report.version);
+      const mark = row ? (row.outcome === "observed" ? "✓ " : "✗ ") : "";
+      check.add(new Option(mark + o.id + " · " + o.title, o.id));
+    });
+    protocol();
+  }
+  stage.onchange = selectStage;
+  check.onchange = protocol;
+  area.ontoggle = async () => {
+    if (!area.open || submit.disabled) return;
+    if (report) {
+      if (!field("attach-turn").checked) {
+        trace = lastRecipeTurn;
+        field("turn-code").textContent = trace || "";
+        field("trace-option").hidden = !trace;
+      }
+      return;
+    }
+    note.textContent = "Chargement…";
+    try {
+      const response = await fetch("/recipe/validation",{headers:auth(), credentials:"omit"});
+      if (!response.ok) throw Error();
+      report = await response.json();
+      note.textContent = (report.version || "Version non vérifiée") +
+        (report.hosted ? " · Serveur temporaire. Exporte tes essais avant un redémarrage." : " · Journal du dossier de recette.");
+      selectStage();
+      panel.hidden = false;
+    } catch {
+      report = null;
+      note.textContent = "Checklist indisponible. Referme puis rouvre le centre.";
+    }
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const data = {session:report.session, objective:check.value, device:field("device").value,
+      outcome:outcome.value, turn:field("attach-turn").checked ? trace : null,
+      elapsed_ms:field("elapsed").value === "" ? null : Number(field("elapsed").value)};
+    const key = JSON.stringify(data);
+    if (pendingAttempt?.key !== key) pendingAttempt = {key, id:crypto.randomUUID()};
+    stage.disabled = check.disabled = submit.disabled = true;
+    try {
+      const response = await fetch("/recipe/validation",{method:"POST", credentials:"omit",
+        headers:{...auth(),"Content-Type":"application/json"},
+        body:JSON.stringify({...data,attempt:pendingAttempt.id})});
+      if (!response.ok) throw Error();
+      const saved = await response.json();
+      report.attempts.unshift(saved);
+      pendingAttempt = null;
+      const selected = check.value;
+      selectStage();
+      check.value = selected;
+      protocol();
+      status.textContent = "Essai enregistré.";
+    } catch {
+      status.textContent = "Enregistrement non confirmé. Réessaie ou recharge après un redémarrage.";
+    } finally { stage.disabled = check.disabled = submit.disabled = false; }
+  };
+  field("download-checks").onclick = () => {
+    const {attempts,objectives,version,outcomes} = report;
+    const file = new Blob([JSON.stringify({version,objectives,outcomes,attempts},null,2)],{type:"application/json"});
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(file);
+    link.download = "chappie-essais.json";
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+  };
+})();

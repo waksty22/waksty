@@ -53,7 +53,8 @@ def create_hosted_recipe(env: Mapping[str, str], parent: Path):
     app = create_recipe_app(isolated, offline_assistant, live_turn=live_turn, live_turn_limit=live_limit,
                             stream=connect_gemini(key, model) if mode == "conversation" else None,
                             text_provider=hosted_assistant(key, text) if text else None,
-                            text_limit=text_limit, identity=env.get("CHAPPIE_RECIPE_ENABLE_IDENTITY") == "consented")
+                            text_limit=text_limit, version=env.get("RENDER_GIT_COMMIT"), hosted=True,
+                            identity=env.get("CHAPPIE_RECIPE_ENABLE_IDENTITY") == "consented")
 
     @app.get("/healthz")
     def health():

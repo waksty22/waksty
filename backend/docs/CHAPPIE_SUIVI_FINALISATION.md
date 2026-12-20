@@ -179,6 +179,12 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 - Archive `50fad5628a99a84a9f553d29204ac5ab17951b5b` du second lot, 102 tests Python ciblés et 42 JS réussis. Sur cinq sessions du même banc avec libSQL natif local, 823 appels à `execute` contre 921 sur #635. Ce compteur exclut les validations de transaction et ne mesure pas les paquets réseau. L’identité initialisée vide requiert 27 appels contre 35. Les cinq lectures du monde sont groupées avec leurs limites par source.
 - Chromium hors ligne, micro et WebSocket simulés, 1 440 et 390 px, deux lectures mesurées et un blocage exclu dans chaque format. Parcours clavier et brouillon vérifié sur quatre tailles. Trois processus SQLite, quatre messages source et deux sur la restauration indépendante. La [recette regroupée](RECETTE_AVANT_ROBOT.md) précise les essais humains. Aucun SHA Render attesté depuis cet environnement.
 
+### Reprise du 20 décembre 2026 — preuve de recherche sur Turso isolé
+
+- Journal de la [CI #636](https://github.com/waksty22/waksty/actions/runs/50083531407/job/154410361871), tête testée `7252af007c54c7a2f5e275f44fd03b594f55bef9`, fusion `be08f43aafbb70f06e5d81649d5fcace8e3e4c18`. Les étapes de garde et de comparaison sont réussies. Les deux lignes `RECALL_RESULT` confirment 2 048 épisodes, 20 recherches par terme, nettoyage vide et quatre appels execute au maximum.
+- SQLite : rare p50/p95 12,44/15,48 ms, fréquent 18,12/19,93 ms. Turso isolé : rare 839,05/976,98 ms, fréquent 844,49/956,02 ms. Les résultats attendus sont vérifiés par le banc. Il s’agit d’une preuve retrouvée, pas de nouveaux essais ni de mesures sur la production. Le rappel vocal après plusieurs jours reste ouvert.
+- Le critère historique de chronométrage est satisfait. B3 était déjà accepté automatiquement ; la checklist 42/50 ne change pas. Le référentiel historique gagne un critère, 75/84 (89,3 %). Aucune validation humaine ou de Gemini, aucun déploiement.
+
 <!-- début des tableaux générés -->
 ## Checklist de finalisation
 
@@ -203,7 +209,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 |---|---:|---:|---|---|
 | 1 Fluidité Live | 7/8 | 87,5 % | — | Chronométrer démarrage et première parole sur téléphone avec Gemini |
 | 2 Architecture centrale | 10/10 | 100,0 % | A4 Parcours sur service isolé, journal actif, 21 événements et deux sessions avec et sans trame. | — |
-| 3 Mémoire autobiographique | 11/13 | 84,6 % | — | Chronométrer les recherches rares et fréquentes sur Turso isolé · Confirmer un rappel vocal à plusieurs jours d’intervalle |
+| 3 Mémoire autobiographique | 12/13 | 92,3 % | B3 CI #636 : 20 recherches par terme sur 2 048 épisodes ; Turso isolé rare p50/p95 839,05/976,98 ms, fréquent 844,49/956,02 ms ; résultats vérifiés, 4 appels execute au maximum, nettoyage vide. [Journal](https://github.com/waksty22/waksty/actions/runs/50083531407/job/154410361871). | Confirmer un rappel vocal à plusieurs jours d’intervalle |
 | 4 Stockage | 6/6 | 100,0 % | B5 Alerte HTTPS de sauvegarde reçue sur serveur TLS local isolé (202). Redirection, erreur 503 et certificat non approuvé rejetés. Aucun canal de production activé. | — |
 | 5 Langage | 4/5 | 80,0 % | — | Vérifier la restitution d’un mot enseigné avec le fournisseur vocal |
 | 6 Perception | 5/6 | 83,3 % | — | Évaluer la synchronisation caméra et microphone réels |
@@ -213,7 +219,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | 10 Autonomie cognitive | 6/6 | 100,0 % | — | — |
 | 11 Interface | 5/7 | 71,4 % | — | Vérifier navigation clavier et lecteur d’écran · Tester les conversations sur Android et PC avec périphériques réels |
 | 12 Portabilité logicielle | 5/6 | 83,3 % | I5 Capteurs et actionneur sur simulateur, séquences, arrêt, rejet et réouverture. | Tester sur la machine cible sans matériel robotique |
-| **TOTAL** | **74/84** | **88,1 %** | **+5** | |
+| **TOTAL** | **75/84** | **89,3 %** | **+6** | |
 
 ## Décisions par objectif
 
@@ -226,7 +232,7 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 | A5 | Stabilité et reprise | auto | [cognitive_cycle_stage_failures.py](../tests/test_cognitive_cycle_stage_failures.py) · [cognitive_cycle_concurrency.py](../tests/test_cognitive_cycle_concurrency.py) · [cognitive_cycle_process_restart.py](../tests/test_cognitive_cycle_process_restart.py) · [cognitive_cycle_replay_and_terminal_state.py](../tests/test_cognitive_cycle_replay_and_terminal_state.py) | — |
 | B1 | Mémoire courte et longue | auto | [autobiographical_context_recall.py](../tests/test_autobiographical_context_recall.py) · [autobiographical_full_history_recall.py](../tests/test_autobiographical_full_history_recall.py) | — |
 | B2 | Enregistrer et consolider les expériences | auto | [conversation_save_atomicity.py](../tests/test_conversation_save_atomicity.py) · [conversation_summary_idempotency.py](../tests/test_conversation_summary_idempotency.py) · [outbox_summary_commit_recovery.py](../tests/test_outbox_summary_commit_recovery.py) | — |
-| B3 | Recherche pertinente | auto | [autobiographical_full_history_recall.py](../tests/test_autobiographical_full_history_recall.py) · [autobiographical_recall_integrity.py](../tests/test_autobiographical_recall_integrity.py) · [autobiographical_source_provenance.py](../tests/test_autobiographical_source_provenance.py) | — |
+| B3 | Recherche pertinente | auto | [autobiographical_full_history_recall.py](../tests/test_autobiographical_full_history_recall.py) · [autobiographical_recall_integrity.py](../tests/test_autobiographical_recall_integrity.py) · [autobiographical_source_provenance.py](../tests/test_autobiographical_source_provenance.py) · [recall_latency.py](../tests/test_recall_latency.py) · [verify_recall_latency.py](../scripts/verify_recall_latency.py) | — |
 | B4 | Mémoire commune des modalités | simulation | [cognitive_cycle_multimodal_service.py](../tests/test_cognitive_cycle_multimodal_service.py) · [chat_live_shared_learning_e2e.py](../tests/test_chat_live_shared_learning_e2e.py) · [simulated_sensory_ingestion.py](../tests/test_simulated_sensory_ingestion.py) | — |
 | B5 | Sauvegarde et restauration | auto | [daily_encrypted_backup_recovery.py](../tests/test_daily_encrypted_backup_recovery.py) · [logical_restore_atomic_failure.py](../tests/test_logical_restore_atomic_failure.py) · [chappie_schema_logical_backup_restore.py](../tests/test_chappie_schema_logical_backup_restore.py) · [backup_alert_delivery.py](../tests/test_backup_alert_delivery.py) · [memory_http_concurrency.py](../tests/test_memory_http_concurrency.py) · [backup_turso.py](../scripts/backup_turso.py) | — |
 | B6 | Repartir de zéro en sécurité | simulation | [new_life_isolation.py](../tests/test_new_life_isolation.py) · [v50_60_hardening.py](../tests/test_v50_60_hardening.py) · [server_storage_selection.py](../tests/test_server_storage_selection.py) | — |

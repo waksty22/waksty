@@ -167,18 +167,22 @@
       "evidence": [
         "backend/tests/test_autobiographical_full_history_recall.py",
         "backend/tests/test_autobiographical_recall_integrity.py",
-        "backend/tests/test_autobiographical_source_provenance.py"
+        "backend/tests/test_autobiographical_source_provenance.py",
+        "backend/tests/test_recall_latency.py",
+        "backend/scripts/verify_recall_latency.py"
       ],
       "tests": [
         "backend/tests/test_autobiographical_full_history_recall.py",
         "backend/tests/test_autobiographical_recall_integrity.py",
-        "backend/tests/test_autobiographical_source_provenance.py"
+        "backend/tests/test_autobiographical_source_provenance.py",
+        "backend/tests/test_recall_latency.py"
       ],
-      "validated_commit": "27c2e4db3c7c631f421c8094473f81153ef78494",
-      "pull_request": 604,
+      "validated_commit": "7252af007c54c7a2f5e275f44fd03b594f55bef9",
+      "pull_request": 636,
       "human_required": false,
       "dependencies": "",
-      "real_world_verified": false
+      "real_world_verified": false,
+      "scope": "CI #636 : 2 048 épisodes synthétiques et 20 recherches par terme sur chaque stockage, résultats et provenance vérifiés, au maximum 4 appels execute par recherche, nettoyage vide. SQLite : rare p50/p95 12,44/15,48 ms, fréquent 18,12/19,93 ms ; Turso isolé : rare 839,05/976,98 ms, fréquent 844,49/956,02 ms. Mesures sur la cible isolée, sans fournisseur vocal ni garantie de latence en production. https://github.com/waksty22/waksty/actions/runs/50083531407/job/154410361871"
     },
     {
       "id": "B4",
@@ -1108,10 +1112,14 @@
         "baseline": 11,
         "total": 13,
         "remaining": [
-          "Chronométrer les recherches rares et fréquentes sur Turso isolé",
           "Confirmer un rappel vocal à plusieurs jours d’intervalle"
         ],
-        "extra": []
+        "extra": [
+          {
+            "objective": "B3",
+            "result": "CI #636 : 20 recherches par terme sur 2 048 épisodes ; Turso isolé rare p50/p95 839,05/976,98 ms, fréquent 844,49/956,02 ms ; résultats vérifiés, 4 appels execute au maximum, nettoyage vide. [Journal](https://github.com/waksty22/waksty/actions/runs/50083531407/job/154410361871)."
+          }
+        ]
       },
       {
         "title": "4 Stockage",

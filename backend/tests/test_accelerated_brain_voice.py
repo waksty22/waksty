@@ -157,3 +157,38 @@ def test_split_input_transcript_cannot_teach_from_prefix(tmp_path, early, late, 
     assert (context(workspace)["personal_visual_labels"] == ["naviro"]) == should_learn
     assert accepted == [early + late]
     assert not spoken and not sent
+
+
+@pytest.mark.parametrize("finalized", [True, False])
+def test_explicit_unfinished_input_cannot_commit_or_speak(tmp_path, finalized):
+    from google.genai.types import Transcription
+
+    workspace = tmp_path / "recipe"
+    initialize_workspace(workspace)
+
+    class Session:
+        async def send_tool_response(self, *, function_responses):
+            self.reply = function_responses.response["texte"]
+
+        async def receive(self):
+            yield NS(data=None, tool_call=NS(function_calls=[
+                NS(id="t", name="reponse_de_chappie", args={"vision": True})
+            ]), server_content=NS(
+                interrupted=False, turn_complete=False, output_transcription=None,
+                input_transcription=Transcription(text="Ça, c’est un félinor.", finished=False)))
+            yield NS(data=bytes(240), tool_call=None, server_content=NS(
+                interrupted=False, turn_complete=True, output_transcription=NS(text=self.reply),
+                input_transcription=Transcription(finished=True) if finalized else None))
+
+    sent = []
+
+    async def send(data):
+        sent.append(data)
+
+    async def decide(heard, visual, reformulation=None, *, preview=False):
+        return decide_live(workspace, "turn", heard, visual, anchor(), True, live_preview=preview)
+
+    receipt, spoken = asyncio.run(brain_directed_answer(NS(send_bytes=send), Session(), {}, decide))
+    assert bool(receipt) == spoken == bool(sent) == finalized
+    assert len(history(workspace)) == (2 if finalized else 0)
+    assert context(workspace)["personal_visual_labels"] == (["félinor"] if finalized else [])

@@ -148,11 +148,17 @@ async def brain_directed_answer(ws, session, metrics, decide):
     called = False
     approved = None
     early_audio = False
+    input_pending = False
     async for msg in session.receive():
         content = msg.server_content
         if content:
             if content.interrupted:
                 raise ValueError("Interrupted")
+            # The SDK may omit finished entirely. Once it explicitly reports
+            # an unfinished segment, turn_complete alone cannot seal that lesson.
+            finished = getattr(content.input_transcription, "finished", None)
+            if finished is not None:
+                input_pending = not finished
             heard += getattr(content.input_transcription, "text", "") or ""
             said += getattr(content.output_transcription, "text", "") or ""
             if max(len(heard), len(said)) > 4000:
@@ -186,7 +192,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
             # Input transcripts and tool calls are delivered independently.
             # Only commit the transcript assembled for this response; the
             # earlier tool reply is provisional and never writes a lesson.
-            if called and heard.strip():
+            if called and heard.strip() and not input_pending:
                 receipt = await decide(heard.strip(), args["vision"], args.get("reformulation"))
             same_reply = bool(approved and receipt and approved["reply"] == receipt["reply"])
             spoken = bool(
@@ -195,6 +201,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
             )
             if not spoken:
                 reason = (
+                    "incomplete_input" if input_pending else
                     "no_brain_reply" if receipt is None else
                     "provider_spoke_before_script" if early_audio else
                     "late_input_or_changed_answer" if not same_reply else

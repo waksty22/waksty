@@ -65,9 +65,13 @@ def _similar(first, second):
         return False
     if max(first["aspect"], ratio) > 1.12 * min(first["aspect"], ratio):
         return False
-    union = sum(max(a, b) for a, b in zip(first["grid"], grid))
-    overlap = sum(min(a, b) for a, b in zip(first["grid"], grid))
-    return union > 0 and overlap / union >= 0.90
+    def matches(candidate):
+        union = sum(max(a, b) for a, b in zip(first["grid"], candidate))
+        overlap = sum(min(a, b) for a, b in zip(first["grid"], candidate))
+        return union > 0 and overlap / union >= 0.90
+    # A half-turn in the image plane preserves aspect ratio and object shape.
+    # Keep the same strict overlap threshold and existing ambiguity handling.
+    return matches(grid) or matches(grid[::-1])
 
 
 def recognize_shape(db, user_id, mask):

@@ -66,3 +66,14 @@ def test_reference_does_not_export_message(tmp_path):
                     outcome="wrong", device="Android", turn=key)
         assert client.post(URL, json=data).json()["turn"] == key
         assert "test-non-exportable" not in client.get(URL).text
+
+
+def test_external_protocol_requires_its_own_sha_and_no_recipe_evidence(tmp_path):
+    with opened(tmp_path/"external") as client:
+        info = client.get(URL).json()
+        data = dict(attempt=str(uuid4()), session=info["session"], objective="I6",
+                    outcome="wrong", device="Windows", external_version="c"*40)
+        assert client.post(URL, json={**data, "objective":"I1"}).status_code == 422
+        assert client.post(URL, json={**data, "turn":str(uuid4())}).status_code == 422
+        assert client.post(URL, json=data).json()["version"] == "c"*40
+        assert not any(o["transferable"] for o in client.get(URL).json()["objectives"])

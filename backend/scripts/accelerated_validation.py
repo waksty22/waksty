@@ -12,7 +12,7 @@ from accelerated_brain import database
 from accelerated_protocols import PROTOCOLS
 
 REGISTRY = Path(__file__).resolve().parents[1] / "docs" / "chappie_objectifs.json"
-IN_APP = set("A1 A2 B1 B3 B4 C2 C3 C5 C6 D1 D2 D3 D6 D7 E1 E2 E5 I1 I2".split())
+IN_APP = set("A1 A2 B1 B3 B4 C2 C3 C5 C6 D1 D2 D3 D6 D7 E1 E2 E5 F2 I1 I2".split())
 LIVE = set("A2 B4 D1 D2 D3 D6 D7".split())
 CAMERA = set("B4 C3 E1 E5".split())
 OUTCOMES = {
@@ -36,6 +36,7 @@ class Observation(BaseModel):
     objective: str = Field(pattern=r"^[A-I][1-7]$")
     device: Literal["Android", "Windows", "Autre"]
     outcome: str = Field(max_length=16)
+    external_version: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
     turn: UUID | None = None
     elapsed_ms: int | None = Field(default=None, ge=0, le=3600000, strict=True)
 
@@ -92,14 +93,17 @@ def register_validation(app, authenticate, workspace, *, version, hosted, live, 
         authenticate(authorization)
         if data.session != session:
             raise HTTPException(409, "Instance modifiée. Rouvrir la checklist.")
-        if data.objective not in IN_APP or data.outcome not in OUTCOMES:
+        if data.objective not in PROTOCOLS or data.outcome not in OUTCOMES:
             raise HTTPException(422, "Essai de recette ou observation invalide.")
+        external = data.objective not in IN_APP
+        if external != bool(data.external_version) or (external and data.turn):
+            raise HTTPException(422, "Les essais externes exigent leur propre version et aucune référence de recette.")
         if data.outcome == "observed" and (
             (data.objective in LIVE and not live) or (data.objective == "E2" and not identity)
         ):
             raise HTTPException(422, "Module désactivé.")
         values = (str(data.attempt), data.objective, data.device, data.outcome,
-                  str(data.turn) if data.turn else None, data.elapsed_ms, sha)
+                  str(data.turn) if data.turn else None, data.elapsed_ms, data.external_version or sha)
         with database(workspace) as db:
             journal(db)
             db.execute("BEGIN IMMEDIATE")

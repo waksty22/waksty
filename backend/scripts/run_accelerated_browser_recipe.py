@@ -86,6 +86,7 @@ def main():
             stream = connect_gemini(key, args.live_model)
         else:
             live = make_gemini_live_turn(key, args.live_model)
+    revision = Path(__file__).with_name("accelerated_revision.txt")
     app = create_recipe_app(
         env,
         offline_assistant,
@@ -93,6 +94,8 @@ def main():
         live_turn_limit=args.live_turns,
         stream=stream,
         identity=args.identity,
+        # Expanded by git archive. A loose checkout reports an unknown version.
+        version=revision.read_text(encoding="ascii").strip() if revision.is_file() else None,
     )
     from starlette.middleware.trustedhost import TrustedHostMiddleware
 

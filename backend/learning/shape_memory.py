@@ -63,18 +63,65 @@ def _similar(first, second):
             or not isinstance(grid, list) or len(grid) != 64
             or any(type(value) is not int or not 0 <= value <= 16 for value in grid)):
         return False
-    if max(first["aspect"], ratio) > 1.12 * min(first["aspect"], ratio):
-        return False
     def matches(candidate):
         union = sum(max(a, b) for a, b in zip(first["grid"], candidate))
         overlap = sum(min(a, b) for a, b in zip(first["grid"], candidate))
         return union > 0 and overlap / union >= 0.90
-    # A half-turn in the image plane preserves aspect ratio and object shape.
-    # Keep the same strict overlap threshold and existing ambiguity handling.
-    return matches(grid) or matches(grid[::-1])
+    if max(first["aspect"], ratio) <= 1.12 * min(first["aspect"], ratio):
+        if matches(grid) or matches(grid[::-1]):
+            return True
+    # A quarter turn also inverts the aspect ratio. Keep the same overlap gate.
+    if max(first["aspect"], 1/ratio) <= 1.12 * min(first["aspect"], 1/ratio):
+        rotated = [grid[(7-x)*8+y] for y in range(8) for x in range(8)]
+        return matches(rotated) or matches(rotated[::-1])
+    return False
 
 
-def recognize_shape(db, user_id, mask):
+def describe_surface(mask, rgba):
+    """Foreground chromaticity and local contrast. Never retain pixels."""
+    if len(rgba) != len(mask) * len(mask[0]) * 4:
+        raise ValueError("Invalid surface dimensions")
+    width = len(mask[0])
+    sums = [0, 0, 0]
+    edges = pairs = pixels = 0
+    for y, row in enumerate(mask):
+        prior = None
+        for x, bit in enumerate(row):
+            if bit != "1":
+                prior = None
+                continue
+            offset = 4 * (y * width + x)
+            r, g, b = rgba[offset:offset+3]
+            sums[0] += r
+            sums[1] += g
+            sums[2] += b
+            pixels += 1
+            if prior is not None:
+                pairs += 1
+                edges += abs(r + g + b - prior) > 120
+            prior = r + g + b
+    total = sum(sums)
+    if not pixels:
+        raise ValueError("Empty surface")
+    # Darkness makes hue unreliable. Preserve that uncertainty.
+    rgb = [round(255 * v/total) for v in sums] if total > 60*pixels else [85]*3
+    return rgb + [round(255 * edges / max(1, pairs))]
+
+
+def _compatible_surface(current, original):
+    # Old supervised contours have no colour evidence. A surface can veto
+    # a proposed match, never authorize one on its own.
+    if current is None or original is None:
+        return True
+    if any(not isinstance(v, list) or len(v) != 4 or
+           any(type(n) is not int or not 0 <= n <= 255 for n in v)
+           for v in (current, original)):
+        return False
+    return (max(abs(current[i]-original[i]) for i in range(3)) <= 55
+            and abs(current[3]-original[3]) <= 90)
+
+
+def recognize_shape(db, user_id, mask, *, surface=None):
     """Only propose a word. An unknown or ambiguous shape never changes knowledge."""
     owner = _require_user_id(user_id)
     descriptor = describe_mask(mask)
@@ -103,6 +150,7 @@ def recognize_shape(db, user_id, mask):
                 meta = _load_strict_metadata(row["descriptor"])
                 observation_session(row)
                 digest = observation_digest(row)
+                source = _load_strict_metadata(row["metadata_json"])
             except (TypeError, ValueError):
                 continue
             word = row["word"]
@@ -113,7 +161,8 @@ def recognize_shape(db, user_id, mask):
                     or meta.get("object_id") != "object:" + word
                     or meta.get("supervisor_approved") is not True
                     or not isinstance(meta.get("evidence"), str) or not meta["evidence"].strip()
-                    or not _similar(descriptor, meta)):
+                    or not _similar(descriptor, meta)
+                    or not _compatible_surface(surface, source.get("surface_v1"))):
                 continue
             if result["candidate"] and word != result["candidate"]:
                 return dict(result, conflict=True, candidate=None, observation_id=None)

@@ -33,7 +33,7 @@ PROTOCOLS = {
     "E4": ("learning.perception_fusion", "Présenter un indice visuel et sonore ensemble puis en décalé.", "Comparer fenêtres temporelles et sources."),
     "E5": ("learning.sensory", "Enseigne une forme puis rouvre le même espace et vérifie le rappel.", "Vérifier la persistance de l’observation."),
     "F1": ("world.world_model", "Décrire deux lieux et déplacer virtuellement un objet entre eux.", "Vérifier lieu courant et provenance."),
-    "F2": ("world.world_model", "Enseigner deux propriétés et une relation puis inverser les objets.", "Vérifier direction et identité des entités."),
+    "F2": ("world.world_model", "Nomme deux objets à la caméra. Indique la couleur de chacun, demande une comparaison puis situe le premier à gauche du second. Demande où se trouve le second.", "Vérifier direction et identité des entités."),
     "F3": ("learning.causal_learning", "Comparer une cause répétée et une coïncidence isolée.", "Contrôler contre-exemples et nombre d’observations."),
     "F4": ("cognition.reasoning", "Présenter deux sources incompatibles et demander une décision.", "Exiger une réserve si les preuves divergent."),
     "F5": ("cognition.reasoning", "Évaluer une décision puis rejouer un cas proche.", "Vérifier que le retour est pris en compte."),

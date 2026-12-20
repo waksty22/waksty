@@ -9,6 +9,8 @@
 <p>Raconte-moi ton monde. On peut discuter, apprendre un mot ou regarder un objet ensemble.</p>
 <label for="token">Clé de la recette mobile</label>
 <input id="token" type="password" autocomplete="current-password" required placeholder="Clé d’accès de la recette">
+<label><input id="immediate" type="checkbox"> Apprendre dès la première explication</label>
+<p class="hint">J’autorise Chappie à retenir directement les prénoms fictifs, surnoms et définitions explicites dans le chat et Gemini Live pour cette session. Les changements de nom restent à confirmer. Aucun profil vocal ou facial n’est créé.</p>
 <button class="primary">Ouvrir la conversation</button><p role="status" id="login-status"></p>
 <small>Espace de test partagé par les détenteurs de cette clé. Utilise des exemples fictifs. La recette hébergée repart à vide au redémarrage. Sur PC, les acquis restent dans le dossier de recette.</small>
 </form>
@@ -56,6 +58,7 @@
 <label>Objectif<select id="check"></select></label>
 <div id="protocol"></div>
 <form id="observation">
+<label id="external-label" hidden>Essai externe uniquement. Indique le SHA Git du logiciel normal réellement testé, jamais une clé.<input id="external-sha" pattern="[a-f0-9]{40}" minlength="40" maxlength="40" autocomplete="off"></label>
 <label>Appareil<select id="device" required><option value="">Choisir</option><option>Android</option><option>Windows</option><option>Autre</option></select></label>
 <label>Résultat observé<select id="outcome" required></select></label>
 <label>Délai mesuré en ms (facultatif)<input type="number" id="elapsed" min="0" max="3600000" step="1"></label>
@@ -78,7 +81,7 @@
 <p><button id="teach" class="primary">Enregistrer</button> <button id="discard">Annuler</button></p>
 </details>
 <details id="vision"><summary>Caméra</summary>
-<p>Ces outils ne transmettent pas les images à Gemini. Chappie conserve les contours enseignés, sans photo brute.</p>
+<p>Ces outils ne transmettent pas les images à Gemini. Chappie conserve le contour, la couleur relative et le contraste des objets enseignés, sans photo brute.</p>
 <label>Objectif <select id="facing"><option value="environment">Arrière</option><option value="user">Avant</option></select></label>
 
 <p><button id="camera-send" type="button" disabled>Tester le cadrage</button></p>

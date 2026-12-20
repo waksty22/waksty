@@ -5,6 +5,7 @@ const auth = () => ({Authorization:"Bearer " + field("token").value.trim()});
 let lastRecipeTurn = null;
 let before = null, loading = 0, pending = null, previous = null;
 function proposedLesson(message) {
+  if (/^(?:qui|que|quoi|quel(?:le)?s?|comment|où|pourquoi|quand)\b/iu.test(message.trim())) return null;
   return message.trim().match(/^(?:(?:le mot|un|une|le|la) )?([\p{L}\-’']+)\s*(?:,\s*|\s+)(?:désigne|signifie|veut dire|correspond à|c[’']est|est)\s+([^.!?;\n]{2,500})\.?$/iu);
 }
 function appendMessage(speaker, message, channel = "") {
@@ -176,6 +177,7 @@ async function sendTurn(teaching, teachMessage = false) {
   const visual = !teaching && !teachMessage && !payload.use_assistance &&
     !cameraStop.disabled && wantsVisualTurn(payload.message, writtenVisualContext);
   if (visual) payload.visual = true;
+  else if (!teaching && !teachMessage && !payload.use_assistance && field("immediate").checked) payload.immediate = true;
   const key = JSON.stringify(payload);
   if (pending?.key !== key) pending = {
     key, id:crypto.randomUUID(), frame:visual ? sampleWrittenPreview() : null
@@ -976,14 +978,17 @@ field("voice").addEventListener("toggle",()=>{
     proof.append(title);
     paragraph(proof,[item.normal.state, item.normal.validated_commit, ...item.normal.tests].join(" · "));
     box.append(proof);
-    form.hidden = item.scope !== "recette";
+    const external = item.scope === "externe";
+    field("external-label").hidden = !external;
+    field("external-sha").required = external;
+    field("external-sha").value = "";
     outcome.replaceChildren(new Option("Sélectionner un résultat",""));
     for (const [key,label] of Object.entries(report.outcomes)) {
-      if (key !== "observed" || item.status !== "Bloqué") outcome.add(new Option(label,key));
+      if (external || key !== "observed" || item.status !== "Bloqué") outcome.add(new Option(label,key));
     }
     field("elapsed").value = "";
     field("attach-turn").checked = false;
-    trace = lastRecipeTurn;
+    trace = field("external-sha").required ? null : lastRecipeTurn;
     field("trace-option").hidden = !trace;
     field("turn-code").textContent = trace || "";
     status.textContent = "";
@@ -992,7 +997,7 @@ field("voice").addEventListener("toggle",()=>{
   function selectStage() {
     check.replaceChildren();
     report.objectives.filter(o => o.id.startsWith(stage.value)).forEach(o => {
-      const row = report.attempts.find(a => a.objective === o.id && a.version && a.version === report.version);
+      const row = report.attempts.find(a => a.objective === o.id && a.version && o.scope === "recette" && a.version === report.version);
       const mark = row ? (row.outcome === "observed" ? "✓ " : "✗ ") : "";
       check.add(new Option(mark + o.id + " · " + o.title, o.id));
     });
@@ -1004,7 +1009,7 @@ field("voice").addEventListener("toggle",()=>{
     if (!area.open || submit.disabled) return;
     if (report) {
       if (!field("attach-turn").checked) {
-        trace = lastRecipeTurn;
+        trace = field("external-sha").required ? null : lastRecipeTurn;
         field("turn-code").textContent = trace || "";
         field("trace-option").hidden = !trace;
       }
@@ -1028,6 +1033,7 @@ field("voice").addEventListener("toggle",()=>{
     event.preventDefault();
     if (submit.disabled) return;
     const data = {session:report.session, objective:check.value, device:field("device").value,
+      external_version:field("external-sha").value || null,
       outcome:outcome.value, turn:field("attach-turn").checked ? trace : null,
       elapsed_ms:field("elapsed").value === "" ? null : Number(field("elapsed").value)};
     const key = JSON.stringify(data);

@@ -20,7 +20,7 @@ from accelerated_runtime_guard import validate_runtime_environment
 from accelerated_dialogue import respond
 from accelerated_dialogue_context import personal_context
 from accelerated_live_turn import MAX_INPUT, wav_bytes
-from accelerated_visual_recipe import UnusableSilhouette, recall_visual, silhouette, teach_visual
+from accelerated_visual_recipe import UnusableSilhouette, recall_visual, perceive, teach_visual
 
 class Lesson(BaseModel):
     word: str = Field(min_length=1, max_length=100)
@@ -35,6 +35,7 @@ class Turn(BaseModel):
     use_assistance: StrictBool = False
     local_speech: StrictBool = False
     teach_message: StrictBool = False
+    immediate: StrictBool = False
     visual: StrictBool = False
     preview_frame: str | None = Field(default=None, max_length=87384)
 
@@ -147,7 +148,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             frame.extend(chunk)
         if len(frame) != expected:
             raise HTTPException(status_code=422, detail="Incomplete frame")
-        return await run_in_threadpool(silhouette, bytes(frame), width, height)
+        return await run_in_threadpool(perceive, bytes(frame), width, height)
 
     @app.post("/recipe/camera/teach")
     async def teach_image(request: Request, width: int = Query(ge=8, le=128),
@@ -159,8 +160,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             raise HTTPException(status_code=422, detail="Explicit visual confirmation required")
         try:
             label = unquote(x_recipe_object, errors="strict")
-            mask = await visual_frame(request, width, height)
-            return await run_in_threadpool(teach_visual, workspace, label, mask, confirmed=True)
+            mask, surface = await visual_frame(request, width, height)
+            return await run_in_threadpool(teach_visual, workspace, label, mask, confirmed=True, surface=surface)
         except UnusableSilhouette as exc:
             raise HTTPException(status_code=422, detail={"silhouette_reason": exc.reason}) from None
         except ValueError:
@@ -172,8 +173,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
                            authorization: str = Header(default="")):
         require_recipe_token(authorization)
         try:
-            mask = await visual_frame(request, width, height)
-            return await run_in_threadpool(recall_visual, workspace, mask)
+            mask, surface = await visual_frame(request, width, height)
+            return await run_in_threadpool(recall_visual, workspace, mask, surface)
         except UnusableSilhouette as exc:
             raise HTTPException(status_code=422, detail={"silhouette_reason": exc.reason}) from None
 
@@ -263,6 +264,9 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             raise HTTPException(status_code=422, detail="Explicit lesson confirmation required")
         lesson = (turn.lesson.word, turn.lesson.meaning) if turn.lesson else None
         try:
+            if turn.immediate and (turn.local_speech or turn.use_assistance or turn.teach_message
+                                   or turn.visual or lesson or not turn.request_id):
+                raise ValueError("Immediate learning is restricted to direct conversation")
             if turn.preview_frame is not None and not turn.visual:
                 raise ValueError("A frame must be intentionally attached")
             if turn.visual:
@@ -303,7 +307,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
 
             return brain.converse(workspace, key, turn.message, lesson=lesson, previous=turn.previous,
                                   assistant=assist if turn.use_assistance and not lesson else None,
-                                  local_speech=turn.local_speech, teach_message=turn.teach_message)
+                                  local_speech=turn.local_speech, teach_message=turn.teach_message, immediate=turn.immediate)
         except brain.Conflict:
             raise HTTPException(409, "Relire la mémoire avant de corriger") from None
         except ValueError:

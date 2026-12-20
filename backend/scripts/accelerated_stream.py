@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from accelerated_brain import context, converse, decide_live, provider_context
 from accelerated_live_turn import MAX_INPUT, MAX_OUTPUT
-from accelerated_visual_recipe import silhouette, UnusableSilhouette, spoken_object_label
+from accelerated_visual_recipe import perceive, silhouette, UnusableSilhouette, spoken_object_label
 from fastapi import WebSocket, WebSocketDisconnect
 
 _LOG = logging.getLogger("uvicorn.error")
@@ -89,9 +89,11 @@ async def capture(ws, session, image, control=None):
             raise WebSocketDisconnect()
         if control and await control(event.get("text")):
             continue
+        if event.get("text") == "input-limit" and count == MAX_INPUT:
+            return False
         if event.get("text") == "end" and count >= 3200:
             await session.send_realtime_input(activity_end=types.ActivityEnd())
-            return
+            return True
         data = event.get("bytes")
         if (
             not data
@@ -249,7 +251,7 @@ def _available(remaining):
     return count is None or count > 0
 
 
-async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=False):
+async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=False, immediate=False):
     from google.genai import types
 
     session = previous = None
@@ -338,20 +340,39 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                     started = perf_counter()
                     await open_session(memory)
                     metrics["connect_ms"] = round((perf_counter() - started) * 1000, 1)
-                await capture(ws, session, image, control)
+                if not await capture(ws, session, image, control):
+                    # Never synthesize or teach a partial utterance. Do not retry
+                    # paid input. Retire this provider session and its context.
+                    await stack.aclose()
+                    session = previous = latest_anchor = None
+                    last_frame_at = 0.0
+                    await ws.send_json({"type": "input-limit", "remaining": remaining()})
+                    continue
             # Camera frames may arrive during speech. Pin the freshest accepted
             # one now, never from a later provider/tool callback.
             camera_active_at_turn = eyes_on
             anchor_at_end = latest_anchor if eyes_on and perf_counter() - last_frame_at <= 3 else None
             turn_id = secrets.token_hex(16)
             if brain_directed:
+                usable_frame = (frame or anchor_at_end) if (image or camera_active_at_turn) else None
+                # Only this frozen frame may be reused across provisional and
+                # final decisions. Cognitive reads always run again.
+                features = None
+
+                def perception():
+                    nonlocal features
+                    if features is None:
+                        started = perf_counter()
+                        features = perceive(usable_frame[2:], usable_frame[0], usable_frame[1])
+                        metrics["perception_ms"] = round((perf_counter() - started) * 1000, 1)
+                    return features
+
                 async def decide(heard, visual_question, reformulation=None, *, preview=False):
                     started = perf_counter()
-                    usable_frame = (frame or anchor_at_end) if (image or camera_active_at_turn) else None
                     result = await asyncio.to_thread(
                         decide_live, workspace, turn_id, heard, visual_question,
                         usable_frame, bool(image) or camera_active_at_turn, teaching,
-                        reformulation=reformulation, live_preview=preview,
+                        reformulation=reformulation, live_preview=preview, perception=perception, immediate=immediate,
                     )
                     metrics["preview_ms" if preview else "storage_ms"] = round((perf_counter() - started) * 1000, 1)
                     return result
@@ -440,7 +461,8 @@ def register_stream(app, workspace, token, connect, lock, remaining, spend):
                 await ws.close(code=1008)
                 return
             async with lock, asyncio.timeout(None if remaining() is None else 150):
-                await bridge(ws, workspace, connect, remaining, spend, continuous_eyes=(auth.get("continuous_eyes") is True))
+                await bridge(ws, workspace, connect, remaining, spend, continuous_eyes=(auth.get("continuous_eyes") is True),
+                             immediate=(auth.get("immediate") is True))
             await ws.close()
         except WebSocketDisconnect:
             return

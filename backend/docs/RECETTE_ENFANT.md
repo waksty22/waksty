@@ -138,3 +138,19 @@ Pour E2, le pseudonyme est facultatif. Il reste dans l’onglet et est séparé 
 modalité. Après une ressemblance, vérifier le profil comparé puis révoquer.
 Un pseudonyme identique ne suffit jamais à fusionner deux identités. N’exporter
 aucun média. La validation humaine et le transfert restent ouverts.
+
+### Reproduire les écarts entre profils
+
+À la racine d’un clone complet avec Python 3.11, les dépendances de recette et httpx 0.28.1,
+lancer `python backend/scripts/compare_recipe_profiles.py`. Le script utilise deux archives Git
+et deux processus, sans accès aux espaces des utilisateurs. Au premier passage sur `86c1a32e`
+([CI](https://github.com/waksty22/waksty/actions/runs/50666603872)) et main `be08f43a`,
+le sens enseigné, les tonalités, la silhouette initiale, les propriétés, la relation orientée,
+l’épisode rappelé après réouverture et la proposition supervisée concordent. Le mot reste
+au niveau heard sur main et atteint usable en recette. Après un demi-tour de la silhouette,
+seule la recette propose le nom. La portée du transfert s’arrête à la vue initiale.
+
+Le test de reprise dans test_accelerated_timing vérifie aussi le compteur de consultations.
+Le rappel incrémentait le compteur dès la décision provisoire et de nouveau sur les rejeux.
+La consultation et le tour partagent désormais une transaction. Seul le tour définitif
+incrémente le compteur, même après rejeu du même identifiant.

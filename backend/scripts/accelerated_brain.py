@@ -621,6 +621,7 @@ def converse(
     previous=None,
     assistant=None,
     live_reply=None,
+    live_query=None,
     live_identity=False,
     local_speech=False,
     teach_message=False,
@@ -637,23 +638,37 @@ def converse(
         raise ValueError("A teaching action must carry one source only")
     if visual_lesson is not None and (not teach_message or live_reply is None):
         raise ValueError("Visual Live teaching requires an explicit teaching turn")
-    if written_visual and live_reply is None:
+    if live_query is not None and (live_reply is not None or assistant or local_speech or lesson or teach_message):
+        raise ValueError("A live recall must have a single source")
+    if written_visual and live_reply is None and live_query is None:
         raise ValueError("Written vision requires a grounded server reply")
-    channel = "voice" if live_reply is not None and not written_visual else "chat"
+    channel = "voice" if (live_reply is not None or live_query is not None) and not written_visual else "chat"
     if local_speech:
         if lesson or previous is not None or assistant or live_reply is not None:
             raise ValueError("Local dictation cannot authorize teaching or assistance")
         channel = "local_voice"
-    digest = hashlib.sha256(
-        json.dumps(
-            ["written_visual", message, preview_digest] if written_visual else
-            [channel, message, lesson, previous, live_reply, bool(assistant)] + (["shared_identity"] if live_identity else []) + (["immediate"] if immediate else []) + ([True, visual_lesson] if teach_message else [])
-        ).encode()
-    ).hexdigest()
     with database(workspace) as db:
         db.execute("BEGIN IMMEDIATE")
+        # Episodic search increments access_count. Keep that update in the
+        # same transaction as the turn, including preview and replay rollback.
+        if live_query is not None:
+            facts = recall_taught(db, live_query) if any(
+                word in live_query.casefold() for word in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
+            ) else []
+            meaning = _personal_meaning(db, live_query)
+            live_reply = meaning or (
+                "Tu m’as appris : " + " ; ".join(item["content"] for item in facts[:2])
+                if facts else _local_reply(live_query, _context(db, live_query))
+            )
+        digest = hashlib.sha256(
+            json.dumps(
+                ["written_visual", message, preview_digest] if written_visual else
+                [channel, message, lesson, previous, live_reply, bool(assistant)] + (["shared_identity"] if live_identity else []) + (["immediate"] if immediate else []) + ([True, visual_lesson] if teach_message else [])
+            ).encode()
+        ).hexdigest()
         cached = _existing(db, key, digest)
         if cached:
+            db.rollback()
             return cached
         if live_reply is not None:
             if lesson or not live_reply.strip() or len(live_reply) > 4000:
@@ -839,20 +854,12 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                 "Je vois quelque chose, mais je ne sais pas comment ça s’appelle."
             )
     else:
-        with database(workspace) as db:
-            db.execute("BEGIN")
-            query = reformulation.strip() if isinstance(reformulation, str) and 0 < len(reformulation.strip()) <= 4000 else message
-            ctx = _context(db, query)
-            facts = recall_taught(db, query) if any(
-                word in query.casefold() for word in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
-            ) else []
-            meaning = _personal_meaning(db, query)
-            reply = meaning or (
-                "Tu m’as appris : " + " ; ".join(item["content"] for item in facts[:2])
-                if facts else _local_reply(query, ctx)
-            )
+        reply = None
+    query = None
+    if reply is None:
+        query = reformulation.strip() if isinstance(reformulation, str) and 0 < len(reformulation.strip()) <= 4000 else message
     stored = converse(
-        workspace, key, message, live_reply=reply,
+        workspace, key, message, live_reply=reply, live_query=query,
         live_identity=not (written_visual or teaching or label or relation),
         teach_message=explicit and (not label or visual_lesson is not None),
         visual_lesson=visual_lesson, written_visual=written_visual,

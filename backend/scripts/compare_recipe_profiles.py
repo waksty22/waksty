@@ -1,0 +1,287 @@
+"""Depuis le dépôt, lancer avec Python 3.11 et les dépendances de recette.
+Compare uniquement les mécanismes ciblés. Aucune connexion au réseau.
+"""
+
+from pathlib import Path
+import json
+import math
+import os
+import sqlite3
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+NORMAL = "be08f43aafbb70f06e5d81649d5fcace8e3e4c18"
+
+
+def exercise(profile, sha):
+    sys.path[:0] = [
+        str(Path("backend").resolve()),
+        str(Path("backend/scripts").resolve()),
+    ]
+    from learning.language import init_language_tables, record_confirmed_turn_learning
+    from learning.sensory import init_sensory_tables
+    from learning.tones import teach_tone, recognize_tone
+    from cognition.shared_brain import get_shared_brain_snapshot
+
+    text = "limoro désigne un étui tissé"
+    tone = lambda hz: struct.pack(
+        "<4000h",
+        *(int(8000 * math.sin(math.tau * hz * i / 16000)) for i in range(4000)),
+    )
+    ws = Path.cwd() / "lesson"
+    path = ws / "recipe.sqlite3"
+    if profile == "recette":
+        from accelerated_recipe_workspace import initialize_workspace
+        from accelerated_recipe_environment import build_environment
+        from accelerated_recipe_api import create_recipe_app
+        from fastapi.testclient import TestClient
+
+        initialize_workspace(ws)
+        env = build_environment(ws, {})
+        env["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"
+        with TestClient(create_recipe_app(env, None)) as client:
+            client.headers["authorization"] = "Bearer " + env["CHAPPIE_API_TOKEN"]
+            response = client.post(
+                "/recipe/chat",
+                json={
+                    "message": text,
+                    "request_id": "a8342726-eba6-4f20-8bea-7b202d789f88",
+                    "immediate": True,
+                },
+            )
+            assert response.json()["personal_learning"]
+            headers = {
+                "Content-Type": "application/octet-stream",
+                "X-Recipe-Consent": "yes",
+                "X-Recipe-Tone": "tilaro",
+            }
+            assert client.post(
+                "/recipe/tones/teach", headers=headers, content=tone(523)
+            ).json()["learned"]
+    else:
+        ws.mkdir()
+        db = sqlite3.connect(path)
+        db.row_factory = sqlite3.Row
+        init_language_tables(db)
+        init_sensory_tables(db)
+        with db:
+            record_confirmed_turn_learning(
+                db, "creator", text, evidence="Déclaration synthétique"
+            )
+            teach_tone(
+                db, "creator", tone(523), 16000, "tilaro", "Essai isolé", approved=True
+            )
+        db.close()
+    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+        db.row_factory = sqlite3.Row
+        word = dict(
+            db.execute(
+                "SELECT word, meaning, state FROM personal_vocabulary WHERE user_id='creator' AND word='limoro'"
+            ).fetchone()
+        )
+        matches = [
+            recognize_tone(db, owner, tone(hz), 16000)["candidate"]
+            for owner, hz in (("creator", 525), ("creator", 680), ("other", 523))
+        ]
+        snapshot = get_shared_brain_snapshot(db, "creator")
+        assert "tilaro" in json.dumps(snapshot)
+        assert "tilaro" not in json.dumps(get_shared_brain_snapshot(db, "other"))
+    assert matches == ["tilaro", None, None]
+    # Separate clean stores and explicit prerequisite states for the mechanism comparison.
+    from learning.language import record_heard_word, advance_word
+    from learning.sensory import record_observation, associate_word_with_observation
+    from learning.shape_memory import teach_shape, recognize_shape
+    from learning.object_learning import (
+        init_object_learning_tables,
+        teach_object_property,
+        compare_known_objects,
+    )
+    from world.world_model import (
+        init_world_tables,
+        upsert_world_entity,
+        add_world_relation,
+        get_entity_relations,
+    )
+    from memory.episodic_memory import (
+        init_memory_tables,
+        save_episodic_memory,
+        search_episodic_memories,
+    )
+    from learning.causal_learning import (
+        init_causal_learning_tables,
+        record_observation as evidence,
+    )
+    from cognition.development import (
+        init_development_tables,
+        record_affective_snapshot,
+        suggested_initiative,
+    )
+
+    db = sqlite3.connect("comparison.db")
+    db.row_factory = sqlite3.Row
+    for init in [
+        init_language_tables,
+        init_sensory_tables,
+        init_world_tables,
+        init_object_learning_tables,
+        init_memory_tables,
+        init_causal_learning_tables,
+        init_development_tables,
+    ]:
+        init(db)
+    owner = "creator"
+    face = ["11000000"] * 4 + ["11111111"] * 2 + ["11000011"] * 2
+    for word_name, colour in [("veloro", "sable"), ("mopire", "corail")]:
+        record_heard_word(db, owner, word_name)
+        advance_word(db, owner, word_name, "imitated")
+        obs = record_observation(db, owner, "vision", word_name, "supervised_object")
+        associate_word_with_observation(
+            db, owner, word_name, obs["observation_id"], "Exemple supervisé"
+        )
+        upsert_world_entity(
+            db,
+            owner,
+            "object:" + word_name,
+            "object",
+            {"label": word_name},
+            "confirmed",
+        )
+        teach_object_property(
+            db, owner, word_name, "couleur", colour, evidence="Contrôle isolé"
+        )
+    teach_shape(db, owner, "veloro", face, "Contour synthétique", approved=True)
+    add_world_relation(
+        db,
+        owner,
+        "object:veloro",
+        "object:mopire",
+        relation_type="devant",
+        source_type="taught",
+    )
+    save_episodic_memory(
+        db,
+        owner,
+        "La balise tarovile est verte",
+        category="lesson",
+        source_type="taught",
+    )
+    evidence(db, owner, "Rotation fictive", "Trait déplacé", source_type="taught")
+    for n in range(3):
+        record_affective_snapshot(db, owner, {"curiosity": 60 + n, "fear": 10})
+    db.commit()
+    db.close()
+    with sqlite3.connect("file:comparison.db?mode=rw", uri=True) as db:
+        db.row_factory = sqlite3.Row
+        outline = recognize_shape(db, owner, face)["candidate"]
+        assert (
+            outline == "veloro"
+            and recognize_shape(db, "other", face)["candidate"] is None
+        )
+        inverted = recognize_shape(db, owner, [s[::-1] for s in face[::-1]])[
+            "candidate"
+        ]
+        prop = compare_known_objects(db, owner, "veloro", "mopire")
+        assert "sable" in str(prop) and "corail" in str(prop)
+        assert any(
+            r["predicate"] == "devant"
+            for r in get_entity_relations(db, owner, "object:mopire")
+        )
+        assert not get_entity_relations(db, "other", "object:mopire")
+        recall = search_episodic_memories(db, owner, "tarovile")[0]
+        assert recall["source_type"] == "taught" and not search_episodic_memories(
+            db, "other", "tarovile"
+        )
+        proposal = suggested_initiative(db, owner)
+        assert (
+            proposal["question"]["topic"] == "Rotation fictive"
+            and proposal["read_only"]
+        )
+        assert not suggested_initiative(db, "other")["question"]
+    print(
+        json.dumps(
+            {
+                "profile": profile,
+                "sha": sha,
+                "word": word,
+                "tone": matches,
+                "snapshot_isolated": True,
+                "outline": outline,
+                "rotated_half_turn": inverted,
+                "properties_and_direction": True,
+                "recalled_after_reopen": recall["content"],
+                "tendency": proposal["disposition"]["tendency"],
+                "proposal": proposal["question"]["source_kind"],
+                "supervised": proposal["requires_supervisor_approval"],
+            },
+            ensure_ascii=False,
+        )
+    )
+
+
+def compare():
+    results = []
+    candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    for profile, sha in [("normal", NORMAL), ("recette", candidate)]:
+        with tempfile.TemporaryDirectory() as root:
+            archive = Path(root) / "code.zip"
+            subprocess.run(
+                ["git", "archive", "--format=zip", "-o", str(archive), sha, "backend"],
+                check=True,
+            )
+            with zipfile.ZipFile(archive) as source:
+                source.extractall(root)
+            environment = {
+                k: v
+                for k, v in os.environ.items()
+                if k in {"PATH", "SystemRoot", "WINDIR", "LANG"}
+            }
+            environment.update(
+                PYTHON_DOTENV_DISABLED="1",
+                CHAPPIE_STORAGE_BACKEND="sqlite",
+                CHAPPIE_DATA_DIR=root,
+            )
+            result = subprocess.check_output(
+                [
+                    sys.executable,
+                    "-I",
+                    "-X",
+                    "utf8",
+                    str(Path(__file__).resolve()),
+                    profile,
+                    sha,
+                ],
+                cwd=root,
+                env=environment,
+                encoding="utf-8",
+            )
+            results.append(json.loads(result))
+    first, second = results
+    assert first["word"]["meaning"] == second["word"]["meaning"] == "un étui tissé"
+    assert first["word"]["state"] != "usable" and second["word"]["state"] == "usable"
+    for key in [
+        "outline",
+        "tone",
+        "properties_and_direction",
+        "recalled_after_reopen",
+        "tendency",
+        "proposal",
+        "supervised",
+    ]:
+        assert first[key] == second[key]
+    print(json.dumps(results, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 1:
+        compare()
+    else:
+        if (
+            len(sys.argv) != 3
+            or sys.argv[1] not in {"normal", "recette"}
+            or (Path.cwd() / "lesson").exists()
+        ):
+            raise SystemExit("Exécution interne réservée à un dossier vierge")
+        exercise(sys.argv[1], sys.argv[2])

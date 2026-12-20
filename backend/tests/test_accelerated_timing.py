@@ -151,3 +151,17 @@ def test_offline_voice_components():
             assert report[component + "_ms"] >= 0
         assert report["decision_read_ms"] > 0 and report["decision_write_ms"] > 0
         assert report["first_pcm_ms"] >= report["provider_pcm_ms"]
+
+
+def test_recall_counter_changes_only_on_final_commit(tmp_path):
+    from accelerated_brain import converse, decide_live
+    ws = tmp_path / "counter"
+    initialize_workspace(ws)
+    converse(ws, "source", "Le médaillon folira est brun", teach_message=True)
+    for preview, expected in [(True, 0), (False, 1), (False, 1)]:
+        answer = decide_live(ws, "repeat", "Tu te souviens du médaillon folira ?",
+                             False, None, False, live_preview=preview)
+        assert "brun" in answer["reply"]
+        with database(ws) as db:
+            assert db.execute("SELECT access_count FROM memories_v19").fetchone()[0] == expected
+            assert db.execute("SELECT count(*) FROM affective_history").fetchone()[0] == 1 + expected

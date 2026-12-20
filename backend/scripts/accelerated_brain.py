@@ -8,6 +8,7 @@ from contextlib import closing, contextmanager
 
 import accelerated_associations as associations
 from accelerated_object_dialogue import object_turn
+from accelerated_tones import recall_names
 from learning.object_learning import init_object_learning_tables
 
 from accelerated_teaching_memory import initialize_teaching_memory, learn_once, recall_taught, recent_taught
@@ -345,7 +346,10 @@ def _immediate_lesson(db, key, message):
     return f"J’ai retenu que « {word} » désigne {meaning}.", True
 
 
-def _identity_reply(db, key, message, *, can_teach, immediate=False):
+def _grounded_reply(db, key, message, *, can_teach, immediate=False):
+    sounds = recall_names(db, OWNER, message)
+    if sounds:
+        return sounds, False
     grounded = object_turn(db, message, can_teach=can_teach)
     if grounded is not None:
         return grounded
@@ -622,7 +626,7 @@ def converse(
             if live_preview:
                 # Identity confirmation uses the existing decision logic, but
                 # even a proposed write is rolled back before returning.
-                identity = _identity_reply(db, key, message, can_teach=True, immediate=immediate) if live_identity else None
+                identity = _grounded_reply(db, key, message, can_teach=True, immediate=immediate) if live_identity else None
                 db.rollback()
                 return {"reply": identity[0] if identity is not None else live_reply.strip(),
                         "personal_learning": False}
@@ -632,7 +636,7 @@ def converse(
                     confidence=0.8, metadata={"session_turn": key},
                 )
             if live_identity:
-                identity = _identity_reply(db, key, message, can_teach=True, immediate=immediate)
+                identity = _grounded_reply(db, key, message, can_teach=True, immediate=immediate)
                 if identity is not None:
                     reply, learned = identity
                     return _store(db, key, digest, message, reply, channel, learned)
@@ -705,7 +709,7 @@ def converse(
                         "browser_local_transcription",
                         metadata={"session_turn": key, "confirmed": False},
                     )
-                identity = _identity_reply(db, key, message, can_teach=not local_speech, immediate=immediate)
+                identity = _grounded_reply(db, key, message, can_teach=not local_speech, immediate=immediate)
                 if identity is not None:
                     reply, learned = identity
                     return _store(db, key, digest, message, reply, channel, learned)

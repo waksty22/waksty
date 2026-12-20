@@ -75,3 +75,30 @@ Comparer la version, les sources et les paramètres des deux profils avant toute
 Avant publication, contrôler les minutes et l’auto-déploiement du seul service chappie-recette-mobile,
 la CI du SHA candidat et le retour possible à la dernière version de test vérifiée. Après publication,
 contrôler le SHA Render, le statut 204 de /healthz et la page /recipe. Garder chappie-chub hors de cette opération.
+
+## Suite du lot #662
+
+La [PR #662](https://github.com/waksty22/waksty/pull/662) est intégrée sur
+`5ec4895d8550a72f0e88cd0f7bc6f32a5180f4e5`. La [CI de la tête](https://github.com/waksty22/waksty/actions/runs/50626279699)
+`87c6f92900053174ac6694bbb8c40b8a067bbea0` et le [contrôle de fusion](https://github.com/waksty22/waksty/actions/runs/50626674253)
+sont verts. L’archive de la tête passe 2 454 tests Python, 59 sous-tests et 42 tests JS.
+Le paquet local passe 118 tests ciblés. Deux processus successifs ont retrouvé le prénom
+fictif et le journal. Chromium Linux a vérifié l’absence de débordement à 320, 390 et 1 366 px.
+Le service Render, les appareils et la voix réelle ne sont pas attestés.
+
+### E3 et comparaison volontaire
+
+Dans **Outils de test**, choisir **Apprendre un son**. Sur un autre appareil, jouer à
+volume modéré une tonalité stable sans voix. Donner un nom fictif, autoriser l’extrait
+puis cliquer sur **Écouter et apprendre**. Arrêter la tonalité après l’acceptation.
+Répéter avec **Reconnaître le son** puis changer franchement de hauteur. Attendre
+une ressemblance puis une abstention. Demander dans le chat « Quels sons connais-tu ? ».
+Comparer avec la recette normale de tonalités sans partager de base. Le test
+`test_accelerated_tones.py` vérifie le même appel à `learning.tones.recognize_tone`,
+la concurrence, les refus et la réouverture. Seules les tonalités stables sont couvertes.
+Un bruit quotidien complexe ou une identité vocale requiert un autre mécanisme.
+
+Pour E2, le pseudonyme est facultatif. Il reste dans l’onglet et est séparé par
+modalité. Après une ressemblance, vérifier le profil comparé puis révoquer.
+Un pseudonyme identique ne suffit jamais à fusionner deux identités. N’exporter
+aucun média. La validation humaine et le transfert restent ouverts.

@@ -122,8 +122,17 @@
 <label>Retrouver un mot <input id="lookup" maxlength="80"></label>
 <button id="refresh">Afficher les acquis</button>
 <div id="knowledge"></div></details>
+<details id="tones"><summary>Apprendre un son</summary>
+<p>Fais entendre un bip continu, sans voix, dès le début de la capture. Chappie compare sa fréquence. Seuls le nom et les caractéristiques du son sont conservés.</p>
+<label>Nom du son à enseigner<input id="tone-name" maxlength="80" autocomplete="off"></label>
+<label><input id="tone-consent" type="checkbox"> J’autorise cet extrait de moins d’une seconde sur le serveur de recette, sans Gemini.</label>
+<button type="button" id="tone-teach">Écouter et apprendre</button>
+<button type="button" id="tone-compare">Reconnaître le son</button>
+<button type="button" id="tone-stop" disabled>Annuler la capture</button>
+<p id="tone-status" role="status"></p></details>
 <details id="identity" hidden><summary>Reconnaissance volontaire</summary>
 <p>Comparaison expérimentale avec ton profil temporaire dans cet onglet, sans identification automatique. Utilise la caméra avant ou prononce deux fois la même phrase. Échantillon traité sur le serveur de test. Empreinte en mémoire vive pendant dix minutes maximum, révocable ici.</p>
+<label>Pseudonyme facultatif de ce profil, conservé dans cet onglet seulement<input id="alias" maxlength="32" autocomplete="off"></label>
 <label>Modalité <select id="modality"><option value="face">Visage</option><option value="voice">Voix</option></select></label>
 <p><label><input type="checkbox" id="participant"> Je suis la personne concernée et je consens à cette capture et à cette comparaison.</label></p>
 <p><label><input type="checkbox" id="supervisor"> Le superviseur approuve cet essai.</label></p>

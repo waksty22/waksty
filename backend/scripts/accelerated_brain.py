@@ -221,6 +221,7 @@ def _name_claim(message):
         r"^(?:garde en m[ée]moire|retiens|souviens-toi)\s+que\s+",
         "", phrase.rstrip(" .!"), count=1, flags=re.IGNORECASE,
     )
+    phrase = phrase.rstrip(" .!")
     # A self-introduction proposes a display name only. The reported relationship
     # is not stored here and cannot grant ownership or any permission.
     intro = re.fullmatch(
@@ -530,6 +531,7 @@ def converse(
     visual_lesson=None,
     written_visual=False,
     preview_digest=None,
+    live_preview=False,
 ):
     message = message.strip()
     if not message or len(message) > 4000 or "\x00" in message:
@@ -559,6 +561,13 @@ def converse(
         if live_reply is not None:
             if lesson or not live_reply.strip() or len(live_reply) > 4000:
                 raise ValueError("Incomplete turn")
+            if live_preview:
+                # Identity confirmation uses the existing decision logic, but
+                # even a proposed write is rolled back before returning.
+                identity = _identity_reply(db, key, message, can_teach=True) if live_identity else None
+                db.rollback()
+                return {"reply": identity[0] if identity is not None else live_reply.strip(),
+                        "personal_learning": False}
             if not written_visual:
                 record_observation(
                     db, OWNER, "audio", message, "gemini_live_transcription",
@@ -642,6 +651,11 @@ def converse(
                 if identity is not None:
                     reply, learned = identity
                     return _store(db, key, digest, message, reply, channel, learned)
+                if local_speech and _name_claim(message):
+                    role, name = _name_claim(message)
+                    subject = "ton prénom" if role == "user" else "mon surnom"
+                    reply = f"J’ai compris que tu proposes « {name} » comme {subject}. Écris cette déclaration dans le chat pour que je puisse la retenir."
+                    return _store(db, key, digest, message, reply, channel, False)
                 if not local_speech:
                     proposed = _conversational_lesson(db, message)
                     if proposed is not None:
@@ -662,7 +676,7 @@ def _personal_meaning(db, message):
     return associations.recall_meaning(db, m[1].strip()) if m else None
 
 
-def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False):
+def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None, live_preview=False):
     """Decide from Chappie's own memory; the provider never supplies a reply or a label."""
     message = message.strip()
     outline = None
@@ -722,14 +736,15 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     else:
         with database(workspace) as db:
             db.execute("BEGIN")
-            ctx = _context(db, message)
-            facts = recall_taught(db, message) if any(
-                word in message.casefold() for word in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
+            query = reformulation.strip() if isinstance(reformulation, str) and 0 < len(reformulation.strip()) <= 4000 else message
+            ctx = _context(db, query)
+            facts = recall_taught(db, query) if any(
+                word in query.casefold() for word in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
             ) else []
-            meaning = _personal_meaning(db, message)
+            meaning = _personal_meaning(db, query)
             reply = meaning or (
                 "Tu m’as appris : " + " ; ".join(item["content"] for item in facts[:2])
-                if facts else _local_reply(message, ctx)
+                if facts else _local_reply(query, ctx)
             )
     stored = converse(
         workspace, key, message, live_reply=reply,
@@ -737,5 +752,6 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
         teach_message=explicit and (not label or visual_lesson is not None),
         visual_lesson=visual_lesson, written_visual=written_visual,
         preview_digest=hashlib.sha256(frame).hexdigest() if written_visual and frame else None,
+        live_preview=live_preview,
     )
-    return {**stored, "visual_learned": visual_lesson is not None}
+    return {**stored, "visual_learned": not live_preview and visual_lesson is not None}

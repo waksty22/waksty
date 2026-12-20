@@ -28,14 +28,16 @@ def _uniform_silhouette(rgba: bytes, width: int, height: int) -> list[str]:
     def rgb(x, y):
         start = (y * width + x) * 4
         return rgba[start:start + 3]
-    background = rgb(0, 0)
-    def distance(x, y):
-        return max(abs(a - b) for a, b in zip(rgb(x, y), background))
     border = (
         [(x, y) for x in range(width) for y in (0, height - 1)]
         + [(x, y) for y in range(1, height - 1) for x in (0, width - 1)]
     )
-    if any(distance(x, y) > 24 for x, y in border):
+    from statistics import median
+    samples = [rgb(x, y) for x, y in border]
+    background = tuple(median(sample[i] for sample in samples) for i in range(3))
+    def distance(x, y):
+        return max(abs(a - b) for a, b in zip(rgb(x, y), background))
+    if sum(distance(x, y) > 24 for x, y in border) > max(1, len(border) // 20):
         raise UnusableSilhouette("busy_border")
     mask = ["".join("1" if distance(x, y) >= 55 else "0" for x in range(width))
             for y in range(height)]

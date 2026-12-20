@@ -14,7 +14,7 @@ from typing import Any
 ALLOWED_PROPERTY_KEYS = {
     "couleur", "forme", "taille", "matiere", "texture",
     "poids", "temperature", "fonction", "usage", "etat",
-    "son", "odeur", "gout", "autre",
+    "categorie", "son", "odeur", "gout", "autre",
 }
 MAX_VALUE_LENGTH = 500
 MAX_EVIDENCE_LENGTH = 1000

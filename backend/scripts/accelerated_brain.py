@@ -1,20 +1,27 @@
 """One private workspace per recipe owner. No production bootstrap or network."""
 
+from datetime import datetime, timezone
 import hashlib
 import json
 import re
 import sqlite3
 from contextlib import closing, contextmanager
 
+from accelerated_timing import connection_factory
 import accelerated_associations as associations
+from accelerated_object_dialogue import object_turn
+from accelerated_tones import recall_names
+from learning.object_learning import init_object_learning_tables
 
 from accelerated_teaching_memory import initialize_teaching_memory, learn_once, recall_taught, recent_taught
 from accelerated_visual_recipe import (
-    UnusableSilhouette, recall_visual, silhouette, spoken_object_label, teach_visual_in_transaction,
+    UnusableSilhouette, recall_visual, separated_views, perceive, spoken_object_label, teach_visual_in_transaction,
 )
 from accelerated_confirmed_teaching import teach_in_transaction
 from accelerated_recipe_environment import build_environment
 
+from cognition import affect, development
+from learning import causal_learning
 from cognition.shared_brain import get_shared_brain_snapshot
 from learning.language import (
     correct_word_definition,
@@ -39,7 +46,7 @@ class Conflict(ValueError):
 @contextmanager
 def database(workspace):
     path = build_environment(workspace, {})["CHAPPIE_SQLITE_PATH"]
-    with closing(sqlite3.connect(path, timeout=4)) as db:
+    with closing(sqlite3.connect(path, timeout=4, factory=connection_factory())) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA trusted_schema=OFF")
@@ -59,6 +66,8 @@ def database(workspace):
                 last_id INTEGER NOT NULL REFERENCES conversations(id),
                 learned INTEGER NOT NULL)""")
             db.commit()
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='object_property_history'").fetchone():
+            init_object_learning_tables(db)
         # Upgrade local workspaces from #639 without touching their lessons.
         if (
             db.execute("""SELECT count(*) FROM sqlite_master WHERE type='index'
@@ -79,6 +88,10 @@ def database(workspace):
                 DEFERRABLE INITIALLY DEFERRED)""")
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'memories_v19'").fetchone():
             initialize_teaching_memory(db)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='affective_history'").fetchone():
+            development.init_development_tables(db)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='causal_experiments'").fetchone():
+            causal_learning.init_causal_learning_tables(db)
         with db:
             associations.init_associations(db)
             yield db
@@ -290,7 +303,68 @@ def _previous_name_offer(db, limit=1):
     return claim if claim and last["reply"] == _name_prompt(*claim) else None
 
 
-def _identity_reply(db, key, message, *, can_teach):
+def _remember_name(db, key, role, name):
+    db.execute(
+        """INSERT INTO recipe_conversational_names(role,name,source_key) VALUES (?,?,?)
+           ON CONFLICT(role) DO UPDATE SET name=excluded.name,source_key=excluded.source_key""",
+        (role, name, key),
+    )
+    if role == "user":
+        return f"J’ai retenu que ton prénom est « {name} ».", True
+    return f"J’ai retenu « {name} » comme surnom.", True
+
+
+def _immediate_lesson(db, key, message):
+    """Prior session consent permits first, unambiguous declarations only."""
+    plain = message.replace("’", "'").strip().rstrip("!.").strip()
+    if "?" in message or re.search(r"\b(?:peut-être|pas|jamais|plus|ou|si|non)\b", plain, re.I):
+        return None
+    claim = _name_claim(message)
+    if claim and re.fullmatch(
+        rf"(?:je m'appelle|mon prénom est|ton prénom est|je vais t'appeler|tu t'appelles) +{_NAME_ATOM}",
+        plain, re.I,
+    ):
+        role, name = claim
+        current = db.execute("SELECT name FROM recipe_conversational_names WHERE role=?", (role,)).fetchone()
+        if not current:
+            return _remember_name(db, key, role, name)
+        if current[0].casefold() == name.casefold():
+            return f"J’ai déjà retenu « {current[0]} ».", False
+        return _name_prompt(role, name), False
+    offer = _lesson_offer(message)
+    if not offer:
+        return None
+    word, meaning = offer
+    if word in {"que", "qui", "quoi", "ça", "ceci", "il", "elle", "on", "cela"} or re.search(r"[.!;\n]", meaning):
+        return None
+    current = db.execute("SELECT meaning FROM personal_vocabulary WHERE user_id=? AND word=?",
+                         (OWNER, word)).fetchone()
+    if current and current[0]:
+        if current[0].casefold() == meaning.casefold():
+            return f"J’ai déjà appris le mot « {word} ».", False
+        return "Je connais une autre définition. Ouvre Mémoire pour confirmer la correction.", False
+    db.execute("SAVEPOINT first_lesson")
+    try:
+        teach_in_transaction(db, message, word, meaning)
+    except ValueError:
+        db.execute("ROLLBACK TO first_lesson")
+        return "Je ne suis pas sûr de la définition. Peux-tu la préciser ?", False
+    finally:
+        db.execute("RELEASE first_lesson")
+    return f"J’ai retenu que « {word} » désigne {meaning}.", True
+
+
+def _grounded_reply(db, key, message, *, can_teach, immediate=False):
+    sounds = recall_names(db, OWNER, message)
+    if sounds:
+        return sounds, False
+    grounded = object_turn(db, message, can_teach=can_teach)
+    if grounded is not None:
+        return grounded
+    if immediate and can_teach:
+        learned = _immediate_lesson(db, key, message)
+        if learned:
+            return learned
     text = _identity_text(message)
     intent = " ".join(re.sub(r"[-']", " ", text).split())
     if can_teach and text in _NAME_CONFIRM | {"non", "annule", "j'annule"}:
@@ -299,14 +373,7 @@ def _identity_reply(db, key, message, *, can_teach):
             if text not in _NAME_CONFIRM:
                 return "D’accord, je ne change aucun prénom.", False
             role, name = claim
-            db.execute(
-                """INSERT INTO recipe_conversational_names(role,name,source_key) VALUES (?,?,?)
-                   ON CONFLICT(role) DO UPDATE SET name=excluded.name,source_key=excluded.source_key""",
-                (role, name, key),
-            )
-            if role == "user":
-                return f"J’ai retenu que ton prénom est « {name} ».", True
-            return f"J’ai retenu « {name} » comme surnom.", True
+            return _remember_name(db, key, role, name)
     if can_teach:
         claim = _name_claim(message)
         if claim is None:
@@ -319,6 +386,8 @@ def _identity_reply(db, key, message, *, can_teach):
             candidate = _previous_name_offer(db)
             if candidate and candidate[0] == "assistant":
                 return _name_prompt(*candidate), False
+    if re.fullmatch(r"(?:tu (?:te souviens|connais)|te souviens tu|peux tu (?:me )?(?:dire|rappeler)|rappelle moi) (?:de )?(mon|ton) (prénom|surnom|nom)", intent):
+        intent = "quel est " + ("mon prénom" if " mon " in intent else "ton surnom")
     if intent in {"qui suis je", "est ce que tu sais qui je suis", "sais tu qui je suis"}:
         remembered = associations.recall_identity(db)
         if remembered:
@@ -497,6 +566,25 @@ def _existing(db, request_id, digest):
         return {"reply": row["content"], "personal_learning": bool(row["learned"])}
 
 
+def disposition(workspace):
+    with database(workspace) as db:
+        db.execute("BEGIN")
+        return {"history": development.list_affective_history(db, OWNER, 3),
+                "proposal": development.suggested_initiative(db, OWNER)}
+
+
+def submit_observation(workspace, event, outcome):
+    with database(workspace) as db:
+        db.execute("BEGIN IMMEDIATE")
+        seen = db.execute(
+            "SELECT id FROM causal_observations WHERE user_id=? AND event=? AND outcome=? AND source_type='taught'",
+            (OWNER, event.strip(), outcome.strip()),
+        ).fetchone()
+        if not seen:
+            causal_learning.record_observation(db, OWNER, event, outcome, source_type="taught",
+                                                evidence="Supervised recipe observation")
+
+
 def _store(db, key, digest, message, reply, channel, learned):
     now = utc_now()
     ids = [
@@ -506,6 +594,14 @@ def _store(db, key, digest, message, reply, channel, learned):
         ).lastrowid
         for role, content in (("user", message), ("assistant", reply))
     ]
+    # The conversation write owns the lock. Preview, cancellation and retries
+    # must never leave an additional affective sample.
+    last = development.list_affective_history(db, OWNER, 1)
+    prior = dict(joy=40, fear=20, curiosity=75, frustration=5, sadness=5, energy=100)
+    if last:
+        prior.update(last[0]["state"], updated_at=last[0]["created_at"])
+    state, event, _, _, _ = affect.transition(prior, affect.cues(message), datetime.now(timezone.utc))
+    development.record_affective_snapshot(db, OWNER, state, source=channel, event_label=event)
     sync_autobiographical_events(
         db, OWNER, commit=False, conversation_ids=ids, include_counts=False
     )
@@ -525,12 +621,15 @@ def converse(
     previous=None,
     assistant=None,
     live_reply=None,
+    live_query=None,
     live_identity=False,
     local_speech=False,
     teach_message=False,
     visual_lesson=None,
     written_visual=False,
     preview_digest=None,
+    live_preview=False,
+    immediate=False,
 ):
     message = message.strip()
     if not message or len(message) > 4000 or "\x00" in message:
@@ -539,34 +638,55 @@ def converse(
         raise ValueError("A teaching action must carry one source only")
     if visual_lesson is not None and (not teach_message or live_reply is None):
         raise ValueError("Visual Live teaching requires an explicit teaching turn")
-    if written_visual and live_reply is None:
+    if live_query is not None and (live_reply is not None or assistant or local_speech or lesson or teach_message):
+        raise ValueError("A live recall must have a single source")
+    if written_visual and live_reply is None and live_query is None:
         raise ValueError("Written vision requires a grounded server reply")
-    channel = "voice" if live_reply is not None and not written_visual else "chat"
+    channel = "voice" if (live_reply is not None or live_query is not None) and not written_visual else "chat"
     if local_speech:
         if lesson or previous is not None or assistant or live_reply is not None:
             raise ValueError("Local dictation cannot authorize teaching or assistance")
         channel = "local_voice"
-    digest = hashlib.sha256(
-        json.dumps(
-            ["written_visual", message, preview_digest] if written_visual else
-            [channel, message, lesson, previous, live_reply, bool(assistant)] + (["shared_identity"] if live_identity else []) + ([True, visual_lesson] if teach_message else [])
-        ).encode()
-    ).hexdigest()
     with database(workspace) as db:
         db.execute("BEGIN IMMEDIATE")
+        # Episodic search increments access_count. Keep that update in the
+        # same transaction as the turn, including preview and replay rollback.
+        if live_query is not None:
+            facts = recall_taught(db, live_query) if any(
+                word in live_query.casefold() for word in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
+            ) else []
+            meaning = _personal_meaning(db, live_query)
+            live_reply = meaning or (
+                "Tu m’as appris : " + " ; ".join(item["content"] for item in facts[:2])
+                if facts else _local_reply(live_query, _context(db, live_query))
+            )
+        digest = hashlib.sha256(
+            json.dumps(
+                ["written_visual", message, preview_digest] if written_visual else
+                [channel, message, lesson, previous, live_reply, bool(assistant)] + (["shared_identity"] if live_identity else []) + (["immediate"] if immediate else []) + ([True, visual_lesson] if teach_message else [])
+            ).encode()
+        ).hexdigest()
         cached = _existing(db, key, digest)
         if cached:
+            db.rollback()
             return cached
         if live_reply is not None:
             if lesson or not live_reply.strip() or len(live_reply) > 4000:
                 raise ValueError("Incomplete turn")
+            if live_preview:
+                # Identity confirmation uses the existing decision logic, but
+                # even a proposed write is rolled back before returning.
+                identity = _grounded_reply(db, key, message, can_teach=True, immediate=immediate) if live_identity else None
+                db.rollback()
+                return {"reply": identity[0] if identity is not None else live_reply.strip(),
+                        "personal_learning": False}
             if not written_visual:
                 record_observation(
                     db, OWNER, "audio", message, "gemini_live_transcription",
                     confidence=0.8, metadata={"session_turn": key},
                 )
             if live_identity:
-                identity = _identity_reply(db, key, message, can_teach=True)
+                identity = _grounded_reply(db, key, message, can_teach=True, immediate=immediate)
                 if identity is not None:
                     reply, learned = identity
                     return _store(db, key, digest, message, reply, channel, learned)
@@ -639,7 +759,7 @@ def converse(
                         "browser_local_transcription",
                         metadata={"session_turn": key, "confirmed": False},
                     )
-                identity = _identity_reply(db, key, message, can_teach=not local_speech)
+                identity = _grounded_reply(db, key, message, can_teach=not local_speech, immediate=immediate)
                 if identity is not None:
                     reply, learned = identity
                     return _store(db, key, digest, message, reply, channel, learned)
@@ -668,22 +788,28 @@ def _personal_meaning(db, message):
     return associations.recall_meaning(db, m[1].strip()) if m else None
 
 
-def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None):
+def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None, live_preview=False, perception=None, immediate=False):
     """Decide from Chappie's own memory; the provider never supplies a reply or a label."""
     message = message.strip()
-    outline = None
+    label_source = re.sub(r"^ce que tu vois[\s,:]+", "", message, flags=re.IGNORECASE)
+    label = (spoken_object_label(message) or spoken_object_label(label_source)) if camera_active else None
+    relation = associations.interpret(message) if not label else None
+    outline = surface = None
+    views = []
     frame_status = "inactive"
     frame_reason = None
-    if camera_active:
+    if camera_active and (label or visual_question):
         frame_status = "missing" if frame is None else "unusable"
         if frame is not None and len(frame) >= 2:
             try:
-                outline = silhouette(frame[2:], frame[0], frame[1])
+                outline, surface = perception() if perception else perceive(frame[2:], frame[0], frame[1])
             except UnusableSilhouette as exc:
                 frame_reason = exc.reason
+                if frame_reason == "multiple_shapes" and visual_question and not label:
+                    views = separated_views(frame[2:], frame[0], frame[1])
             else:
                 frame_status = "usable"
-    if camera_active and (visual_question or frame is not None):
+    if camera_active and (label or visual_question):
         import logging
         logging.getLogger("uvicorn.error").info(
             "Recipe vision: status=%s reason=%s dimensions=%s channel=%s",
@@ -691,13 +817,10 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
             (frame[0], frame[1]) if frame is not None and len(frame) >= 2 else None,
             "chat" if written_visual else "voice",
         )
-    label_source = re.sub(r"^ce que tu vois[\s,:]+", "", message, flags=re.IGNORECASE)
-    label = (spoken_object_label(message) or spoken_object_label(label_source)) if camera_active else None
-    relation = associations.interpret(message) if not label else None
     explicit = teaching or bool(label) or bool(relation) or message.casefold().startswith(
         ("retiens que ", "garde en mémoire que ")
     )
-    visual_lesson = (label, outline) if label and outline else None
+    visual_lesson = (label, outline, surface) if label and outline else None
 
     if relation:
         reply = associations.acknowledgement(relation)
@@ -715,10 +838,15 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
             reply = "Je ne vois rien pour l’instant."
         elif frame_status == "missing":
             reply = "Je n’ai pas d’image récente. Montre-moi l’objet face à la caméra."
+        elif views:
+            candidates = [recall_visual(workspace, mask, features)["candidate"] for mask, features in views]
+            reply = "De gauche à droite, je distingue des formes — " + ", ".join(
+                f"ressemblance avec « {word} »" if word else "forme inconnue" for word in candidates
+            ) + ". Je ne connais pas leur identité exacte."
         elif frame_status == "unusable":
             reply = "Je reçois l’image, mais je ne distingue pas la forme. Montre-moi un seul objet sur un fond uni."
         else:
-            match = recall_visual(workspace, outline)
+            match = recall_visual(workspace, outline, surface)
             candidate = match.get("candidate")
             reply = (
                 f"Ça ressemble à ce que tu m’as appris à appeler {candidate}." if candidate else
@@ -726,23 +854,16 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                 "Je vois quelque chose, mais je ne sais pas comment ça s’appelle."
             )
     else:
-        with database(workspace) as db:
-            db.execute("BEGIN")
-            query = reformulation.strip() if isinstance(reformulation, str) and 0 < len(reformulation.strip()) <= 4000 else message
-            ctx = _context(db, query)
-            facts = recall_taught(db, query) if any(
-                word in query.casefold() for word in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
-            ) else []
-            meaning = _personal_meaning(db, query)
-            reply = meaning or (
-                "Tu m’as appris : " + " ; ".join(item["content"] for item in facts[:2])
-                if facts else _local_reply(query, ctx)
-            )
+        reply = None
+    query = None
+    if reply is None:
+        query = reformulation.strip() if isinstance(reformulation, str) and 0 < len(reformulation.strip()) <= 4000 else message
     stored = converse(
-        workspace, key, message, live_reply=reply,
+        workspace, key, message, live_reply=reply, live_query=query,
         live_identity=not (written_visual or teaching or label or relation),
         teach_message=explicit and (not label or visual_lesson is not None),
         visual_lesson=visual_lesson, written_visual=written_visual,
         preview_digest=hashlib.sha256(frame).hexdigest() if written_visual and frame else None,
+        live_preview=live_preview, immediate=immediate,
     )
-    return {**stored, "visual_learned": visual_lesson is not None}
+    return {**stored, "visual_learned": not live_preview and visual_lesson is not None}

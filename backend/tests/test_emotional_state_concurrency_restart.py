@@ -222,3 +222,22 @@ def test_negation_does_not_suppress_a_later_positive_cue_in_the_same_clause(
     )
 
     assert result["joy"] >= 3.49
+
+
+def test_normal_and_accelerated_turns_have_same_transition_in_distinct_databases(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(BACKEND / "scripts"))
+    from accelerated_brain import converse, disposition
+    from accelerated_recipe_workspace import initialize_workspace
+
+    _isolate_database(monkeypatch, tmp_path / "normal.sqlite3")
+    recipe = tmp_path / "accelerated"
+    initialize_workspace(recipe)
+    for index, text in enumerate(("Merci !", "Je ne suis pas heureux.", "Comment comprendre mon erreur ?")):
+        normal = server.update_emotions_once("creator", text)
+        converse(recipe, str(index), text)
+        fast = disposition(recipe)["history"][0]["state"]
+        assert fast == pytest.approx(normal, abs=0.1)
+    assert disposition(recipe)["proposal"]["disposition"]["tendency"] == "curious"
+    before = server.get_emotions("creator")
+    converse(recipe, "independent", "danger")
+    assert server.get_emotions("creator") == before

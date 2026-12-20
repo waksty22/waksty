@@ -1,5 +1,13 @@
 # Chappie — finalisation logicielle avant robot
 
+## Recette isolée après #663
+
+Les [22 exercices et la matrice de compatibilité](RECETTE_ENFANT.md) de la branche
+candidate de [#664](https://github.com/waksty22/waksty/pull/664) restent séparés du registre.
+Aucune nouvelle validation humaine ni coche sur Chappie normal. La preuve B3 est incluse ici.
+Sur main `be08f43a`, 42/50 et 74/84 restent acquis. L’intégration de #661 porterait
+uniquement le second compteur à 75/84. Vérifier la configuration de déploiement avant fusion.
+
 ## Reprise du 17 décembre 2026
 
 Le [registre des 50 objectifs](chappie_objectifs.json) est la source des tableaux.
@@ -96,7 +104,15 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
   sur la sonde publique. Contrôler dans Render le SHA, les journaux et les minutes restantes,
   conserver le dernier déploiement sain pour le retour arrière. Éviter un déploiement en double.
 
-### Reprise du 17 décembre 2026 — optimisation et 3D
+### Recette isolée après #663
+
+Les [22 exercices et la matrice de compatibilité](RECETTE_ENFANT.md) de la branche
+candidate de [#664](https://github.com/waksty22/waksty/pull/664) restent séparés du registre.
+Aucune nouvelle validation humaine ni coche sur Chappie normal. La preuve B3 est incluse ici.
+Sur main `be08f43a`, 42/50 et 74/84 restent acquis. L’intégration de #661 porterait
+uniquement le second compteur à 75/84. Vérifier la configuration de déploiement avant fusion.
+
+## Reprise du 17 décembre 2026 — optimisation et 3D
 
 - [#625](https://github.com/waksty22/waksty/pull/625), fusion `7b60d786` :
   huit régressions reproduites sur SQLite et libSQL natif, correction de la
@@ -178,6 +194,13 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
 - La première sortie PCM ne montre aucun gain local établi. Les appels SQL pour 20 associations nouvelles passent de 42 à 2, puis de 42 à 3 en rejeu. Les contrôles lexicaux et la finalisation par file persistante restent actifs.
 - Archive `50fad5628a99a84a9f553d29204ac5ab17951b5b` du second lot, 102 tests Python ciblés et 42 JS réussis. Sur cinq sessions du même banc avec libSQL natif local, 823 appels à `execute` contre 921 sur #635. Ce compteur exclut les validations de transaction et ne mesure pas les paquets réseau. L’identité initialisée vide requiert 27 appels contre 35. Les cinq lectures du monde sont groupées avec leurs limites par source.
 - Chromium hors ligne, micro et WebSocket simulés, 1 440 et 390 px, deux lectures mesurées et un blocage exclu dans chaque format. Parcours clavier et brouillon vérifié sur quatre tailles. Trois processus SQLite, quatre messages source et deux sur la restauration indépendante. La [recette regroupée](RECETTE_AVANT_ROBOT.md) précise les essais humains. Aucun SHA Render attesté depuis cet environnement.
+
+### Recette accélérée après les PR #659 et #660
+
+Le [journal de reprise et protocole Android](RECETTE_ENFANT.md) distingue les deux
+profils, les exercices hors ligne, les observations humaines et les limites de transfert.
+La grille ci-dessous est celle de cette branche. Vérifier la fusion de #661 sur main avant
+d’y reprendre le résultat B3. Aucune modification des coches du registre normal.
 
 <!-- début des tableaux générés -->
 ## Checklist de finalisation

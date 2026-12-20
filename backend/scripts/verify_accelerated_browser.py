@@ -120,6 +120,47 @@ def exercise(browser, url, token, mobile):
         page.reload()
         login()
         expect(history).to_contain_text("un trésor")
+        page.click("#validation summary")
+        expect(page.locator("#check")).to_be_visible()
+        expect(page.locator("#scenario option")).to_have_count(23)
+        page.select_option("#scenario", "17")
+        expect(page.locator("#check")).to_have_value("G1")
+        page.click("#pass")
+        expect(page.locator("#outcome")).to_have_value("observed")
+        page.click("#fail")
+        expect(page.locator("#outcome")).to_have_value("wrong")
+        page.select_option("#device", "Android")
+        page.click("#record-check")
+        expect(page.locator("#attempts")).to_contain_text("Essai 17")
+        page.click("#disposition summary")
+        page.fill("#event-name","Éclat synthétique")
+        page.fill("#consequence","La surface scintille")
+        page.check("#approve-event")
+        page.click("#causal button")
+        expect(page.locator("#affect")).to_contain_text("curiosité")
+        page.select_option("#stage", "I")
+        page.select_option("#check", "I1")
+        page.select_option("#device", "Windows")
+        page.select_option("#outcome", "interface")
+        page.click("#record-check")
+        expect(page.locator("#attempts")).to_contain_text("Test humain échoué")
+        page.reload()
+        login()
+        page.click("#validation summary")
+        page.select_option("#stage", "I")
+        expect(page.locator("#attempts")).to_contain_text("Commande ou annonce inaccessible")
+        with page.expect_download() as downloaded:
+            page.click("#download-checks")
+        exported = downloaded.value.path().read_text(encoding="utf-8")
+        assert "Éclat synthétique" not in exported and '"scenario": 17' in exported
+        assert token not in exported and "un trésor" not in exported
+        page.reload()
+        page.check("#immediate")
+        login()
+        page.fill("#message", "Mélune désigne une poche cousue")
+        page.click("#submit")
+        expect(history.locator("p").last).to_contain_text("J’ai retenu")
+        assert written_posts[-1]["immediate"]
     else:
         def say_by_text(message, expected):
             page.fill("#message", message)
@@ -209,10 +250,27 @@ def exercise(browser, url, token, mobile):
         expect(page.locator("#start-stream")).to_be_visible()
         assert frames.count("eyes") == sent_before_local
         page.click("#camera-stop")
+        page.click("#tones summary")
+        page.fill("#tone-name", "tavrin")
+        page.click("#tone-teach")
+        expect(page.locator("#tone-status")).to_contain_text("accord")
+        for action, expected in (("teach","Son appris"), ("compare","Ressemblance possible")):
+            page.check("#tone-consent")
+            page.click("#tone-" + action)
+            expect(page.locator("#tone-status")).to_contain_text("Écoute en cours")
+            page.evaluate("pulse(1300)")
+            expect(page.locator("#tone-status")).to_contain_text(expected)
+            expect(page.locator("#tone-consent")).not_to_be_checked()
+        page.check("#tone-consent")
+        page.click("#tone-compare")
+        page.click("#tone-stop")
+        expect(page.locator("#tone-status")).to_contain_text("interrompue")
+        say_by_text("Quels sons connais-tu ?", "tavrin")
         page.click("#identity summary")
         page.click("#enroll")
         expect(page.locator("#identity-status")).to_contain_text("accords")
         page.select_option("#modality", "voice")
+        page.fill("#alias", "Profil-Fictif")
         for action, result in [("enroll", "enregistré"), ("verify", "Ressemblance")]:
             page.check("#supervisor")
             page.check("#participant")
@@ -220,8 +278,10 @@ def exercise(browser, url, token, mobile):
             expect(page.locator("#identity-status")).to_contain_text("maintenant")
             page.evaluate("pulse(1800)")
             expect(page.locator("#identity-status")).to_contain_text(result)
+        expect(page.locator("#identity-status")).to_contain_text("Profil-Fictif")
         page.click("#revoke")
         expect(page.locator("#identity-status")).to_contain_text("révoqué")
+        expect(page.locator("#alias")).to_have_value("")
         assert page.evaluate("tracks.every(t=>t.readyState==='ended')")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not errors, errors
@@ -403,7 +463,8 @@ def run(root):
             thread.join(5)
     assert len(memories) >= 2 and len(calls) == 6 and events.count("video") >= 1
     assert VOICE_LESSON in memories[1]["taught_facts"]
-    assert memories[0]["personal_definitions"] == [
+    assert sorted(memories[0]["personal_definitions"], key=lambda item: item["word"]) == [
+        {"word": "mélune", "meaning": "une poche cousue"},
         {"word": "zibou", "meaning": "un trésor"}
     ]
     assert memories[0]["personal_visual_labels"] == ["zibou"]

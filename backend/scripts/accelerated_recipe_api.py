@@ -1,5 +1,8 @@
 """Separate recipe API factory; no production server or provider imports."""
 import asyncio
+from time import perf_counter
+from accelerated_validation import register_validation
+from accelerated_tones import register_tones
 import base64
 import binascii
 import secrets
@@ -18,12 +21,19 @@ from accelerated_runtime_guard import validate_runtime_environment
 from accelerated_dialogue import respond
 from accelerated_dialogue_context import personal_context
 from accelerated_live_turn import MAX_INPUT, wav_bytes
-from accelerated_visual_recipe import UnusableSilhouette, recall_visual, silhouette, teach_visual
+from accelerated_visual_recipe import UnusableSilhouette, recall_visual, perceive, teach_visual
 
 class Lesson(BaseModel):
     word: str = Field(min_length=1, max_length=100)
     meaning: str = Field(min_length=1, max_length=500)
     confirmed: StrictBool = False
+
+class CausalObservation(BaseModel):
+    model_config = {"extra": "forbid", "str_strip_whitespace": True}
+    event: str = Field(min_length=1, max_length=160)
+    outcome: str = Field(min_length=1, max_length=160)
+    confirmed: StrictBool
+
 
 class Turn(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
@@ -33,10 +43,11 @@ class Turn(BaseModel):
     use_assistance: StrictBool = False
     local_speech: StrictBool = False
     teach_message: StrictBool = False
+    immediate: StrictBool = False
     visual: StrictBool = False
     preview_frame: str | None = Field(default=None, max_length=87384)
 
-def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int | None = 1, stream=None, text_provider=None, text_limit=1, identity=False) -> FastAPI:
+def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int | None = 1, stream=None, text_provider=None, text_limit=1, identity=False, version=None, hosted=False) -> FastAPI:
     if ((live_turn_limit is None and (not stream or live_turn))
             or (live_turn_limit is not None and not 1 <= live_turn_limit <= 5)
             or not 1 <= text_limit <= 5):
@@ -72,7 +83,10 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
 
     @app.middleware("http")
     async def private_responses(request, call_next):
+        started = perf_counter()
         response = await call_next(request)
+        if request.url.path == "/recipe/chat":
+            response.headers["Server-Timing"] = f"chat;dur={(perf_counter()-started)*1000:.1f}"
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -105,6 +119,9 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
         if not secrets.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
             raise HTTPException(status_code=401, detail="Recipe authentication required")
 
+    register_tones(app, require_recipe_token, workspace, brain.database, brain.OWNER)
+    register_validation(app, require_recipe_token, workspace, version=version, hosted=hosted,
+                        live=bool(stream), identity=identity)
     if identity:
         from accelerated_identity import register_identity
         register_identity(app, require_recipe_token)
@@ -140,7 +157,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             frame.extend(chunk)
         if len(frame) != expected:
             raise HTTPException(status_code=422, detail="Incomplete frame")
-        return await run_in_threadpool(silhouette, bytes(frame), width, height)
+        return await run_in_threadpool(perceive, bytes(frame), width, height)
 
     @app.post("/recipe/camera/teach")
     async def teach_image(request: Request, width: int = Query(ge=8, le=128),
@@ -152,8 +169,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             raise HTTPException(status_code=422, detail="Explicit visual confirmation required")
         try:
             label = unquote(x_recipe_object, errors="strict")
-            mask = await visual_frame(request, width, height)
-            return await run_in_threadpool(teach_visual, workspace, label, mask, confirmed=True)
+            mask, surface = await visual_frame(request, width, height)
+            return await run_in_threadpool(teach_visual, workspace, label, mask, confirmed=True, surface=surface)
         except UnusableSilhouette as exc:
             raise HTTPException(status_code=422, detail={"silhouette_reason": exc.reason}) from None
         except ValueError:
@@ -165,8 +182,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
                            authorization: str = Header(default="")):
         require_recipe_token(authorization)
         try:
-            mask = await visual_frame(request, width, height)
-            return await run_in_threadpool(recall_visual, workspace, mask)
+            mask, surface = await visual_frame(request, width, height)
+            return await run_in_threadpool(recall_visual, workspace, mask, surface)
         except UnusableSilhouette as exc:
             raise HTTPException(status_code=422, detail={"silhouette_reason": exc.reason}) from None
 
@@ -236,6 +253,19 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
                 disconnected.cancel()
                 await asyncio.gather(task, disconnected, return_exceptions=True)
 
+    @app.get("/recipe/disposition")
+    def disposition(authorization: str = Header(default="")):
+        require_recipe_token(authorization)
+        return brain.disposition(workspace)
+
+    @app.post("/recipe/observation")
+    def observation(data: CausalObservation, authorization: str = Header(default="")):
+        require_recipe_token(authorization)
+        if not data.confirmed:
+            raise HTTPException(422, "Accord requis")
+        brain.submit_observation(workspace, data.event, data.outcome)
+        return brain.disposition(workspace)
+
     @app.get("/recipe/history")
     def load(authorization: str = Header(default=""), before: int | None = Query(None, ge=1, le=2**63-1)):
         require_recipe_token(authorization)
@@ -256,6 +286,9 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             raise HTTPException(status_code=422, detail="Explicit lesson confirmation required")
         lesson = (turn.lesson.word, turn.lesson.meaning) if turn.lesson else None
         try:
+            if turn.immediate and (turn.local_speech or turn.use_assistance or turn.teach_message
+                                   or turn.visual or lesson or not turn.request_id):
+                raise ValueError("Immediate learning is restricted to direct conversation")
             if turn.preview_frame is not None and not turn.visual:
                 raise ValueError("A frame must be intentionally attached")
             if turn.visual:
@@ -296,7 +329,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
 
             return brain.converse(workspace, key, turn.message, lesson=lesson, previous=turn.previous,
                                   assistant=assist if turn.use_assistance and not lesson else None,
-                                  local_speech=turn.local_speech, teach_message=turn.teach_message)
+                                  local_speech=turn.local_speech, teach_message=turn.teach_message, immediate=turn.immediate)
         except brain.Conflict:
             raise HTTPException(409, "Relire la mémoire avant de corriger") from None
         except ValueError:

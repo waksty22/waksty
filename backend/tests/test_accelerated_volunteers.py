@@ -1,0 +1,106 @@
+"""Non-personal procedural stimuli, no bypass of the face or audio extractor."""
+
+import pytest
+import sys
+from pathlib import Path
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from accelerated_recipe_api import create_recipe_app
+from accelerated_recipe_workspace import initialize_workspace
+from accelerated_recipe_environment import build_environment
+
+np = pytest.importorskip("numpy")
+cv2 = pytest.importorskip("cv2")
+
+
+def draw(dx=0, style=0):
+    a = np.full((240, 240), 220, np.uint8)
+
+    def oval(x, y, w, h, t):
+        cv2.ellipse(a, (x + dx, y), (w, h), 0, 0, 360, t, -1)
+
+    oval(120, 116, 76, 99, 66)
+    oval(120, 126, 69, 88, 175)
+    for x in [91, 149]:
+        oval(x, 94 + style, 18, 4, 50)
+        oval(x, 107 + style, 16, 8, 232)
+        oval(x, 107 + style, 7, 8, 25)
+        oval(x - 2, 105 + style, 2, 2, 235)
+    oval(120, 134, 9, 13, 142)
+    oval(120, 148, 10, 3, 99)
+    cv2.ellipse(a, (120 + dx, 159), (29, 17), 0, 10, 170, 60, 4)
+    return cv2.GaussianBlur(a, (5, 5), 1).tobytes()
+
+
+def voiced(f0, order, gain=1):
+    """Harmonic vowel source with different resonances and articulation order."""
+    t = np.arange(8000) / 16000
+    vowels = [(450, 2150), (750, 1200), (315, 950), (600, 1550)]
+    samples = []
+    for index in order:
+        centers = (*vowels[index], 2800)
+        signal = sum(
+            (0.05 / k + sum(np.exp(-(((k * f0 - f) / 120) ** 2)) for f in centers))
+            * np.sin(2 * np.pi * k * f0 * t)
+            for k in range(1, 36)
+        )
+        samples.append(signal * np.hanning(len(t)))
+    return (gain * 2500 * np.concatenate(samples)).astype("<i2").tobytes()
+
+
+@pytest.mark.parametrize("mode", ["face", "voice"])
+def test_explicit_trial(tmp_path, mode):
+    ws = tmp_path / "test"
+    initialize_workspace(ws)
+    env = build_environment(ws, {})
+    env["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"
+    client = TestClient(create_recipe_app(env, None, identity=True))
+    path = "/recipe/identity/" + mode + "/"
+    headers = {
+        "Authorization": "Bearer " + env["CHAPPIE_API_TOKEN"],
+        "Content-Type": "application/octet-stream",
+        "X-Supervisor": "yes",
+        "X-Participant": "yes",
+    }
+    assert (
+        client.post(
+            path + "reserve", headers={**headers, "X-Participant": "no"}
+        ).status_code
+        == 403
+    )
+    headers["X-Profile"] = client.post(path + "reserve", headers=headers).json()[
+        "profile"
+    ]
+
+    def attempt(action, sample):
+        return client.post(path + action, headers=headers, content=sample).json()[
+            "result"
+        ]
+
+    original, comparable, other = (
+        (draw(), draw(2), draw(2, 14))
+        if mode == "face"
+        else (
+            voiced(125, [0, 1, 2, 3]),
+            voiced(126, [3, 1, 0, 2], 0.7),
+            voiced(225, [2, 3, 1, 0]),
+        )
+    )
+    assert attempt("enroll", original) == "enrolled"
+    assert attempt("verify", comparable) == "similar"
+    assert attempt("verify", other) == "unknown"
+    if mode == "face":
+        assert attempt("verify", draw(2, 4)) == "uncertain"
+    headers["X-Supervisor"] = "no"
+    assert (
+        client.post(path + "verify", headers=headers, content=comparable).status_code
+        == 403
+    )
+    assert attempt("revoke", b"") == "revoked"
+    headers["X-Supervisor"] = "yes"
+    assert attempt("verify", original) == "unknown"
+    assert (
+        client.post(path + "enroll", headers=headers, content=original).status_code
+        == 422
+    )

@@ -4,10 +4,11 @@ from pathlib import Path
 import sqlite3
 import re
 
+from accelerated_timing import connection_factory
 from accelerated_recipe_environment import build_environment
 from learning.language import advance_word, init_language_tables, normalize_word, record_heard_word
 from learning.sensory import associate_word_with_observation, init_sensory_tables, record_observation
-from learning.shape_memory import describe_mask, recognize_shape, teach_shape
+from learning.shape_memory import describe_mask, describe_surface, recognize_shape, teach_shape
 from world.world_model import init_world_tables, upsert_world_entity
 
 OWNER = "creator"
@@ -21,21 +22,23 @@ class UnusableSilhouette(ValueError):
         self.reason = reason
 
 
-def _uniform_silhouette(rgba: bytes, width: int, height: int) -> list[str]:
+def _matte(rgba: bytes, width: int, height: int) -> list[str]:
     """Segment one contrasting object against a matte, uniform border."""
     if not (8 <= width <= 128 and 8 <= height <= 128 and len(rgba) == width * height * 4):
         raise UnusableSilhouette("invalid_frame")
     def rgb(x, y):
         start = (y * width + x) * 4
         return rgba[start:start + 3]
-    background = rgb(0, 0)
-    def distance(x, y):
-        return max(abs(a - b) for a, b in zip(rgb(x, y), background))
     border = (
         [(x, y) for x in range(width) for y in (0, height - 1)]
         + [(x, y) for y in range(1, height - 1) for x in (0, width - 1)]
     )
-    if any(distance(x, y) > 24 for x, y in border):
+    from statistics import median
+    samples = [rgb(x, y) for x, y in border]
+    background = tuple(median(sample[i] for sample in samples) for i in range(3))
+    def distance(x, y):
+        return max(abs(a - b) for a, b in zip(rgb(x, y), background))
+    if sum(distance(x, y) > 24 for x, y in border) > max(1, len(border) // 20):
         raise UnusableSilhouette("busy_border")
     mask = ["".join("1" if distance(x, y) >= 55 else "0" for x in range(width))
             for y in range(height)]
@@ -44,6 +47,12 @@ def _uniform_silhouette(rgba: bytes, width: int, height: int) -> list[str]:
         raise UnusableSilhouette("low_contrast")
     if len(points) > width * height * .8:
         raise UnusableSilhouette("object_too_large")
+    return mask
+
+
+def _uniform_silhouette(rgba, width, height):
+    mask = _matte(rgba, width, height)
+    points = {(x, y) for y, row in enumerate(mask) for x, bit in enumerate(row) if bit == "1"}
     visited = set()
     queue = [next(iter(points))]
     visited.add(queue[0])
@@ -63,6 +72,26 @@ def _uniform_silhouette(rgba: bytes, width: int, height: int) -> list[str]:
 
 
 
+def separated_views(rgba, width, height):
+    """Two to four detached objects on a plain background, from left to right."""
+    import cv2
+    import numpy as np
+    mask = _matte(rgba, width, height)
+    binary = np.frombuffer("".join(mask).encode(), np.uint8).reshape(height, width) - 48
+    count, labels, stats, centers = cv2.connectedComponentsWithStats(binary)
+    indices = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] >= max(24, width*height*.02)]
+    if not 2 <= len(indices) <= 4:
+        return []
+    views = []
+    for i in sorted(indices, key=lambda i: centers[i, 0]):
+        x, y, w, h, _ = stats[i]
+        if x == 0 or y == 0 or x+w == width or y+h == height or min(w,h) < 5:
+            return []
+        rows = [bytes(row).decode("ascii") for row in (labels == i).astype(np.uint8)+48]
+        views.append((rows, describe_surface(rows, rgba)))
+    return views
+
+
 def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
     """Keep the exact uniform-background path; try conservative foreground segmentation otherwise."""
     try:
@@ -73,6 +102,8 @@ def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
         original_reason = exc.reason
     import cv2
     import numpy as np
+    if original_reason == "multiple_shapes" and separated_views(rgba, width, height):
+        raise UnusableSilhouette(original_reason)
     if min(width, height) < 24:
         raise UnusableSilhouette(original_reason)
     image = np.frombuffer(rgba, dtype=np.uint8).reshape(height, width, 4)
@@ -104,6 +135,11 @@ def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
     return mask
 
 
+def perceive(rgba, width, height):
+    mask = silhouette(rgba, width, height)
+    return mask, describe_surface(mask, rgba)
+
+
 def _database(workspace: Path) -> Path:
     return Path(build_environment(workspace, {})["CHAPPIE_SQLITE_PATH"])
 
@@ -111,7 +147,7 @@ def _database(workspace: Path) -> Path:
 from accelerated_teaching_memory import initialize_teaching_memory, learn_once
 
 
-def teach_visual(workspace: Path, label: str, mask: list[str], *, confirmed: bool):
+def teach_visual(workspace: Path, label: str, mask: list[str], *, confirmed: bool, surface=None):
     if confirmed is not True:
         raise ValueError("Explicit visual confirmation required.")
     word = normalize_word(label)
@@ -125,10 +161,10 @@ def teach_visual(workspace: Path, label: str, mask: list[str], *, confirmed: boo
         db.commit()
         with db:
             db.execute("BEGIN IMMEDIATE")
-            return teach_visual_in_transaction(db, word, mask)
+            return teach_visual_in_transaction(db, word, mask, surface)
 
 
-def teach_visual_in_transaction(db, word, mask, *, keep_note=True):
+def teach_visual_in_transaction(db, word, mask, surface=None, *, keep_note=True):
     """Attach the user's label and contour in the caller's transaction."""
     word = normalize_word(word)
     describe_mask(mask)
@@ -142,7 +178,8 @@ def teach_visual_in_transaction(db, word, mask, *, keep_note=True):
     # from transport bytes or a claim that the software knew the label.
     observation = record_observation(
         db, OWNER, "vision", word, "recipe_supervised_visual_annotation",
-        metadata={"semantic_analysis_performed": True, "analysis_origin": "human_supervisor"},
+        metadata={"semantic_analysis_performed": True, "analysis_origin": "human_supervisor",
+                  **({"surface_v1": surface} if surface is not None else {})},
     )
     associate_word_with_observation(db, OWNER, word, observation["observation_id"],
                                    "Object explicitly named and confirmed by the supervisor")
@@ -181,10 +218,10 @@ def spoken_object_label(transcript):
 
 
 
-def recall_visual(workspace: Path, mask: list[str]):
-    with closing(sqlite3.connect(_database(workspace).as_uri() + "?mode=ro", uri=True)) as db:
+def recall_visual(workspace: Path, mask: list[str], surface=None):
+    with closing(sqlite3.connect(_database(workspace).as_uri() + "?mode=ro", uri=True, factory=connection_factory())) as db:
         db.row_factory = sqlite3.Row
         # A fresh workspace, including one with only a textual lesson, is unknown.
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='word_visual_associations'").fetchone():
             return dict(UNKNOWN)
-        return recognize_shape(db, OWNER, mask)
+        return recognize_shape(db, OWNER, mask, surface=surface)

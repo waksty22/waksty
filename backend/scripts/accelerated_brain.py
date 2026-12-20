@@ -1,11 +1,13 @@
 """One private workspace per recipe owner. No production bootstrap or network."""
 
+from datetime import datetime, timezone
 import hashlib
 import json
 import re
 import sqlite3
 from contextlib import closing, contextmanager
 
+from accelerated_timing import connection_factory
 import accelerated_associations as associations
 from accelerated_object_dialogue import object_turn
 from accelerated_tones import recall_names
@@ -13,11 +15,13 @@ from learning.object_learning import init_object_learning_tables
 
 from accelerated_teaching_memory import initialize_teaching_memory, learn_once, recall_taught, recent_taught
 from accelerated_visual_recipe import (
-    UnusableSilhouette, recall_visual, perceive, spoken_object_label, teach_visual_in_transaction,
+    UnusableSilhouette, recall_visual, separated_views, perceive, spoken_object_label, teach_visual_in_transaction,
 )
 from accelerated_confirmed_teaching import teach_in_transaction
 from accelerated_recipe_environment import build_environment
 
+from cognition import affect, development
+from learning import causal_learning
 from cognition.shared_brain import get_shared_brain_snapshot
 from learning.language import (
     correct_word_definition,
@@ -42,7 +46,7 @@ class Conflict(ValueError):
 @contextmanager
 def database(workspace):
     path = build_environment(workspace, {})["CHAPPIE_SQLITE_PATH"]
-    with closing(sqlite3.connect(path, timeout=4)) as db:
+    with closing(sqlite3.connect(path, timeout=4, factory=connection_factory())) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA trusted_schema=OFF")
@@ -84,6 +88,10 @@ def database(workspace):
                 DEFERRABLE INITIALLY DEFERRED)""")
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'memories_v19'").fetchone():
             initialize_teaching_memory(db)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='affective_history'").fetchone():
+            development.init_development_tables(db)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='causal_experiments'").fetchone():
+            causal_learning.init_causal_learning_tables(db)
         with db:
             associations.init_associations(db)
             yield db
@@ -558,6 +566,25 @@ def _existing(db, request_id, digest):
         return {"reply": row["content"], "personal_learning": bool(row["learned"])}
 
 
+def disposition(workspace):
+    with database(workspace) as db:
+        db.execute("BEGIN")
+        return {"history": development.list_affective_history(db, OWNER, 3),
+                "proposal": development.suggested_initiative(db, OWNER)}
+
+
+def submit_observation(workspace, event, outcome):
+    with database(workspace) as db:
+        db.execute("BEGIN IMMEDIATE")
+        seen = db.execute(
+            "SELECT id FROM causal_observations WHERE user_id=? AND event=? AND outcome=? AND source_type='taught'",
+            (OWNER, event.strip(), outcome.strip()),
+        ).fetchone()
+        if not seen:
+            causal_learning.record_observation(db, OWNER, event, outcome, source_type="taught",
+                                                evidence="Supervised recipe observation")
+
+
 def _store(db, key, digest, message, reply, channel, learned):
     now = utc_now()
     ids = [
@@ -567,6 +594,14 @@ def _store(db, key, digest, message, reply, channel, learned):
         ).lastrowid
         for role, content in (("user", message), ("assistant", reply))
     ]
+    # The conversation write owns the lock. Preview, cancellation and retries
+    # must never leave an additional affective sample.
+    last = development.list_affective_history(db, OWNER, 1)
+    prior = dict(joy=40, fear=20, curiosity=75, frustration=5, sadness=5, energy=100)
+    if last:
+        prior.update(last[0]["state"], updated_at=last[0]["created_at"])
+    state, event, _, _, _ = affect.transition(prior, affect.cues(message), datetime.now(timezone.utc))
+    development.record_affective_snapshot(db, OWNER, state, source=channel, event_label=event)
     sync_autobiographical_events(
         db, OWNER, commit=False, conversation_ids=ids, include_counts=False
     )
@@ -745,6 +780,7 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     label = (spoken_object_label(message) or spoken_object_label(label_source)) if camera_active else None
     relation = associations.interpret(message) if not label else None
     outline = surface = None
+    views = []
     frame_status = "inactive"
     frame_reason = None
     if camera_active and (label or visual_question):
@@ -754,6 +790,8 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                 outline, surface = perception() if perception else perceive(frame[2:], frame[0], frame[1])
             except UnusableSilhouette as exc:
                 frame_reason = exc.reason
+                if frame_reason == "multiple_shapes" and visual_question and not label:
+                    views = separated_views(frame[2:], frame[0], frame[1])
             else:
                 frame_status = "usable"
     if camera_active and (label or visual_question):
@@ -785,6 +823,11 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
             reply = "Je ne vois rien pour l’instant."
         elif frame_status == "missing":
             reply = "Je n’ai pas d’image récente. Montre-moi l’objet face à la caméra."
+        elif views:
+            candidates = [recall_visual(workspace, mask, features)["candidate"] for mask, features in views]
+            reply = "De gauche à droite, je distingue des formes — " + ", ".join(
+                f"ressemblance avec « {word} »" if word else "forme inconnue" for word in candidates
+            ) + ". Je ne connais pas leur identité exacte."
         elif frame_status == "unusable":
             reply = "Je reçois l’image, mais je ne distingue pas la forme. Montre-moi un seul objet sur un fond uni."
         else:

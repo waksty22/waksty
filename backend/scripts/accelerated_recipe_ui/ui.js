@@ -2,7 +2,7 @@
 const field = id => document.getElementById(id);
 const transcript = field("conversation");
 const auth = () => ({Authorization:"Bearer " + field("token").value.trim()});
-let lastRecipeTurn = null;
+let lastRecipeTurn = null, lastTimings = null;
 let before = null, loading = 0, pending = null, previous = null;
 function proposedLesson(message) {
   if (/^(?:qui|que|quoi|quel(?:le)?s?|comment|où|pourquoi|quand)\b/iu.test(message.trim())) return null;
@@ -203,6 +203,8 @@ async function sendTurn(teaching, teachMessage = false) {
     pending = null;
     lastRecipeTurn = payload.request_id;
     const duration = response.headers.get("Server-Timing")?.match(/chat;dur=([0-9.]+)/)?.[1];
+    lastTimings = {roundtrip_ms:Math.round(performance.now()-started)};
+    if (duration) lastTimings.server_ms = Number(duration);
     field("timings").textContent = "Échange " + lastRecipeTurn + " · aller-retour " +
       Math.round(performance.now()-started) + " ms · serveur " + (duration || "inconnu") +
       " ms · image " + (payload.preview_frame ? "transmise" : "absente");
@@ -940,6 +942,13 @@ field("voice").addEventListener("toggle",()=>{
 (() => {
   const panel = field("validation-panel"), note = field("validation-note");
   const stage = field("stage"), check = field("check"), form = field("observation");
+  const scenario = field("scenario");
+  field("pass").onclick = () => { outcome.value = "observed"; };
+  field("fail").onclick = () => {
+    outcome.value = "wrong";
+    outcome.focus();
+    status.textContent = "Choisis le motif puis enregistre.";
+  };
   const outcome = field("outcome"), status = field("validation-status");
   const area = field("validation"), submit = field("record-check");
   let report, pendingAttempt, trace;
@@ -957,9 +966,10 @@ field("voice").addEventListener("toggle",()=>{
     const rows = report.attempts.filter(a => a.objective === check.value);
     if (!rows.length) paragraph(list,"Aucun essai enregistré pour cet objectif.");
     for (const a of rows) {
-      paragraph(list,[a.recorded_at + " UTC", a.device, a.outcome === "observed" ?
+      paragraph(list,[a.scenario && "Essai " + a.scenario, a.recorded_at + " UTC", a.device, a.outcome === "observed" ?
         "Test humain réussi" : "Test humain échoué", report.outcomes[a.outcome],
         a.elapsed_ms === null ? "" : a.elapsed_ms + " ms", a.version || "Version inconnue",
+        a.timings && Object.entries(a.timings).map(([k,v])=>k + " " + v).join(" · "),
         a.turn && "Échange " + a.turn].filter(Boolean).join(" · "));
     }
   }
@@ -969,7 +979,12 @@ field("voice").addEventListener("toggle",()=>{
     box.replaceChildren();
     paragraph(box,item.status + " · " + item.module);
     paragraph(box,item.conditions);
-    paragraph(box,item.exercise);
+    const probe = item.scenarios.find(s => s.number === Number(scenario.value));
+    paragraph(box,probe ? probe.exercise : item.exercise);
+    if (probe) paragraph(box,"Attendu pour cet essai — " + probe.expected);
+    paragraph(box,item.comparison);
+    paragraph(box,item.scope === "externe" ? "Version normale à préciser ci-dessous." : "Recette · " + (report.version || "Version inconnue"));
+
     paragraph(box,"Critère de Chappie normal — " + item.expected);
     paragraph(box,"En cas d’échec — " + item.diagnostic);
     const proof = document.createElement("details");
@@ -986,6 +1001,11 @@ field("voice").addEventListener("toggle",()=>{
     for (const [key,label] of Object.entries(report.outcomes)) {
       if (external || key !== "observed" || item.status !== "Bloqué") outcome.add(new Option(label,key));
     }
+    field("pass").disabled = (!external && item.status === "Bloqué") || (report.hosted && probe?.number === 13);
+    if (report.hosted && probe?.number === 13) {
+      paragraph(box,"Reprise persistante à essayer sur PC uniquement.");
+      outcome.querySelector('option[value="observed"]')?.remove();
+    }
     field("elapsed").value = "";
     field("attach-turn").checked = false;
     trace = field("external-sha").required ? null : lastRecipeTurn;
@@ -997,14 +1017,36 @@ field("voice").addEventListener("toggle",()=>{
   function selectStage() {
     check.replaceChildren();
     report.objectives.filter(o => o.id.startsWith(stage.value)).forEach(o => {
-      const row = report.attempts.find(a => a.objective === o.id && a.version && o.scope === "recette" && a.version === report.version);
+      const row = report.attempts.find(a => !a.scenario && a.objective === o.id && a.version && o.scope === "recette" && a.version === report.version);
       const mark = row ? (row.outcome === "observed" ? "✓ " : "✗ ") : "";
       check.add(new Option(mark + o.id + " · " + o.title, o.id));
     });
     protocol();
   }
-  stage.onchange = selectStage;
-  check.onchange = protocol;
+  function refreshCampaign() {
+    const value = scenario.value;
+    scenario.replaceChildren(new Option("Tous les objectifs",""));
+    const probes = report.objectives.flatMap(o => o.scenarios.map(p => ({...p, objective:o.id})));
+    for (const p of probes.sort((a,b) => a.number-b.number)) {
+      const row = report.attempts.find(a => a.scenario === p.number && a.version && a.version === report.version);
+      const mark = row ? (row.outcome === "observed" ? "✓ " : "✗ ") : "";
+      const option = new Option(mark + p.number + " · " + p.exercise, String(p.number));
+      option.dataset.target = p.objective;
+      scenario.add(option);
+    }
+    scenario.value = value;
+  }
+  scenario.onchange = () => {
+    const target = scenario.selectedOptions[0].dataset.target;
+    if (target) {
+      stage.value = target[0];
+      selectStage();
+      check.value = target;
+    }
+    protocol();
+  };
+  stage.onchange = () => { scenario.value = ""; selectStage(); };
+  check.onchange = () => { scenario.value = ""; protocol(); };
   area.ontoggle = async () => {
     if (!area.open || submit.disabled) return;
     if (report) {
@@ -1020,6 +1062,7 @@ field("voice").addEventListener("toggle",()=>{
       const response = await fetch("/recipe/validation",{headers:auth(), credentials:"omit"});
       if (!response.ok) throw Error();
       report = await response.json();
+      refreshCampaign();
       note.textContent = (report.version || "Version non vérifiée") +
         (report.hosted ? " · Serveur temporaire. Exporte tes essais avant un redémarrage." : " · Journal du dossier de recette.");
       selectStage();
@@ -1032,13 +1075,14 @@ field("voice").addEventListener("toggle",()=>{
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled) return;
-    const data = {session:report.session, objective:check.value, device:field("device").value,
+    const data = {session:report.session, objective:check.value, scenario:Number(scenario.value)||null, device:field("device").value,
       external_version:field("external-sha").value || null,
       outcome:outcome.value, turn:field("attach-turn").checked ? trace : null,
       elapsed_ms:field("elapsed").value === "" ? null : Number(field("elapsed").value)};
+    if (data.turn && trace === lastRecipeTurn) data.timings = lastTimings;
     const key = JSON.stringify(data);
     if (pendingAttempt?.key !== key) pendingAttempt = {key, id:crypto.randomUUID()};
-    stage.disabled = check.disabled = submit.disabled = true;
+    scenario.disabled = stage.disabled = check.disabled = submit.disabled = true;
     try {
       const response = await fetch("/recipe/validation",{method:"POST", credentials:"omit",
         headers:{...auth(),"Content-Type":"application/json"},
@@ -1046,6 +1090,7 @@ field("voice").addEventListener("toggle",()=>{
       if (!response.ok) throw Error();
       const saved = await response.json();
       report.attempts.unshift(saved);
+      refreshCampaign();
       pendingAttempt = null;
       const selected = check.value;
       selectStage();
@@ -1054,7 +1099,7 @@ field("voice").addEventListener("toggle",()=>{
       status.textContent = "Essai enregistré.";
     } catch {
       status.textContent = "Enregistrement non confirmé. Réessaie ou recharge après un redémarrage.";
-    } finally { stage.disabled = check.disabled = submit.disabled = false; }
+    } finally { scenario.disabled = stage.disabled = check.disabled = submit.disabled = false; }
   };
   field("download-checks").onclick = () => {
     const {attempts,objectives,version,outcomes} = report;
@@ -1066,3 +1111,36 @@ field("voice").addEventListener("toggle",()=>{
     setTimeout(()=>URL.revokeObjectURL(link.href),30000);
   };
 })();
+
+async function inspectDisposition(observation) {
+  const panel = field("affect");
+  const button = field("causal").querySelector("button");
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const response = await fetch(observation ? "/recipe/observation" : "/recipe/disposition",
+      observation ? {method:"POST", headers:{...auth(),"Content-Type":"application/json"},
+        body:JSON.stringify(observation), credentials:"omit"} : {headers:auth(), credentials:"omit"});
+    if (!response.ok) throw Error();
+    const {history,proposal} = await response.json();
+    if (observation) field("causal").reset();
+    panel.replaceChildren();
+    for (const event of history) {
+      const p = document.createElement("p"), s = event.state;
+      p.textContent = s ? [event.event_label, "joie " + s.joy, "curiosité " + s.curiosity,
+        "peur " + s.fear, "frustration " + s.frustration, "tristesse " + s.sadness, "énergie " + s.energy].join(" · ") : "État non vérifiable";
+      panel.append(p);
+    }
+    const question = proposal.question;
+    panel.append(document.createTextNode(question ? question.topic + " — " + question.prompt :
+      "Aucune initiative pour le moment. Il faut trois échanges cohérents et une observation à explorer."));
+  } catch {
+    panel.textContent = "État indisponible. Vérifie la connexion puis actualise.";
+  } finally { button.disabled = false; }
+}
+field("inspect").onclick = () => inspectDisposition();
+field("causal").onsubmit = event => {
+  event.preventDefault();
+  inspectDisposition({event:field("event-name").value, outcome:field("consequence").value,
+    confirmed:field("approve-event").checked});
+};

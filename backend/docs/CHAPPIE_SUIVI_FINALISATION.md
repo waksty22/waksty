@@ -1,5 +1,13 @@
 # Chappie — finalisation logicielle avant robot
 
+## Recette isolée après #663
+
+Les [22 exercices et la matrice de compatibilité](RECETTE_ENFANT.md) de la branche
+candidate de [#664](https://github.com/waksty22/waksty/pull/664) restent séparés du registre.
+Aucune nouvelle validation humaine ni coche sur Chappie normal. La preuve B3 est incluse ici.
+Sur main `be08f43a`, 42/50 et 74/84 restent acquis. L’intégration de #661 porterait
+uniquement le second compteur à 75/84. Vérifier la configuration de déploiement avant fusion.
+
 ## Reprise du 17 décembre 2026
 
 Le [registre des 50 objectifs](chappie_objectifs.json) est la source des tableaux.
@@ -96,7 +104,15 @@ Les nombres mesurent le logiciel testé, sans présumer de la version déployée
   sur la sonde publique. Contrôler dans Render le SHA, les journaux et les minutes restantes,
   conserver le dernier déploiement sain pour le retour arrière. Éviter un déploiement en double.
 
-### Reprise du 17 décembre 2026 — optimisation et 3D
+### Recette isolée après #663
+
+Les [22 exercices et la matrice de compatibilité](RECETTE_ENFANT.md) de la branche
+candidate de [#664](https://github.com/waksty22/waksty/pull/664) restent séparés du registre.
+Aucune nouvelle validation humaine ni coche sur Chappie normal. La preuve B3 est incluse ici.
+Sur main `be08f43a`, 42/50 et 74/84 restent acquis. L’intégration de #661 porterait
+uniquement le second compteur à 75/84. Vérifier la configuration de déploiement avant fusion.
+
+## Reprise du 17 décembre 2026 — optimisation et 3D
 
 - [#625](https://github.com/waksty22/waksty/pull/625), fusion `7b60d786` :
   huit régressions reproduites sur SQLite et libSQL natif, correction de la

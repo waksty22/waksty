@@ -135,3 +135,30 @@ def test_grounded_property_correction_comparison_and_inverse(tmp_path):
     with database(ws) as db:
         assert db.execute("SELECT previous_value FROM object_property_history").fetchone()[0] == "ambre"
         assert db.execute("SELECT COUNT(*) FROM world_relations").fetchone()[0] == 1
+
+
+def test_perspective_two_objects_and_supervised_category(tmp_path):
+    ws = tmp_path / "matte"
+    initialize_workspace(ws)
+    red, blue = (shoe(colour) for colour in ((200,38,25), (22,40,190)))
+    def see(key, frame, text="Que vois-tu ?"):
+        return decide_live(ws, key, text, True, frame, True, written_visual=True)
+    assert see("teach", red, "Ceci est un movilo.")["visual_learned"]
+    image = np.frombuffer(red[2:], np.uint8).reshape((96,96,4))
+    warp = cv2.getPerspectiveTransform(np.float32([[0,0],[95,0],[95,95],[0,95]]),
+                                       np.float32([[8,6],[85,0],[88,95],[5,91]]))
+    angled = cv2.warpPerspective(image,warp,(96,96),borderValue=(245,245,245,255))
+    assert "movilo" in see("angled",red[:2]+angled.tobytes())["reply"]
+    assert "movilo" not in see("unknown",blue)["reply"]
+    assert see("different",blue,"Ça, c’est un kisuro.")["visual_learned"]
+    second = np.frombuffer(blue[2:], np.uint8).reshape((96,96,4))
+    scene = cv2.resize(np.concatenate([second,image],axis=1),(128,64),interpolation=cv2.INTER_NEAREST)
+    pair = bytes([128,64])+scene.tobytes()
+    assert not see("ambiguous",pair,"Ceci est un syrol.")["visual_learned"]
+    result = see("both",pair)["reply"]
+    assert result.index("kisuro") < result.index("movilo")
+    assert converse(ws,"category","La catégorie du movilo est patin",immediate=True)["personal_learning"]
+    assert "patin" in converse(ws,"recall","Quelle est la catégorie du movilo ?")["reply"]
+    assert "patin" not in converse(ws,"different-object","Quelle est la catégorie du kisuro ?")["reply"]
+    with database(ws) as db:
+        assert not db.execute("SELECT 1 FROM personal_vocabulary WHERE word='syrol'").fetchone()

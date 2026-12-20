@@ -80,6 +80,17 @@ function play(owner, bytes) {
   source.connect(ctx.destination);
   const time = Math.max(ctx.currentTime+0.008,owner.end);
   if (owner.first === null) {
+    owner.output = null;
+    const end = owner.speechEnd;
+    source.onended = () => {
+      if (current !== owner || owner.speechEnd !== end || !ctx.getOutputTimestamp) return;
+      const stamp = ctx.getOutputTimestamp();
+      if (!(stamp.contextTime > 0 && stamp.performanceTime > 0)) return;
+      const estimate = Math.round(stamp.performanceTime + 1000*(time-stamp.contextTime) - end);
+      if (estimate < 0 || estimate > performance.now()-end) return;
+      owner.output = estimate;
+      if (owner.display) owner.display();
+    };
     owner.first = Math.round(performance.now()-owner.speechEnd + 1000*(time-ctx.currentTime));
   }
   source.start(time);
@@ -135,13 +146,28 @@ start.onclick = async () => {
         last = msg.remaining === 0;
         lastRecipeTurn = msg.saved ? msg.turn_id : null;
         const m = msg.metrics;
-        field("timings").textContent = [
+        active.display = () => {
+          if (msg.saved && lastRecipeTurn !== msg.turn_id) return;
+          const values = {...m, speech_ms:active.duration, scheduled_ms:active.first, estimated_output_ms:active.output};
+          lastTimings = Object.fromEntries(Object.entries(values).filter(([key,v]) =>
+            Number.isFinite(v) && v >= 0 && !/^(?:preview_|context_)(?:non_sql|transaction|write)_ms$|^preview_read_ms$/.test(key)));
+          field("timings").textContent = [
           "Échange " + msg.turn_id, "décision provisoire " + (m.preview_ms ?? "—"), "vision " + (m.perception_ms ?? "—"),
           "Parole détectée " + active.duration, "contexte " + m.context_ms,
           "ouverture fournisseur " + m.connect_ms, "fin d’envoi au premier PCM " + m.first_pcm_ms,
-          "stockage " + (m.storage_ms ?? "—"),
-          "fin de parole à la lecture programmée " + active.first
+          "capture au relais " + (m.capture_bridge_ms ?? "—"),
+          "dernière transcription reçue " + (m.transcription_ms ?? "—"),
+          "consigne au premier PCM fournisseur " + (m.provider_pcm_ms ?? "—"),
+          "lecture SQL contexte " + (m.context_read_ms ?? "—"),
+          "décision finale hors SQL " + (m.decision_non_sql_ms ?? "—"),
+          "lecture SQL " + (m.decision_read_ms ?? "—"), "écriture SQL " + (m.decision_write_ms ?? "—"),
+          "transaction " + (m.decision_transaction_ms ?? "—"),
+          "total final " + (m.storage_ms ?? "—"),
+          "fin de parole à la sortie estimée " + (active.output ?? "—"),
+          "fin de parole à la lecture programmée " + (active.first ?? "—")
         ].join(" · ") + " (ms). Ces durées se chevauchent. Sortie audible à vérifier.";
+        };
+        active.display();
         field("result").textContent = msg.visual_learned ? "Nom et contour retenus ensemble." : msg.learned ? "Tes mots sont retenus. Aucun contour ajouté." : msg.saved ? (msg.spoken === false ? "La réponse de Chappie est disponible par écrit." : "") : "Transcription incomplète. Échange non enregistré.";
         loadHistory().catch(()=>field("result").textContent="Historique indisponible.");
       }
@@ -191,7 +217,7 @@ start.onclick = async () => {
           return;
         }
       }
-      active.first = null;
+      active.first = active.output = active.display = null;
       active.duration = Math.round(active.speechEnd-active.began);
       ws.send("end");
       status.textContent = "Chappie réfléchit…";
@@ -333,7 +359,7 @@ async function compare(action) {
     if (capture!==owner) return;
     if (action === "enroll" && result.result === "enrolled" && pseudonym) aliases.set(kind,pseudonym);
     const who = aliases.get(kind);
-    notice.textContent = {enrolled:"Profil enregistré dans cet onglet.",similar:"Ressemblance possible, identité non prouvée.",unknown:"Aucune correspondance fiable."}[result.result];
+    notice.textContent = {enrolled:"Profil enregistré dans cet onglet.",similar:"Ressemblance possible, identité non prouvée.",unknown:"Aucune correspondance fiable.",uncertain:"Ressemblance incertaine. Aucune identité attribuée."}[result.result];
     if (result.result === "similar" && who) notice.textContent += " Profil comparé · " + who;
   } catch {
     if (capture!==owner) return;

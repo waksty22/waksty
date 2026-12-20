@@ -11,7 +11,7 @@ _WORD = r"[^\W\d_]+(?:-[^\W\d_]+)*"
 _OBJECT = rf"(?:(?:le|la|les|mon|ma|ce|cette) |l')?({_WORD})"
 _DIRECTIONS = {"à gauche de": "à droite de", "à droite de": "à gauche de",
                "devant": "derrière", "derrière": "devant"}
-_KEYS = "couleur|texture|taille|forme|fonction|usage|matière"
+_KEYS = "couleur|texture|taille|forme|fonction|usage|matière|catégorie"
 _VALUE = rf"{_WORD}(?: {_WORD}){{0,6}}"
 
 
@@ -54,7 +54,7 @@ def object_turn(db, message, *, can_teach):
     if not lookup:
         lookup = re.fullmatch(rf"quelle est la ({_KEYS}) de {_OBJECT}", text)
         if lookup:
-            key = lookup[1].replace("è", "e")
+            key = lookup[1].replace("è", "e").replace("é", "e")
     if lookup:
         word = lookup.groups()[-1]
         if not _known(db, word):
@@ -111,7 +111,7 @@ def object_turn(db, message, *, can_teach):
         if not fact:
             return None
         key, word, value, old = fact.groups()
-        key = key.replace("è", "e")
+        key = key.replace("è", "e").replace("é", "e")
     if not _known(db, word):
         return unknown, False
     prior = _properties(db, word, key)

@@ -2,6 +2,7 @@
 import asyncio
 from time import perf_counter
 from accelerated_validation import register_validation
+from accelerated_tones import register_tones
 import base64
 import binascii
 import secrets
@@ -111,6 +112,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
         if not secrets.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
             raise HTTPException(status_code=401, detail="Recipe authentication required")
 
+    register_tones(app, require_recipe_token, workspace, brain.database, brain.OWNER)
     register_validation(app, require_recipe_token, workspace, version=version, hosted=hosted,
                         live=bool(stream), identity=identity)
     if identity:

@@ -12,7 +12,7 @@ from accelerated_brain import database
 from accelerated_protocols import PROTOCOLS
 
 REGISTRY = Path(__file__).resolve().parents[1] / "docs" / "chappie_objectifs.json"
-IN_APP = set("A1 A2 B1 B3 B4 C2 C3 C5 C6 D1 D2 D3 D6 D7 E1 E2 E5 F2 I1 I2".split())
+IN_APP = set("A1 A2 B1 B3 B4 C2 C3 C5 C6 D1 D2 D3 D6 D7 E1 E2 E3 E5 F2 I1 I2".split())
 LIVE = set("A2 B4 D1 D2 D3 D6 D7".split())
 CAMERA = set("B4 C3 E1 E5".split())
 OUTCOMES = {
@@ -54,6 +54,8 @@ def checklist(live, identity):
             conditions += " Micro, Gemini Live activé et quota autorisé."
         if key in CAMERA:
             conditions += " Caméra et objet bien éclairé."
+        if key == "E3":
+            conditions += " Micro, accord par capture et source de tonalité stable."
         if key == "E2":
             conditions += " Caméra ou micro, personne volontaire et superviseur."
         available = key in IN_APP and (key not in LIVE or live) and (key != "E2" or identity)

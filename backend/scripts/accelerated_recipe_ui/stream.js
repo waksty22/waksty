@@ -211,6 +211,24 @@ window.addEventListener("recipe-stop",suspend);
 document.addEventListener("visibilitychange",()=>{ if (document.hidden) suspend(); });
 
 const profiles = new Map();
+const aliases = new Map();
+const alias = field("alias");
+const toneNotice = field("tone-status");
+const toneConsent = field("tone-consent");
+function forgetLocal(kind) {
+  profiles.delete(kind);
+  aliases.delete(kind);
+  if (mode.value === kind) {
+    alias.value = "";
+    alias.disabled = false;
+  }
+}
+function selectProfile() {
+  alias.value = aliases.get(mode.value) || "";
+  alias.disabled = profiles.has(mode.value);
+  participant.checked = supervisor.checked = false;
+  notice.textContent = "";
+}
 const notice = field("identity-status");
 const mode = field("modality");
 const participant = field("participant"), supervisor = field("supervisor");
@@ -219,10 +237,18 @@ function cancelCapture() {
   if (!owner) return;
   capture = null;
   owner.controller.abort();
+  clearTimeout(owner.deadline);
   clearTimeout(owner.timer);
   owner.reject?.(new Error());
   closeMedia(owner);
   mode.disabled = false;
+  if (owner.tone) {
+    field("tone-stop").disabled = true;
+    toneConsent.checked = false;
+    if (!owner.done) toneNotice.textContent = "Capture interrompue. Vérifie le résultat avant de réessayer.";
+  } else {
+    alias.disabled = profiles.has(mode.value);
+  }
 }
 function faceFrame() {
   if (!stream || !camera.videoWidth) throw new Error();
@@ -259,13 +285,15 @@ async function identityRequest(kind,action,owner,body) {
 async function revoke(kind) {
   cancelCapture();
   participant.checked = supervisor.checked = false;
+  aliases.delete(kind);
+  if (mode.value === kind) alias.value = "";
   if (!profiles.has(kind)) {
     notice.textContent = "Aucun profil dans cet onglet pour cette modalité.";
     return;
   }
   try {
     await identityRequest(kind,"revoke");
-    profiles.delete(kind);
+    forgetLocal(kind);
     notice.textContent = "Profil révoqué.";
   } catch {
     notice.textContent = "Révocation non confirmée. Réessaie. Expiration automatique après dix minutes.";
@@ -282,6 +310,8 @@ async function compare(action) {
     return;
   }
   stopSpeech();
+  const pseudonym = alias.value.trim();
+  alias.disabled = true;
   const owner = capture = {controller:new AbortController()};
   mode.disabled = true;
   try {
@@ -292,10 +322,19 @@ async function compare(action) {
       const result = await identityRequest(kind,"reserve",owner);
       if (capture!==owner) return;
       profiles.set(kind,result.profile);
+      setTimeout(() => {
+        if (profiles.get(kind) === result.profile) {
+          forgetLocal(kind);
+          notice.textContent = "Profil temporaire expiré.";
+        }
+      }, 600000);
     }
     const result = await identityRequest(kind,action,owner,sample);
     if (capture!==owner) return;
+    if (action === "enroll" && result.result === "enrolled" && pseudonym) aliases.set(kind,pseudonym);
+    const who = aliases.get(kind);
     notice.textContent = {enrolled:"Profil enregistré dans cet onglet.",similar:"Ressemblance possible, identité non prouvée.",unknown:"Aucune correspondance fiable."}[result.result];
+    if (result.result === "similar" && who) notice.textContent += " Profil comparé · " + who;
   } catch {
     if (capture!==owner) return;
     if (action==="enroll" && profiles.has(kind)) await revoke(kind);
@@ -307,6 +346,7 @@ async function compare(action) {
     }
   }
 }
+mode.onchange = selectProfile;
 field("enroll").onclick = ()=>compare("enroll");
 field("verify").onclick = ()=>compare("verify");
 field("revoke").onclick = ()=>revoke(mode.value);
@@ -322,3 +362,68 @@ for (const id of ["live-record","speech-start","camera-read","local-start","list
     field("result").textContent = "Arrête d’abord le micro en cours.";
   }
 },true);
+
+async function listenTone(teaching) {
+  const name = field("tone-name").value.trim();
+  if (!toneConsent.checked || (teaching && !name)) {
+    toneNotice.textContent = "Donne ton accord et, pour apprendre, indique un nom.";
+    return;
+  }
+  if (current || localSession || liveStream || liveAudio || !speechStop.disabled || capture) {
+    toneNotice.textContent = "Termine les autres captures avant cet essai.";
+    return;
+  }
+  stopSpeech();
+  const owner = capture = {tone:true, controller:new AbortController()};
+  owner.deadline = setTimeout(() => { if (capture === owner) cancelCapture(); }, 12000);
+  field("tone-stop").disabled = false;
+  try {
+    const node = await microphone(owner,"recipe-capture");
+    if (capture !== owner || !node) return;
+    toneNotice.textContent = "Écoute en cours…";
+    const pcm = await new Promise((resolve,reject) => {
+      owner.reject = reject;
+      node.port.onmessage = ({data}) => {
+        // Keep only the last half-second after microphone startup.
+        const samples = data.captured.slice(-Math.floor(data.rate/2));
+        resolve(downsamplePCM(samples, data.rate));
+      };
+      owner.timer = setTimeout(()=>node.port.postMessage("stop"),850);
+    });
+    if (capture !== owner || !toneConsent.checked) return;
+    owner.mic.getTracks().forEach(track=>track.stop());
+    const headers = {...auth(), "Content-Type":"application/octet-stream","X-Recipe-Consent":"yes"};
+    if (teaching) headers["X-Recipe-Tone"] = encodeURIComponent(name);
+    const response = await fetch("/recipe/tones/" + (teaching ? "teach" : "recognize"), {
+      headers, method:"POST", credentials:"omit", body:pcm, signal:owner.controller.signal
+    });
+    const data = await response.json();
+    if (capture !== owner) return;
+    if (!response.ok) {
+      toneNotice.textContent = response.status === 409 ? "Un autre nom existe pour cette fréquence." :
+        "Échantillon refusé. Essaie un bip continu et un nom simple.";
+    } else {
+      toneNotice.textContent = data.conflict ? "Plusieurs noms possibles." :
+        !data.candidate ? "Je ne reconnais pas ce son." :
+        (teaching ? (data.learned ? "Son appris" : "Son déjà appris") : "Ressemblance possible") +
+          " · " + data.candidate + " · " + Math.round(data.frequency_hz) + " Hz";
+    }
+  } catch {
+    if (capture === owner) toneNotice.textContent = "Micro ou réseau indisponible. Vérifie avant de réessayer.";
+  } finally {
+    if (capture === owner) {
+      owner.done = true;
+      cancelCapture();
+    }
+  }
+}
+field("tone-teach").onclick = () => listenTone(true);
+field("tone-compare").onclick = () => listenTone(false);
+field("tone-stop").onclick = () => { if (capture?.tone) cancelCapture(); };
+toneConsent.onchange = () => { if (!toneConsent.checked && capture?.tone) cancelCapture(); };
+field("tones").ontoggle = () => {
+  if (!field("tones").open) {
+    toneConsent.checked = false;
+    if (capture?.tone) cancelCapture();
+  }
+};

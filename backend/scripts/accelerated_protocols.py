@@ -29,7 +29,7 @@ PROTOCOLS = {
     "D7": ("stream.js", "Sur Android, écoute, interromps une réponse puis reprends la parole.", "Vérifier volume, écho, coupure et reprise."),
     "E1": ("learning.shape_memory", "Sur fond uni, nomme une forme, déplace-la puis présente une forme inconnue.", "Une ressemblance de contour ne prouve pas une catégorie."),
     "E2": ("accelerated_identity", "Avec double accord, teste un refus, ton profil, une comparaison puis révoque. Vérifie le refus après révocation.", "Profil temporaire uniquement. Tester séparément badges, correction et reprise sur le logiciel normal."),
-    "E3": ("learning.tones", "Enseigner un son synthétique puis présenter une hauteur différente.", "Contrôler bruit de fond et fréquence."),
+    "E3": ("learning.tones", "Dans Apprendre un son, nomme un bip stable. Fais-le reconnaître puis joue une hauteur différente. Demande « Quels sons as-tu appris ? ».", "Contrôler bruit de fond et fréquence."),
     "E4": ("learning.perception_fusion", "Présenter un indice visuel et sonore ensemble puis en décalé.", "Comparer fenêtres temporelles et sources."),
     "E5": ("learning.sensory", "Enseigne une forme puis rouvre le même espace et vérifie le rappel.", "Vérifier la persistance de l’observation."),
     "F1": ("world.world_model", "Décrire deux lieux et déplacer virtuellement un objet entre eux.", "Vérifier lieu courant et provenance."),

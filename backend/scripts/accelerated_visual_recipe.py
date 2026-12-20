@@ -7,7 +7,7 @@ import re
 from accelerated_recipe_environment import build_environment
 from learning.language import advance_word, init_language_tables, normalize_word, record_heard_word
 from learning.sensory import associate_word_with_observation, init_sensory_tables, record_observation
-from learning.shape_memory import describe_mask, recognize_shape, teach_shape
+from learning.shape_memory import describe_mask, describe_surface, recognize_shape, teach_shape
 from world.world_model import init_world_tables, upsert_world_entity
 
 OWNER = "creator"
@@ -106,6 +106,11 @@ def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
     return mask
 
 
+def perceive(rgba, width, height):
+    mask = silhouette(rgba, width, height)
+    return mask, describe_surface(mask, rgba)
+
+
 def _database(workspace: Path) -> Path:
     return Path(build_environment(workspace, {})["CHAPPIE_SQLITE_PATH"])
 
@@ -113,7 +118,7 @@ def _database(workspace: Path) -> Path:
 from accelerated_teaching_memory import initialize_teaching_memory, learn_once
 
 
-def teach_visual(workspace: Path, label: str, mask: list[str], *, confirmed: bool):
+def teach_visual(workspace: Path, label: str, mask: list[str], *, confirmed: bool, surface=None):
     if confirmed is not True:
         raise ValueError("Explicit visual confirmation required.")
     word = normalize_word(label)
@@ -127,10 +132,10 @@ def teach_visual(workspace: Path, label: str, mask: list[str], *, confirmed: boo
         db.commit()
         with db:
             db.execute("BEGIN IMMEDIATE")
-            return teach_visual_in_transaction(db, word, mask)
+            return teach_visual_in_transaction(db, word, mask, surface)
 
 
-def teach_visual_in_transaction(db, word, mask, *, keep_note=True):
+def teach_visual_in_transaction(db, word, mask, surface=None, *, keep_note=True):
     """Attach the user's label and contour in the caller's transaction."""
     word = normalize_word(word)
     describe_mask(mask)
@@ -144,7 +149,8 @@ def teach_visual_in_transaction(db, word, mask, *, keep_note=True):
     # from transport bytes or a claim that the software knew the label.
     observation = record_observation(
         db, OWNER, "vision", word, "recipe_supervised_visual_annotation",
-        metadata={"semantic_analysis_performed": True, "analysis_origin": "human_supervisor"},
+        metadata={"semantic_analysis_performed": True, "analysis_origin": "human_supervisor",
+                  **({"surface_v1": surface} if surface is not None else {})},
     )
     associate_word_with_observation(db, OWNER, word, observation["observation_id"],
                                    "Object explicitly named and confirmed by the supervisor")
@@ -183,10 +189,10 @@ def spoken_object_label(transcript):
 
 
 
-def recall_visual(workspace: Path, mask: list[str]):
+def recall_visual(workspace: Path, mask: list[str], surface=None):
     with closing(sqlite3.connect(_database(workspace).as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         # A fresh workspace, including one with only a textual lesson, is unknown.
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='word_visual_associations'").fetchone():
             return dict(UNKNOWN)
-        return recognize_shape(db, OWNER, mask)
+        return recognize_shape(db, OWNER, mask, surface=surface)

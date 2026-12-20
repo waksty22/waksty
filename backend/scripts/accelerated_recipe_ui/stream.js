@@ -104,9 +104,9 @@ start.onclick = async () => {
     const ctx = active.context;
     const ws = active.socket = new WebSocket((location.protocol === "https:"?"wss://":"ws://")+location.host+"/recipe/live/session");
     ws.binaryType = "arraybuffer";
-    let ready = false, size = 0, gate, last = false, preroll = [];
+    let ready = false, size = 0, gate, discarding = false, last = false, preroll = [];
     ws.onopen = () => {
-      if (current === active) ws.send(JSON.stringify({token:field("token").value.trim(),consent:true,continuous_eyes:true}));
+      if (current === active) ws.send(JSON.stringify({token:field("token").value.trim(),consent:true,continuous_eyes:true,immediate:field("immediate").checked}));
     };
     ws.onmessage = event => {
       if (active !== current) return;
@@ -128,10 +128,15 @@ start.onclick = async () => {
           ready = true;
           status.textContent = msg.remaining === null ? "Je t’écoute" : "Je t’écoute · " + msg.remaining + " tour(s) disponible(s)";
         }, Math.max(0,1000*(active.end-ctx.currentTime)+100));
+      } else if (msg.type === "input-limit") {
+        last = msg.remaining === 0;
+        field("result").textContent = "Phrase coupée à six secondes. Rien enregistré. Fais une pause puis utilise une phrase plus courte.";
       } else if (msg.type === "complete") {
         last = msg.remaining === 0;
+        lastRecipeTurn = msg.saved ? msg.turn_id : null;
         const m = msg.metrics;
         field("timings").textContent = [
+          "Échange " + msg.turn_id, "décision provisoire " + (m.preview_ms ?? "—"), "vision " + (m.perception_ms ?? "—"),
           "Parole détectée " + active.duration, "contexte " + m.context_ms,
           "ouverture fournisseur " + m.connect_ms, "fin d’envoi au premier PCM " + m.first_pcm_ms,
           "stockage " + (m.storage_ms ?? "—"),
@@ -157,6 +162,10 @@ start.onclick = async () => {
       const now = performance.now();
       const state = gate(data,now);
       const silence = state === "silence";
+      if (discarding) {
+        if (silence) discarding = false;
+        return;
+      }
       if (state === "speech") active.speechEnd = now;
       if (!size) {
         if (silence) {
@@ -174,6 +183,13 @@ start.onclick = async () => {
         ws.send(chunk);
         size += chunk.byteLength;
         if (size < 192000) return;
+        if (state === "speech") {
+          ws.send("input-limit");
+          ready = false;
+          discarding = true;
+          size = 0;
+          return;
+        }
       }
       active.first = null;
       active.duration = Math.round(active.speechEnd-active.began);

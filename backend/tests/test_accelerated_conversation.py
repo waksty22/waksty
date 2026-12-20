@@ -566,3 +566,33 @@ def test_live_reformulation_is_read_only(env):
                                reformulation="retiens que zafou signifie une chaise")
     assert not result["personal_learning"]
     assert all(item["word"] != "zafou" for item in brain.context(workspace)["personal_definitions"])
+
+
+def test_continuous_speech_limit_is_not_a_completed_utterance(env):
+    closed = []
+
+    class Session:
+        async def send_realtime_input(self, **kwargs):
+            assert "activity_end" not in kwargs
+
+        async def receive(self):
+            raise AssertionError("Truncated input must not reach a decision")
+
+    @asynccontextmanager
+    async def connect(ctx):
+        try:
+            yield Session()
+        finally:
+            closed.append(True)
+
+    with client(env, stream=connect, live_turn_limit=2) as api:
+        with api.websocket_connect(PATH, headers=ORIGIN) as ws:
+            open_turn(ws, env)
+            ws.send_text("start")
+            for _ in range(12):
+                ws.send_bytes(bytes(16000))
+            ws.send_text("input-limit")
+            assert ws.receive_json() == {"type": "input-limit", "remaining": 1}
+            assert ws.receive_json() == {"type": "ready", "remaining": 1}
+            assert closed == [True]
+        assert not api.get("/recipe/history").json()["messages"]

@@ -120,6 +120,30 @@ def exercise(browser, url, token, mobile):
         page.reload()
         login()
         expect(history).to_contain_text("un trésor")
+        page.click("#validation summary")
+        expect(page.locator("#check")).to_be_visible()
+        page.select_option("#stage", "I")
+        page.select_option("#check", "I1")
+        page.select_option("#device", "Windows")
+        page.select_option("#outcome", "interface")
+        page.click("#record-check")
+        expect(page.locator("#attempts")).to_contain_text("Test humain échoué")
+        page.reload()
+        login()
+        page.click("#validation summary")
+        page.select_option("#stage", "I")
+        expect(page.locator("#attempts")).to_contain_text("Commande ou annonce inaccessible")
+        with page.expect_download() as downloaded:
+            page.click("#download-checks")
+        exported = downloaded.value.path().read_text(encoding="utf-8")
+        assert token not in exported and "un trésor" not in exported
+        page.reload()
+        page.check("#immediate")
+        login()
+        page.fill("#message", "Mélune désigne une poche cousue")
+        page.click("#submit")
+        expect(history.locator("p").last).to_contain_text("J’ai retenu")
+        assert written_posts[-1]["immediate"]
     else:
         def say_by_text(message, expected):
             page.fill("#message", message)
@@ -403,7 +427,8 @@ def run(root):
             thread.join(5)
     assert len(memories) >= 2 and len(calls) == 6 and events.count("video") >= 1
     assert VOICE_LESSON in memories[1]["taught_facts"]
-    assert memories[0]["personal_definitions"] == [
+    assert sorted(memories[0]["personal_definitions"], key=lambda item: item["word"]) == [
+        {"word": "mélune", "meaning": "une poche cousue"},
         {"word": "zibou", "meaning": "un trésor"}
     ]
     assert memories[0]["personal_visual_labels"] == ["zibou"]

@@ -28,18 +28,18 @@ restantes ne sont pas connues. Les créneaux sont des estimations pour une premi
 
 | Domaine | Exercices automatisés | Preuve et portée | Reste à vérifier | Créneau |
 |---|---|---|---|---|
-| Cerveau accéléré | 1/3 · 33,3 % | 16, déduction spatiale dans shared_perception | 17 émotions et 18 initiative dans le parcours accéléré | durée indéterminée |
+| Cerveau accéléré | 3/3 · 100,0 % | 16 dans shared_perception, 17 et 18 dans validation | comportement en situation sur plusieurs jours | 15 min puis G4 |
 | Mémoire et associations | 3/3 · 100,0 % | 13, 14, 21 dans recipe_api, shared_perception et validation | reprise sur appareil et stockage Render | 15 min |
 | Apprentissage immédiat | 2/2 · 100,0 % | 1, 15 dans shared_perception, permission préalable | autres formulations françaises | 10 min |
 | Chat écrit | 2/2 · 100,0 % | 2, 12 dans shared_perception, unified_teaching et written_camera | clavier Android, correction et historique | 10 min |
-| Voix et communication | 3/4 · 75,0 % | 10, 11, 19 dans brain_voice, shared_perception, conversation | 20 chronométrage complet, coupure, parole audible | 20 min avec quota |
+| Voix et communication | 4/4 · 100,0 % | 10, 11, 19 dans brain_voice, shared_perception, conversation et 20 dans timing | fournisseur, coupure et son sur appareil | 20 min avec quota |
 | Vision | 5/5 · 100,0 % | 3 à 7 dans shared_perception, live_contour_lesson et natural_segmentation, vues synthétiques | vraie rotation 3D, environnements variés, objets multiples et catégories | 20 min |
-| Visage | 0/1 · 0,0 % | 8 incomplet, contrôles de consentement et extraction simulée | correspondance sur volontaires, révocation | 10 min avec accords |
-| Locuteur | 0/1 · 0,0 % | 9 incomplet, signaux synthétiques et révocation dans conversation | voix distinctes et phrases différentes | 10 min avec accords |
-| Compatibilité | 1/1 · 100,0 % | 22, deux mécanismes exercés dans shared_perception | vérifier les autres modules et versions déployées | durée indéterminée |
+| Visage | 1/1 · 100,0 % | 8 dans volunteers, détection OpenCV sur dessin procédural | correspondance sur volontaires, révocation | 10 min avec accords |
+| Locuteur | 1/1 · 100,0 % | 9 dans volunteers, voyelles synthétiques réordonnées et révocation | voix distinctes et phrases différentes | 10 min avec accords |
+| Compatibilité | 1/1 · 100,0 % | 22, shared_perception, validation, tones et test_emotional_state_concurrency_restart | vérifier les autres modules et versions déployées | durée indéterminée |
 | Recette réelle | 0/22 · 0,0 % | aucune preuve humaine attribuée à ce lot | observations sur appareils et durée G4 | 14 jours révolus au minimum pour G4 |
 
-Total des exercices hors ligne **17/22 (77,3 %)**. Ce rapport ne mesure ni la finition du produit ni le taux de réussite sur appareil.
+Total des exercices hors ligne **22/22 (100,0 %)** contre 17/22 (77,3 %) sur la base de [#663](https://github.com/waksty22/waksty/pull/663) en `a56a480d` ([CI](https://github.com/waksty22/waksty/actions/runs/50627490095)). Ce rapport ne mesure ni la finition du produit ni le taux de réussite sur appareil.
 
 ## Matrice et limites de transfert
 
@@ -57,16 +57,52 @@ Comparer la version, les sources et les paramètres des deux profils avant toute
 | D | transport et décisions accelerated_stream propres à la recette | aucun transfert de performance |
 | E | même recognize_shape sur états préparés indépendamment, rejet autre propriétaire | shape_memory diffère de main, le filtrage couleur exige de vraies mesures de surface |
 | F | learning.object_learning et world.world_model, propriétés historisées | interprétation du français et inversion spatiale propres à la recette |
-| G | observer le profil normal avec observe_g4_longitudinal | observation longitudinale distincte |
-| H | reprendre les tests d’autonomie du registre normal | aucune équivalence des initiatives démontrée |
+| G | server.update_emotions_once et accelerated_brain._store utilisent cognition.affect dans le candidat. Test de parité sur trois tours, bases distinctes | main contient encore le calcul en ligne. Échantillons arrondis en recette. G4 reste longitudinal |
+| H | cognition.development.suggested_initiative et learning.causal_learning, vérifiés sur observation enseignée dans validation | proposition en lecture seule. La planification normale reste distincte |
 | I | parcours Chromium isolé, micro, caméra et fournisseur simulés | refaire les contrôles sur chaque interface |
+
+### Limites de version et de mesure
+
+La [PR #664](https://github.com/waksty22/waksty/pull/664) vise la prévisualisation isolée.
+Sur main `be08f43a`, learning.shape_memory compare les silhouettes. Le candidat conserve les
+empreintes anciennes et ajoute des indices de surface, avec histogramme chromatique et contraste
+horizontal et vertical. Une couleur concordante ne suffit jamais. Les filtres sont heuristiques.
+Les tests de perspective et de rotation portent sur des images synthétiques. Le test de parité
+utilise aussi une base préparée avec les seuils normaux dans le même candidat. Il ne prouve
+pas que le serveur déployé utilise déjà ces extensions. Les comparaisons faciales et vocales
+de accelerated_identity sont temporaires et sans équivalence démontrée sur le serveur normal.
+
+Le centre propose 22 essais guidés en plus des 50 objectifs. Une réussite de scénario ne
+coche pas l’objectif associé. Utiliser un prénom fictif, ouvrir le centre **après** le tour,
+choisir le scénario, l’appareil, Réussite ou Échec puis le motif et **Enregistrer mon essai**.
+La référence d’échange est facultative. L’export JSON contient les durées jointes et le SHA.
+Aucun texte de conversation ni profil dans le journal. Pour les essais 21 et 22, vérifier
+la version externe sur la copie normale avant de renseigner son SHA. Si elle est inconnue,
+laisser l’essai en attente. Aucun transfert automatique.
+
+- **8 et 9**. Deux accords par capture. Utiliser le lanceur avec comparaison. Vérifier
+  l’abstention pour un autre volontaire et pour un signal inutilisable. Le profil temporaire
+  expire au bout de dix minutes au maximum en usage normal. Révoquer avant de quitter.
+- **17 et 18**. Dans Émotions et initiatives, saisir un événement fictif et son effet.
+  Valider l’observation. Envoyer trois messages dont un remerciement et une correction.
+  Actualiser après chaque tour. Vérifier les états puis la pertinence de la question.
+  Aucune expérience ne doit être lancée. Une tendance de longue durée exige G4 séparément.
+- **20**. Avec le fournisseur autorisé uniquement, joindre la référence du dernier tour.
+  `speech_ms` mesure la parole détectée, `capture_bridge_ms` la réception côté serveur,
+  `transcription_ms` le délai de réception du dernier fragment après l’envoi.
+  `provider_pcm_ms` va de la consigne au premier PCM reçu, réseau inclus. La restitution
+  attend la vérification des mots. `decision_*_ms` sépare les appels SQLite instrumentés
+  en lecture, écriture et transaction du reste du traitement, orchestration comprise.
+  Les temps sont imbriqués. Ne pas les additionner. `scheduled_ms` et
+  `estimated_output_ms` sont des repères Web Audio. Mesurer séparément le son entendu.
+  Une durée absente reste inconnue. Les tests hors ligne remplacent Gemini et les capteurs.
 
 ## Essais Android et Windows
 
 1. Vérifier le SHA dans le centre et la réponse de santé du service de test. Utiliser uniquement une clé de recette, jamais une clé Gemini. Sur PC et Android USB suivre [le guide](ACCELERATED_VALIDATION.md). Dans le navigateur, ouvrir **Centre de validation**, choisir l’étape puis l’objectif. Sur l’hébergement temporaire, exporter le journal avant tout redémarrage. Sur PC réutiliser le même dossier privé.
 2. Cocher **Apprendre dès la première explication** à la connexion avec des exemples fictifs. Dire son prénom puis demander de le rappeler autrement. Proposer un autre nom et refuser le changement. Vérifier que le premier reste. Donner une définition inédite, vérifier le sens dans Mémoire et corriger. Actualiser puis rouvrir.
 3. Activer la caméra. Centrer une chaussure seule sur fond contrasté. Écrire « Ça, c’est une chaussure ». Après la réponse, retirer l’objet, interroger avec un fond vide puis représenter l’objet de profil, plus loin et tourné. Vérifier la ressemblance ou l’abstention. Essayer un objet ressemblant et une seconde paire. Une correspondance de forme ne prouve ni identité ni catégorie.
-4. Nommer un deuxième objet. Indiquer « La couleur du premiernom est indigo », « Le premiernom sert à ranger », puis la couleur du second. Remplacer les noms par ceux enseignés. Demander une comparaison, situer le premier à gauche du second et demander la position du second. Pour corriger explicitement, écrire « La couleur du premiernom est ocre au lieu de indigo ». Vérifier le rappel.
+4. Nommer un deuxième objet. Pour une nouvelle vue, montrer de nouveau l’objet seul et répéter son nom uniquement pour enrichir les exemples. Présenter deux objets séparés côte à côte sur fond uni et interroger le chat. Attendre les ressemblances de gauche à droite. Une scène multiple ne doit pas servir de leçon unique. Déclarer explicitement « La catégorie du premiernom est accessoire » puis demander sa catégorie. Elle ne doit pas être attribuée au second objet par simple ressemblance. Indiquer « La couleur du premiernom est indigo », « Le premiernom sert à ranger », puis la couleur du second. Remplacer les noms par ceux enseignés. Demander une comparaison, situer le premier à gauche du second et demander la position du second. Pour corriger explicitement, écrire « La couleur du premiernom est ocre au lieu de indigo ». Vérifier le rappel.
 5. Avec autorisation et quota, activer Gemini. Alterner oral et écrit. Garder la vue stable jusqu’à la fin de parole, changer ensuite d’objet. Seule la vue récente de fin de parole doit servir. Parler en phrases courtes. Si la limite interrompt la parole, aucun apprentissage ne doit suivre. Vérifier ensuite une coupure réseau, l’arrêt du micro, la reprise manuelle et les doublons. Ne pas relancer un tour payé sans vérifier son état.
 6. Si activée, la comparaison volontaire nécessite les deux accords à chaque capture. Commencer sans accord pour vérifier le refus. Avec consentement, comparer le même participant puis révoquer. Tester un inconnu uniquement avec son propre accord. Ne jamais collecter de média pour le journal. Ce mécanisme temporaire ne valide pas l’identification durable.
 7. Tester clavier, focus, brouillon et annonces avec TalkBack puis Narrateur. Pour G4, I6 et les tests du logiciel normal suivre [la recette dédiée](RECETTE_AVANT_ROBOT.md) sur copie isolée. Indiquer le vrai SHA externe lors de la saisie.
@@ -102,3 +138,19 @@ Pour E2, le pseudonyme est facultatif. Il reste dans l’onglet et est séparé 
 modalité. Après une ressemblance, vérifier le profil comparé puis révoquer.
 Un pseudonyme identique ne suffit jamais à fusionner deux identités. N’exporter
 aucun média. La validation humaine et le transfert restent ouverts.
+
+### Reproduire les écarts entre profils
+
+À la racine d’un clone complet avec Python 3.11, les dépendances de recette et httpx 0.28.1,
+lancer `python backend/scripts/compare_recipe_profiles.py`. Le script utilise deux archives Git
+et deux processus, sans accès aux espaces des utilisateurs. Au premier passage sur `86c1a32e`
+([CI](https://github.com/waksty22/waksty/actions/runs/50666603872)) et main `be08f43a`,
+le sens enseigné, les tonalités, la silhouette initiale, les propriétés, la relation orientée,
+l’épisode rappelé après réouverture et la proposition supervisée concordent. Le mot reste
+au niveau heard sur main et atteint usable en recette. Après un demi-tour de la silhouette,
+seule la recette propose le nom. La portée du transfert s’arrête à la vue initiale.
+
+Le test de reprise dans test_accelerated_timing vérifie aussi le compteur de consultations.
+Le rappel incrémentait le compteur dès la décision provisoire et de nouveau sur les rejeux.
+La consultation et le tour partagent désormais une transaction. Seul le tour définitif
+incrémente le compteur, même après rejeu du même identifiant.

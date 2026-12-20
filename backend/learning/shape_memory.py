@@ -57,21 +57,23 @@ def teach_shape(db, user_id, word, mask, evidence, *, approved=False):
     )
 
 
-def _similar(first, second):
+def _similar(first, second, *, supported=False):
     ratio, grid = second.get("aspect"), second.get("grid")
     if (type(ratio) not in (int, float) or not 1/32 <= ratio <= 32
             or not isinstance(grid, list) or len(grid) != 64
             or any(type(value) is not int or not 0 <= value <= 16 for value in grid)):
         return False
+    # Allow mild foreshortening only with independent surface evidence.
+    limit = 1.24 if supported else 1.12
     def matches(candidate):
         union = sum(max(a, b) for a, b in zip(first["grid"], candidate))
         overlap = sum(min(a, b) for a, b in zip(first["grid"], candidate))
-        return union > 0 and overlap / union >= 0.90
-    if max(first["aspect"], ratio) <= 1.12 * min(first["aspect"], ratio):
+        return union > 0 and overlap / union >= (0.85 if supported else 0.90)
+    if max(first["aspect"], ratio) <= limit * min(first["aspect"], ratio):
         if matches(grid) or matches(grid[::-1]):
             return True
     # A quarter turn also inverts the aspect ratio. Keep the same overlap gate.
-    if max(first["aspect"], 1/ratio) <= 1.12 * min(first["aspect"], 1/ratio):
+    if max(first["aspect"], 1/ratio) <= limit * min(first["aspect"], 1/ratio):
         rotated = [grid[(7-x)*8+y] for y in range(8) for x in range(8)]
         return matches(rotated) or matches(rotated[::-1])
     return False
@@ -84,28 +86,39 @@ def describe_surface(mask, rgba):
     width = len(mask[0])
     sums = [0, 0, 0]
     edges = pairs = pixels = 0
+    colours = [0] * 7
+    above = [None] * width
     for y, row in enumerate(mask):
         prior = None
         for x, bit in enumerate(row):
             if bit != "1":
-                prior = None
+                prior = above[x] = None
                 continue
             offset = 4 * (y * width + x)
-            r, g, b = rgba[offset:offset+3]
-            sums[0] += r
-            sums[1] += g
-            sums[2] += b
+            rgb = rgba[offset:offset+3]
+            intensity = sum(rgb)
+            for i, value in enumerate(rgb):
+                sums[i] += value
             pixels += 1
-            if prior is not None:
-                pairs += 1
-                edges += abs(r + g + b - prior) > 120
-            prior = r + g + b
+            lo, hi = min(rgb), max(rgb)
+            if hi < 25 or hi - lo < 0.2 * hi:
+                colours[6] += 1
+            else:
+                # Dominant primary or secondary, independent of global gain.
+                secondary = intensity - lo - hi
+                group = rgb.index(hi) if secondary - lo < (hi - lo) / 2 else 3 + rgb.index(lo)
+                colours[group] += 1
+            for neighbor in (prior, above[x]):
+                if neighbor is not None:
+                    pairs += 1
+                    edges += abs(intensity - neighbor) > max(45, (intensity + neighbor) * .17)
+            prior = above[x] = intensity
     total = sum(sums)
     if not pixels:
         raise ValueError("Empty surface")
     # Darkness makes hue unreliable. Preserve that uncertainty.
     rgb = [round(255 * v/total) for v in sums] if total > 60*pixels else [85]*3
-    return rgb + [round(255 * edges / max(1, pairs))]
+    return rgb + [round(255 * edges / max(1, pairs))] + [round(255*c/pixels) for c in colours]
 
 
 def _compatible_surface(current, original):
@@ -113,10 +126,17 @@ def _compatible_surface(current, original):
     # a proposed match, never authorize one on its own.
     if current is None or original is None:
         return True
-    if any(not isinstance(v, list) or len(v) != 4 or
+    if any(not isinstance(v, list) or len(v) not in (4, 11) or
            any(type(n) is not int or not 0 <= n <= 255 for n in v)
            for v in (current, original)):
         return False
+    if len(current) == len(original) == 11:
+        if any(abs(sum(v[4:])-255) > 3 for v in (current, original)):
+            return False
+        if sum(abs(a-b) for a,b in zip(current[4:], original[4:])) > 105:
+            return False
+        if abs(current[3]-original[3]) > 50:
+            return False
     return (max(abs(current[i]-original[i]) for i in range(3)) <= 55
             and abs(current[3]-original[3]) <= 90)
 
@@ -154,6 +174,13 @@ def recognize_shape(db, user_id, mask, *, surface=None):
             except (TypeError, ValueError):
                 continue
             word = row["word"]
+            original = source.get("surface_v1")
+            if not _compatible_surface(surface, original):
+                continue
+            supported = (surface is not None and original is not None
+                         and len(surface) == len(original) == 11
+                         and max(surface[4:10]) > 100
+                         and max(abs(a-b) for a,b in zip(surface, original)) <= 20)
             if (not isinstance(word, str) or not word.strip() or len(word) > 80
                     or not isinstance(row["visual_evidence"], str) or not row["visual_evidence"].strip()
                     or meta.get("visual_id") != row["observation_id"]
@@ -161,8 +188,7 @@ def recognize_shape(db, user_id, mask, *, surface=None):
                     or meta.get("object_id") != "object:" + word
                     or meta.get("supervisor_approved") is not True
                     or not isinstance(meta.get("evidence"), str) or not meta["evidence"].strip()
-                    or not _similar(descriptor, meta)
-                    or not _compatible_surface(surface, source.get("surface_v1"))):
+                    or not _similar(descriptor, meta, supported=supported)):
                 continue
             if result["candidate"] and word != result["candidate"]:
                 return dict(result, conflict=True, candidate=None, observation_id=None)

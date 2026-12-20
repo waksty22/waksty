@@ -57,7 +57,19 @@ def _voice(raw):
     logmel = np.log(1e-6 + power @ filters.T)
     cosine = np.cos(np.pi * (np.arange(26)[:, None] + 0.5) * np.arange(2, 15) / 26)
     features = logmel @ cosine
-    return np.concatenate([part.mean(axis=0) for part in np.array_split(features, 4)])
+    # Pool spectral envelope and variation across voiced frames. An utterance
+    # can use the same timbre with different phonemes in a different order.
+    envelope = np.concatenate([features.mean(axis=0), features.std(axis=0)])
+    # Periodicity adds a separate cue when vowel envelopes are close. Use
+    # a smoothed distribution of voiced periods, not a single pitch decision.
+    corr = np.fft.irfft(power, axis=1)
+    peak = corr[:, 40:201].argmax(axis=1) + 40
+    periodic = corr[np.arange(len(peak)), peak] > 0.35 * corr[:, 0]
+    if periodic.sum() < len(frames) // 3:
+        raise ValueError("Insufficient periodic signal")
+    distance = np.log(peak[periodic, None] / np.geomspace(40, 200, 24))
+    periods = np.exp(-0.5 * (distance / 0.16) ** 2).mean(axis=0)
+    return np.concatenate([envelope, 0.4 * np.linalg.norm(envelope) * periods / np.linalg.norm(periods)])
 
 
 class Profiles:
@@ -91,9 +103,10 @@ class Profiles:
             if reference is None:
                 return "unknown"
             score = np.dot(reference, sample)
-            return (
-                "similar" if score >= (0.94 if mode == "face" else 0.96) else "unknown"
-            )
+            threshold = 0.94 if mode == "face" else 0.96
+            if score >= threshold:
+                return "similar"
+            return "uncertain" if score >= threshold - 0.06 else "unknown"
 
     def reserve(self, key):
         with self.lock:

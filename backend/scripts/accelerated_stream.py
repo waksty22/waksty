@@ -10,6 +10,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from time import perf_counter
 from urllib.parse import urlsplit
 
+from accelerated_timing import measure
 from accelerated_brain import context, converse, decide_live, provider_context
 from accelerated_live_turn import MAX_INPUT, MAX_OUTPUT
 from accelerated_visual_recipe import perceive, silhouette, UnusableSilhouette, spoken_object_label
@@ -149,6 +150,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
     receipt = None
     called = False
     approved = None
+    script_at = None
     early_audio = False
     input_pending = False
     async for msg in session.receive():
@@ -161,11 +163,15 @@ async def brain_directed_answer(ws, session, metrics, decide):
             finished = getattr(content.input_transcription, "finished", None)
             if finished is not None:
                 input_pending = not finished
+            if getattr(content.input_transcription, "text", "") or finished is True:
+                metrics["transcription_ms"] = round((perf_counter() - ended) * 1000, 1)
             heard += getattr(content.input_transcription, "text", "") or ""
             said += getattr(content.output_transcription, "text", "") or ""
             if max(len(heard), len(said)) > 4000:
                 raise ValueError("Transcript too long")
         if msg.data:
+            if script_at is not None and not audio:
+                metrics["provider_pcm_ms"] = round((perf_counter() - script_at) * 1000, 1)
             early_audio |= approved is None
             if len(audio) + len(msg.data) > MAX_OUTPUT or len(msg.data) % 2:
                 raise ValueError("Invalid synthesized audio")
@@ -186,6 +192,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
             called = True
             if heard.strip():
                 approved = await decide(heard.strip(), args["vision"], args.get("reformulation"), preview=True)
+            script_at = perf_counter()
             await session.send_tool_response(function_responses=types.FunctionResponse(
                 id=call.id, name=call.name,
                 response={"texte": approved["reply"] if approved else ""},
@@ -327,11 +334,12 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                         except UnusableSilhouette:
                             pass
                 started = perf_counter()
-                memory = provider_context(await asyncio.to_thread(context, workspace))
-                metrics = {
+                metrics = {}
+                memory = provider_context(await asyncio.to_thread(measure, metrics, "context_", context, workspace))
+                metrics.update({
                     "context_ms": round((perf_counter() - started) * 1000, 1),
                     "connect_ms": 0,
-                }
+                })
                 spend()
                 # With live eyes on, retain the provider socket carrying the
                 # current image stream. Closing the camera clears this context
@@ -340,6 +348,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                     started = perf_counter()
                     await open_session(memory)
                     metrics["connect_ms"] = round((perf_counter() - started) * 1000, 1)
+                started = perf_counter()
                 if not await capture(ws, session, image, control):
                     # Never synthesize or teach a partial utterance. Do not retry
                     # paid input. Retire this provider session and its context.
@@ -348,6 +357,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                     last_frame_at = 0.0
                     await ws.send_json({"type": "input-limit", "remaining": remaining()})
                     continue
+                metrics["capture_bridge_ms"] = round((perf_counter() - started) * 1000, 1)
             # Camera frames may arrive during speech. Pin the freshest accepted
             # one now, never from a later provider/tool callback.
             camera_active_at_turn = eyes_on
@@ -370,6 +380,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                 async def decide(heard, visual_question, reformulation=None, *, preview=False):
                     started = perf_counter()
                     result = await asyncio.to_thread(
+                        measure, metrics, "preview_" if preview else "decision_",
                         decide_live, workspace, turn_id, heard, visual_question,
                         usable_frame, bool(image) or camera_active_at_turn, teaching,
                         reformulation=reformulation, live_preview=preview, perception=perception, immediate=immediate,

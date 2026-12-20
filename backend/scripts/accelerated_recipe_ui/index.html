@@ -50,19 +50,31 @@
 <button type="button" data-open="memory">Mémoire</button>
 </div></details></form></section>
 <aside aria-label="Activités">
+<details id="disposition"><summary>Émotions et initiatives</summary>
+<p>États simulés des trois derniers échanges. Une proposition reste sans effet tant que tu ne décides rien.</p>
+<button type="button" id="inspect">Actualiser les états</button>
+<div id="affect" role="status"></div>
+<form id="causal">
+<label>Événement fictif<input id="event-name" maxlength="160" required></label>
+<label>Conséquence observée<input id="consequence" maxlength="160" required></label>
+<label><input type="checkbox" id="approve-event" required> Je confirme cette observation dans la mémoire de recette.</label>
+<button>Enregistrer et consulter la proposition</button>
+</form></details>
 <details id="validation"><summary>Centre de validation</summary>
 <p>Les essais humains restent distincts des tests automatiques de Chappie normal. Aucun transfert automatique.</p>
 <p id="validation-note" role="status"></p>
 <div id="validation-panel" hidden>
+<label>Campagne de 22 scénarios<select id="scenario"></select></label>
 <label>Étape<select id="stage"></select></label>
 <label>Objectif<select id="check"></select></label>
 <div id="protocol"></div>
 <form id="observation">
 <label id="external-label" hidden>Essai externe uniquement. Indique le SHA Git du logiciel normal réellement testé, jamais une clé.<input id="external-sha" pattern="[a-f0-9]{40}" minlength="40" maxlength="40" autocomplete="off"></label>
 <label>Appareil<select id="device" required><option value="">Choisir</option><option>Android</option><option>Windows</option><option>Autre</option></select></label>
+<div class="features"><button type="button" id="pass">Réussite</button><button type="button" id="fail">Échec</button></div>
 <label>Résultat observé<select id="outcome" required></select></label>
 <label>Délai mesuré en ms (facultatif)<input type="number" id="elapsed" min="0" max="3600000" step="1"></label>
-<label id="trace-option" hidden><input type="checkbox" id="attach-turn"> Joindre la référence de l’échange <span id="turn-code"></span></label>
+<label id="trace-option" hidden><input type="checkbox" id="attach-turn"> Joindre les durées disponibles et la référence de l’échange <span id="turn-code"></span></label>
 <button id="record-check" type="submit">Enregistrer mon essai</button>
 </form>
 <p id="validation-status" role="status"></p>

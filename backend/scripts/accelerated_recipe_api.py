@@ -28,6 +28,13 @@ class Lesson(BaseModel):
     meaning: str = Field(min_length=1, max_length=500)
     confirmed: StrictBool = False
 
+class CausalObservation(BaseModel):
+    model_config = {"extra": "forbid", "str_strip_whitespace": True}
+    event: str = Field(min_length=1, max_length=160)
+    outcome: str = Field(min_length=1, max_length=160)
+    confirmed: StrictBool
+
+
 class Turn(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
     lesson: Lesson | None = None
@@ -245,6 +252,19 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
                 task.cancel()
                 disconnected.cancel()
                 await asyncio.gather(task, disconnected, return_exceptions=True)
+
+    @app.get("/recipe/disposition")
+    def disposition(authorization: str = Header(default="")):
+        require_recipe_token(authorization)
+        return brain.disposition(workspace)
+
+    @app.post("/recipe/observation")
+    def observation(data: CausalObservation, authorization: str = Header(default="")):
+        require_recipe_token(authorization)
+        if not data.confirmed:
+            raise HTTPException(422, "Accord requis")
+        brain.submit_observation(workspace, data.event, data.outcome)
+        return brain.disposition(workspace)
 
     @app.get("/recipe/history")
     def load(authorization: str = Header(default=""), before: int | None = Query(None, ge=1, le=2**63-1)):

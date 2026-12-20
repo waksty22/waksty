@@ -4,6 +4,7 @@ from pathlib import Path
 import sqlite3
 import re
 
+from accelerated_timing import connection_factory
 from accelerated_recipe_environment import build_environment
 from learning.language import advance_word, init_language_tables, normalize_word, record_heard_word
 from learning.sensory import associate_word_with_observation, init_sensory_tables, record_observation
@@ -21,7 +22,7 @@ class UnusableSilhouette(ValueError):
         self.reason = reason
 
 
-def _uniform_silhouette(rgba: bytes, width: int, height: int) -> list[str]:
+def _matte(rgba: bytes, width: int, height: int) -> list[str]:
     """Segment one contrasting object against a matte, uniform border."""
     if not (8 <= width <= 128 and 8 <= height <= 128 and len(rgba) == width * height * 4):
         raise UnusableSilhouette("invalid_frame")
@@ -46,6 +47,12 @@ def _uniform_silhouette(rgba: bytes, width: int, height: int) -> list[str]:
         raise UnusableSilhouette("low_contrast")
     if len(points) > width * height * .8:
         raise UnusableSilhouette("object_too_large")
+    return mask
+
+
+def _uniform_silhouette(rgba, width, height):
+    mask = _matte(rgba, width, height)
+    points = {(x, y) for y, row in enumerate(mask) for x, bit in enumerate(row) if bit == "1"}
     visited = set()
     queue = [next(iter(points))]
     visited.add(queue[0])
@@ -65,6 +72,26 @@ def _uniform_silhouette(rgba: bytes, width: int, height: int) -> list[str]:
 
 
 
+def separated_views(rgba, width, height):
+    """Two to four detached objects on a plain background, from left to right."""
+    import cv2
+    import numpy as np
+    mask = _matte(rgba, width, height)
+    binary = np.frombuffer("".join(mask).encode(), np.uint8).reshape(height, width) - 48
+    count, labels, stats, centers = cv2.connectedComponentsWithStats(binary)
+    indices = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] >= max(24, width*height*.02)]
+    if not 2 <= len(indices) <= 4:
+        return []
+    views = []
+    for i in sorted(indices, key=lambda i: centers[i, 0]):
+        x, y, w, h, _ = stats[i]
+        if x == 0 or y == 0 or x+w == width or y+h == height or min(w,h) < 5:
+            return []
+        rows = [bytes(row).decode("ascii") for row in (labels == i).astype(np.uint8)+48]
+        views.append((rows, describe_surface(rows, rgba)))
+    return views
+
+
 def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
     """Keep the exact uniform-background path; try conservative foreground segmentation otherwise."""
     try:
@@ -75,6 +102,8 @@ def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
         original_reason = exc.reason
     import cv2
     import numpy as np
+    if original_reason == "multiple_shapes" and separated_views(rgba, width, height):
+        raise UnusableSilhouette(original_reason)
     if min(width, height) < 24:
         raise UnusableSilhouette(original_reason)
     image = np.frombuffer(rgba, dtype=np.uint8).reshape(height, width, 4)
@@ -190,7 +219,7 @@ def spoken_object_label(transcript):
 
 
 def recall_visual(workspace: Path, mask: list[str], surface=None):
-    with closing(sqlite3.connect(_database(workspace).as_uri() + "?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(_database(workspace).as_uri() + "?mode=ro", uri=True, factory=connection_factory())) as db:
         db.row_factory = sqlite3.Row
         # A fresh workspace, including one with only a textual lesson, is unknown.
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='word_visual_associations'").fetchone():

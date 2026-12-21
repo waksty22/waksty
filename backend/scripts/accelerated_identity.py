@@ -129,6 +129,9 @@ class Profiles:
 
     def reserve(self, key):
         with self.lock:
+            now = monotonic()
+            for expired in [handle for handle, deadline in self.deadlines.items() if deadline <= now]:
+                self._remove(expired)
             if len(self.entries) >= 8 or key in self.entries:
                 raise ValueError("Busy")
             self.entries[key] = None

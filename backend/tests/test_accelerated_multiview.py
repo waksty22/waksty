@@ -242,3 +242,18 @@ def test_visual_recipe_refuses_shared_database(tmp_path):
     for workspace in (first, second):
         with pytest.raises(ValueError, match="independent regular file"):
             build_environment(workspace, {})
+
+
+def test_recipe_refuses_shared_manifest(tmp_path):
+    import os
+    import pytest
+    from accelerated_recipe_environment import build_environment
+    first, second = tmp_path / "first", tmp_path / "second"
+    initialize_workspace(first)
+    initialize_workspace(second)
+    target = second / "recipe.json"
+    target.unlink()
+    os.link(first / "recipe.json", target)
+    for workspace in (first, second):
+        with pytest.raises(ValueError, match="manifest must be an independent regular file"):
+            build_environment(workspace, {})

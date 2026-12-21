@@ -1,0 +1,115 @@
+"""Common perception through normal API and accelerated acquisition with disjoint stores."""
+
+import base64
+import sqlite3
+
+import pytest
+
+from learning.language import init_language_tables
+from learning.sensory import init_sensory_tables
+from learning.shape_memory import recognize_shape, teach_view
+from learning.visual_perception import perceive
+from tests.test_shape_memory import teach_object
+from tests.test_sound_events import transient
+from world.world_model import init_world_tables
+
+np = pytest.importorskip("numpy")
+pytest.importorskip("cv2")
+
+
+def image(bg=196, colour=(160, 85, 54), hole=39):
+    a = np.full((64, 64, 4), bg, np.uint8)
+    a[9:52, 14:35, :3] = colour
+    a[35:52, 33:51, :3] = colour
+    a[17:25, 18:30, :3] = hole
+    a[:, :, 3] = 255
+    return a.tobytes()
+
+
+def test_shared_view_and_event(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+
+    import server
+
+    path = tmp_path / "normal.sqlite"
+    monkeypatch.setattr(server, "DB_PATH", path)
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setattr(server, "CHAPPIE_OWNER_ID", "creator")
+    sample = dict(width=64, height=64, rgba_base64=base64.b64encode(image()).decode())
+    lesson = server.ObjectViewLesson(
+        **sample, word="novika", evidence="synthetic presentation"
+    )
+    with (
+        sqlite3.connect(tmp_path / "fast.sqlite") as other,
+        server.db_connection() as db,
+    ):
+        other.row_factory = sqlite3.Row
+        for connection in [db, other]:
+            for init in [init_language_tables, init_sensory_tables, init_world_tables]:
+                init(connection)
+            connection.commit()
+        with pytest.raises(HTTPException) as exc:
+            server.api_teach_view(lesson, auth="creator")
+        assert exc.value.status_code == 403
+        lesson.supervisor_approved = True
+        mask, surface = perceive(image(), 64, 64)
+        teach_view(
+            other,
+            "creator",
+            "novika",
+            mask,
+            surface,
+            "synthetic",
+            approved=True,
+            accelerated=True,
+        )
+        with pytest.raises(HTTPException) as exc:
+            server.api_teach_view(lesson, auth="creator")
+        assert exc.value.status_code == 422
+        assert not db.execute("SELECT 1 FROM personal_vocabulary").fetchall()
+        teach_object(db, "novika")
+        db.commit()
+        receipt = server.api_teach_view(lesson, auth="creator")
+        for rgba, expected in [(image(19), "novika"), (image(19, (60, 86, 190)), None)]:
+            view = server.ObjectView(
+                width=64,
+                height=64,
+                rgba_base64=base64.b64encode(rgba).decode(),
+                supervisor_approved=True,
+            )
+            result = server.api_recognize_view(view, auth="creator")
+            current, appearance = perceive(rgba, 64, 64)
+            assert (
+                result["candidate"]
+                == recognize_shape(other, "creator", current, surface=appearance)[
+                    "candidate"
+                ]
+                == expected
+            )
+            if expected:
+                assert receipt["observation_id"] == result["observation_id"]
+                assert current[20][21] == "1"
+        assert perceive(image(19, hole=19), 64, 64)[0][0][0] == "0"
+        assert perceive(image(19, hole=19), 64, 64)[0][20][21] == "0"
+        tone = server.SoundEventLesson(
+            sample_rate=16000,
+            pcm16_base64=base64.b64encode(transient()).decode(),
+            label="monevi",
+            evidence="synthetic",
+        )
+        with pytest.raises(HTTPException) as exc:
+            server.api_teach_sound(tone, auth="creator")
+        assert exc.value.status_code == 403
+        tone.supervisor_approved = True
+        assert server.api_teach_sound(tone, auth="creator")["learned"]
+        sound = server.SoundEventSample(
+            sample_rate=16000,
+            pcm16_base64=base64.b64encode(transient(0.5)).decode(),
+            supervisor_approved=True,
+        )
+        assert (
+            server.api_recognize_sound(sound, auth="creator")["candidate"] == "monevi"
+        )
+        assert not other.execute(
+            "SELECT 1 FROM sensory_observations WHERE content='monevi'"
+        ).fetchall()

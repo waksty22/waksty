@@ -24,7 +24,7 @@ parser.add_argument(
 parser.add_argument(
     "--workspace",
     type=Path,
-    default=root / "ma-recette",
+    default=None,
     help="dossier privé de la recette",
 )
 parser.add_argument(
@@ -32,6 +32,7 @@ parser.add_argument(
     action="store_true",
     help="conversation sur crédits de test après accord",
 )
+parser.add_argument("--restaurer", action="store_true", help="ouvrir une copie privée restaurée")
 args = parser.parse_args()
 if sys.version_info[:2] != (3, 11):
     sys.exit("Utilise Python 3.11 pour démarrer la recette.")
@@ -62,7 +63,22 @@ if not (runtime / "installe").is_file():
         check=True,
     )
     (runtime / "installe").touch()
-db = args.workspace.absolute()
+db = args.workspace.absolute() if args.workspace else root / "ma-recette"
+copy = root / "ma-recette-restauree"
+if copy.is_symlink() or db.is_symlink():
+    sys.exit("Utilise un dossier privé indépendant.")
+if copy.exists() and not args.restaurer and args.workspace is None:
+    choice = input("Mémoire à ouvrir • R pour la copie restaurée, O pour le dossier d’origine ").strip().upper()
+    if choice not in ("R","O"):
+        sys.exit("Lancement annulé.")
+    if choice == "R":
+        db = copy
+if args.restaurer:
+    db = copy
+    if not db.exists():
+        subprocess.run([python, "backend/scripts/accelerated_archive.py", db], env=env, check=True)
+    else:
+        print("Réouverture de la copie restaurée. Aucun fichier ne sera remplacé.")
 if not db.exists():
     subprocess.run(
         [python, "backend/scripts/accelerated_recipe_workspace.py", db],

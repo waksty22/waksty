@@ -63,3 +63,18 @@ def test_supervised_tone_parity_concurrency_persistence_and_abstention(tmp_path)
     assert "oréla" in decide_live(ws,"sound","Quels sons as-tu appris ?",False,None,False)["reply"]
     with open_workspace(tmp_path / "other") as other:
         assert other.post(listen,headers=consent,content=sample).json()["candidate"] is None
+
+
+def test_broadband_after_restart(tmp_path):
+    from tests.test_accelerated_archive import client_at,chat
+    from tests.test_sound_events import transient
+    work=tmp_path/"events"
+    initialize_workspace(work)
+    headers={"X-Recipe-Sound":"event","X-Recipe-Consent":"yes","Content-Type":"application/octet-stream"}
+    with client_at(work) as api:
+        taught=api.post("/recipe/tones/teach",headers={**headers,"X-Recipe-Tone":"vireli"},content=transient())
+        assert taught.json()["learned"]
+    with client_at(work) as api:
+        found=api.post("/recipe/tones/recognize",headers=headers,content=transient(.78,320))
+        assert found.json()["candidate"]=="vireli"
+        assert "vireli" in chat(api,"Quels sons as-tu appris ?")

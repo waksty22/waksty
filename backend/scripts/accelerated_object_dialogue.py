@@ -70,6 +70,39 @@ def object_turn(db, message, *, can_teach, referent=None):
         if len(values) != 1:
             return f"Je ne suis pas sûr de sa {key}. Peux-tu préciser ?", False
         return f"Tu m’as appris ceci pour « {word} » ({key}) — {values[0]}.", False
+    category = re.fullmatch(rf"(?:est-ce que )?{_OBJECT} (?:est|fait partie de) (?:un|une|la catégorie) ({_WORD})", text)
+    sound = re.fullmatch(rf"(?:quel (?:bruit|son) (?:fait|produit)|quel est le (?:bruit|son) de) {_OBJECT}", text)
+    if sound:
+        if not _known(db, sound[1]):
+            return unknown, False
+        sounds = _properties(db, sound[1], "son")
+        if len(sounds) == 1:
+            return f"Tu as associé le son « {sounds[0]} » à « {sound[1]} ».", False
+        return "Je n’ai pas de lien certain avec un son.", False
+    if category and ("?" in message or text.startswith("est-ce que ")):
+        word, proposed = category.groups()
+        if not _known(db, word):
+            return unknown, False
+        categories = _properties(db, word, "categorie")
+        if len(categories) != 1:
+            return "Je ne connais pas encore sa catégorie.", False
+        if categories[0] == proposed:
+            return f"Oui, tu as classé « {word} » dans la catégorie « {proposed} ».", False
+        return f"Je connais seulement sa catégorie « {categories[0]} ». Je ne peux pas confirmer l’autre.", False
+    group = re.fullmatch(rf"quels (?:objets|exemples) (?:sont|font partie) (?:de |dans )?la catégorie ({_WORD})", text)
+    if group:
+        members = []
+        for row in db.execute("""SELECT object_id FROM object_properties
+            WHERE user_id=? AND property_key='categorie' AND property_value=?
+            AND object_id LIKE 'object:%' ORDER BY object_id""",(OWNER,group[1])):
+            word = row[0][7:]
+            if _known(db,word) and _properties(db, word, "categorie") == [group[1]]:
+                members.append(word)
+            if len(members) == 10:
+                break
+        if members:
+            return "Parmi les objets que tu m’as montrés, je retrouve " + ", ".join(members) + ".", False
+        return "Je ne retrouve pas d’exemple confirmé de cette catégorie.", False
     where = re.fullmatch(rf"où (?:est|se trouve) {_OBJECT}", text)
     if where:
         word = where[1]
@@ -114,7 +147,20 @@ def object_turn(db, message, *, can_teach, referent=None):
         text = f"la couleur de {colour[1]} est {colour[2]}"
     usage = re.fullmatch(rf"{_OBJECT} (?:sert à|permet de) ({_VALUE})", text)
     old = None
-    if usage:
+    noise = re.fullmatch(rf"(?:le (?:son|bruit) de {_OBJECT} est|{_OBJECT} (?:fait|produit) le (?:son|bruit)) ({_VALUE}?)(?: au lieu de ({_VALUE}))?", text)
+    if noise:
+        from learning.sound_events import examples
+        from accelerated_tones import known_tones
+
+        word, value, old = noise[1] or noise[2], noise[3], noise[4]
+        if not (any(row["content"].casefold() == value for row, _ in examples(db,OWNER))
+                or any(name.casefold() == value for name in known_tones(db,OWNER))):
+            return "Je n’ai pas entendu ce son sous ce nom. Fais-le-moi écouter d’abord.", False
+        key = "son"
+    elif category and not text.startswith("est-ce que ") and _known(db, category[1]):
+        word, value = category.groups()
+        key = "categorie"
+    elif usage:
         word, value = usage.groups()
         key = "fonction"
     else:
@@ -127,7 +173,9 @@ def object_turn(db, message, *, can_teach, referent=None):
     if not _known(db, word):
         return unknown, False
     prior = _properties(db, word, key)
-    if prior and prior != [value]:
+    if prior == [value]:
+        return f"J’ai déjà retenu « {value} » pour « {word} ».", False
+    if prior:
         if not old or prior != [old]:
             return f"J’ai déjà retenu « {prior[0]} ». Pour corriger, précise la nouvelle valeur au lieu de l’ancienne.", False
         correct_object_property(db, OWNER, word, key, old, value, message)

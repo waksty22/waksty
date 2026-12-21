@@ -53,6 +53,7 @@ async function loadHistory(older=false) {
   transcript.scrollTop = transcript.scrollHeight;
   field("assist-box").hidden = !data.assisted_remaining;
   field("identity").hidden = !data.identity;
+  field("saved-profiles").hidden = !data.private_profiles;
   field("continuous").hidden = !data.continuous;
   field("one-turn").hidden = !data.one_turn;
   field("availability").textContent = !(data.continuous || data.one_turn)
@@ -1220,3 +1221,43 @@ field("causal").onsubmit = event => {
   inspectDisposition({event:field("event-name").value, outcome:field("consequence").value,
     confirmed:field("approve-event").checked});
 };
+
+(() => {
+  const button = field("backup-download"), result = field("backup-result");
+  const key = field("backup-key"), confirmation = field("backup-again");
+  let controller;
+  function clear() { key.value = confirmation.value = ""; }
+  window.addEventListener("recipe-logout", () => {
+    controller?.abort();
+    clear();
+    result.textContent = "";
+  });
+  button.onclick = async () => {
+    if (key.value.trim().length < 16 || confirmation.value !== key.value ||
+        key.value === field("token").value.trim()) {
+      result.textContent = "Choisis une phrase distincte du jeton, de 16 caractères minimum, et confirme-la.";
+      return;
+    }
+    button.disabled = true;
+    controller = new AbortController();
+    result.textContent = "Chiffrement en cours…";
+    try {
+      const transfer = fetch("/recipe/memory/export", {method:"POST", cache:"no-store",
+        signal:controller.signal, credentials:"omit", body:key.value,
+        headers:{...auth(), "X-Recipe-Export":"encrypted"}});
+      clear();
+      const response = await transfer;
+      if (!response.ok) throw Error();
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "Chappie-" + Date.now() + ".ceui";
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+      result.textContent = "Téléchargement demandé. Vérifie le fichier et sa restauration avant toute mise à jour.";
+    } catch {
+      if (!controller.signal.aborted) result.textContent = "Échec de la sauvegarde. Conserve la session.";
+    } finally { button.disabled = false; clear(); }
+  };
+})();

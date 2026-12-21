@@ -119,12 +119,17 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
         if not secrets.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
             raise HTTPException(status_code=401, detail="Recipe authentication required")
 
+    from accelerated_archive import register_archive
+    register_archive(app, require_recipe_token, workspace, brain.database)
     register_tones(app, require_recipe_token, workspace, brain.database, brain.OWNER)
     register_validation(app, require_recipe_token, workspace, version=version, hosted=hosted,
                         live=bool(stream), identity=identity)
     if identity:
         from accelerated_identity import register_identity
         register_identity(app, require_recipe_token)
+        if not hosted:
+            from accelerated_vault import register_vault
+            register_vault(app, require_recipe_token, workspace)
 
     @app.post("/recipe/camera/check")
     async def check_frame(request: Request, width: int = Query(ge=1, le=320),
@@ -295,6 +300,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
     def load(authorization: str = Header(default=""), before: int | None = Query(None, ge=1, le=2**63-1)):
         require_recipe_token(authorization)
         return {"messages": brain.history(workspace, before),
+                **({"private_profiles": True} if identity and not hosted else {}),
                 "identity":identity, "continuous": bool(stream), "live_remaining":live_remaining,
                 "one_turn": bool(live_turn), "assisted_remaining":text_limit-len(text_calls) if text_provider else 0}
 

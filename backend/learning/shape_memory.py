@@ -376,3 +376,41 @@ def recognize_shape(db, user_id, mask, *, surface=None):
         if len(rows) < 100:
             return result
         after = rows[-1]["lesson_id"]
+
+
+def teach_view(db, owner, word, mask, surface, evidence, *, approved=False, accelerated=False):
+    """Bind a supervised view atomically, reserving first-exposure advancement for CEUI."""
+    from .language import normalize_word, record_heard_word, advance_word
+    from .sensory import associate_word_with_observation
+    from storage.learning_transaction import learning_transaction
+    from world.world_model import upsert_world_entity
+
+    owner = _require_user_id(owner)
+    word = normalize_word(word)
+    if approved is not True or not isinstance(evidence, str) or not evidence.strip() or len(evidence)>500:
+        raise ValueError("Supervision and evidence required.")
+    if surface is not None and not _surface_valid(surface):
+        raise ValueError("Invalid visual surface descriptor.")
+    with learning_transaction(db):
+        if accelerated is True:
+            row = db.execute("SELECT state FROM personal_vocabulary WHERE user_id=? AND word=?",
+                             (owner, word)).fetchone()
+            if row is None:
+                record_heard_word(db, owner, word, evidence="Isolated visual lesson")
+            if row is None or row["state"] == "heard":
+                advance_word(db, owner, word, "imitated", evidence="Confirmed visual lesson")
+        else:
+            _require_known_object(db, owner, word)
+        observation = record_observation(
+            db, owner, "vision", word,
+            "recipe_supervised_visual_annotation" if accelerated else "supervised_visual_annotation",
+            metadata={"semantic_analysis_performed": True, "analysis_origin": "human_supervisor",
+                      **({"surface_v1": surface[:11]} if surface is not None else {}),
+                      **({"surface_v2": surface[:16]} if surface is not None and len(surface) >= 16 else {}),
+                      **({"surface_v3": surface} if surface is not None and len(surface) in (25, 26) else {})},
+        )
+        associate_word_with_observation(db, owner, word, observation["observation_id"], evidence)
+        if accelerated and not db.execute("SELECT 1 FROM world_entities WHERE id=? AND user_id=?",
+                          ("object:" + word, owner)).fetchone():
+            upsert_world_entity(db, owner, "object:" + word, "object", {"label": word}, "confirmed")
+        return teach_shape(db, owner, word, mask, evidence, approved=True)

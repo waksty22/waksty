@@ -234,3 +234,21 @@ Les détails fins ne peuvent opposer de veto que sur des vues assez grandes et a
 Les anciens descripteurs sans cette mesure restent lisibles et ne la récupèrent pas rétroactivement.
 Tester également les vues jamais enseignées, le fond sombre et les fortes déformations.
 Conserver les refus au lieu de déduire une identité d’une catégorie supposée.
+
+## Lot de reprise après la fusion de #666 en 39f0c588
+
+La branche de référence pour Chappie normal reste main en be08f43a. Pour comparer le code proposé hors production, utiliser également
+`python backend/scripts/compare_recipe_profiles.py --normal ed01fd8bd9bde8836a1b74e5837c8ddbff5e3a41`.
+Cette seconde exécution impose la parité sur le demi-tour en plus des autres contrôles.
+La branche de travail normale emploie les mêmes fichiers de perception et de calcul affectif. Les différences de version avec main restent applicables jusqu’à une intégration réelle.
+
+| Exercices | Preuve reproductible | Portée et limites |
+|---|---|---|
+| 3 à 7, 12, 22 | test_supervised_views et test_accelerated_shared_perception | teach_view et recognize_shape, analyse OpenCV identique, objet connu exigé côté normal. Le profil accéléré permet le premier exemple. La segmentation sur fond sombre ne comble que des détails internes contrastés. Les fortes perspectives restent incertaines. |
+| 8 et 9 | test_accelerated_volunteers et verify_accelerated_browser | Les deux modes de recette partagent descriptor et resemblance. Coffre volontaire uniquement sur PC avec comparaison activée. Trois exemples par modalité et numéro. Aucun transfert au logiciel normal. Comparaison déclarée un à un, aucune recherche de personnes. |
+| 10, 11, 15, 22 | test_sound_events, test_accelerated_tones, test_supervised_views | Les deux adaptateurs utilisent learning.sound_events sur bruits transitoires synthétiques. Les associations au nom de l’objet et les requêtes françaises sont propres à la recette. Aucune garantie de détection de toute parole. |
+| 13 et 21 | test_accelerated_archive, test_accelerated_volunteers | Sauvegarde cohérente SQLite, AES-GCM et Scrypt, taille limitée à 48 Mio. Restauration hors ligne dans un nouveau dossier. Journal inclus, coffre des profils exclu. Ne pas traiter la base Render comme persistante. |
+| 19 et 20 | test_accelerated_brain_voice | Un fragment postérieur au marqueur final ne bénéficie pas de sa validation. Une synthèse déclarée incomplète reste inaudible. Les durées sur appareils dépendent du fournisseur réel. |
+
+Le [guide local](../recipe_pc/ESSAIS-ANDROID.md) détaille les essais complémentaires. Le dossier de l’archive contient sa propre copie du guide à la racine.
+La validation de la restauration de cette version sur des données synthétiques ne protège pas la mémoire hébergée de la version précédente. Avant toute publication, préserver les données de l’instance active ou obtenir un nouvel accord. Ne pas déployer le service normal.

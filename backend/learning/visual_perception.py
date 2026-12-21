@@ -10,66 +10,53 @@ class UnusableSilhouette(ValueError):
         self.reason = reason
 
 
-def _matte(rgba: bytes, width: int, height: int) -> list[str]:
+def _matte(rgba: bytes, width: int, height: int):
     """Segment one contrasting object against a matte, uniform border."""
     if not (8 <= width <= 128 and 8 <= height <= 128 and len(rgba) == width * height * 4):
         raise UnusableSilhouette("invalid_frame")
-    def rgb(x, y):
-        start = (y * width + x) * 4
-        return rgba[start:start + 3]
-    border = (
-        [(x, y) for x in range(width) for y in (0, height - 1)]
-        + [(x, y) for y in range(1, height - 1) for x in (0, width - 1)]
-    )
-    from statistics import median
-    samples = [rgb(x, y) for x, y in border]
-    background = tuple(median(sample[i] for sample in samples) for i in range(3))
-    def distance(x, y):
-        return max(abs(a - b) for a, b in zip(rgb(x, y), background))
-    if sum(distance(x, y) > 24 for x, y in border) > max(1, len(border) // 20):
+    import cv2
+    import numpy as np
+    rgb = np.frombuffer(rgba, np.uint8).reshape(height, width, 4)[:, :, :3]
+    border = np.concatenate((rgb[0], rgb[-1], rgb[1:-1, 0], rgb[1:-1, -1]))
+    background = np.median(border, axis=0)
+    noise = np.abs(border - background).max(axis=1)
+    if np.count_nonzero(noise > 24) > max(1, len(border) // 20):
         raise UnusableSilhouette("busy_border")
-    mask = ["".join("1" if distance(x, y) >= 55 else "0" for x in range(width))
-            for y in range(height)]
-    points = {(x, y) for y, row in enumerate(mask) for x, bit in enumerate(row) if bit == "1"}
-    if not points:
+    distance = np.abs(rgb - background).max(axis=2)
+    mask = distance >= 55
+    area = mask.sum()
+    if not area:
         raise UnusableSilhouette("low_contrast")
-    if len(points) > width * height * .8:
+    if area > width * height * .8:
         raise UnusableSilhouette("object_too_large")
-    return mask
+    # Recover dim internal details (e.g. dark trim on a dark table) only
+    # inside closed contours. Never grow the exterior into shadow or join
+    # neighbouring objects. Keep actual holes that match the background.
+    if background.max() < 90 and noise.max() < 12:
+        holes = (~mask).astype(np.uint8)
+        _, labels = cv2.connectedComponents(holes)
+        exterior = np.unique(np.concatenate((labels[0], labels[-1], labels[:,0], labels[:,-1])))
+        enclosed = holes.astype(bool) & ~np.isin(labels, exterior)
+        detail = enclosed & (distance >= max(18, 3 * noise.max()))
+        if detail.sum() <= .45 * area:
+            mask |= detail
+    return mask.astype(np.uint8)
 
 
 def _uniform_silhouette(rgba, width, height):
-    mask = _matte(rgba, width, height)
-    points = {(x, y) for y, row in enumerate(mask) for x, bit in enumerate(row) if bit == "1"}
-    components = []
-    remaining = points.copy()
-    while remaining:
-        queue = [remaining.pop()]
-        component = set(queue)
-        while queue:
-            x,y = queue.pop()
-            for dx in (-1,0,1):
-                for dy in (-1,0,1):
-                    point = (x+dx,y+dy)
-                    if point in remaining:
-                        remaining.remove(point)
-                        component.add(point)
-                        queue.append(point)
-        components.append(component)
-    main = max(components,key=len)
-    # Isolated sensor specks are not another object. Never merge meaningful
-    # disconnected shapes or accept an object that extends out of the frame.
-    if len(points)-len(main) > max(2, len(main)//100):
+    import cv2
+    import numpy as np
+    binary = _matte(rgba, width, height)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    index = 1 + np.argmax(stats[1:, cv2.CC_STAT_AREA])
+    x, y, w, h, area = stats[index]
+    if binary.sum() - area > max(2, area//100):
         raise UnusableSilhouette("multiple_shapes")
-    if any(x in (0,width-1) or y in (0,height-1) for x,y in main):
+    if not x or not y or x+w == width or y+h == height:
         raise UnusableSilhouette("object_clipped")
-    mask = ["".join("1" if (x,y) in main else "0" for x in range(width)) for y in range(height)]
-    try:
-        describe_mask(mask)
-    except ValueError:
-        raise UnusableSilhouette("object_too_small") from None
-    return mask
-
+    if area < 12 or min(w,h) < 4:
+        raise UnusableSilhouette("object_too_small")
+    return [bytes(row).decode("ascii") for row in (labels == index).astype(np.uint8)+48]
 
 
 def separated_views(rgba, width, height):
@@ -77,7 +64,7 @@ def separated_views(rgba, width, height):
     import cv2
     import numpy as np
     try:
-        mask = _matte(rgba, width, height)
+        binary = _matte(rgba, width, height)
     except UnusableSilhouette as exc:
         if exc.reason != "busy_border":
             return []
@@ -86,8 +73,6 @@ def separated_views(rgba, width, height):
         if gradient is None:
             return []
         binary = gradient.astype(np.uint8)
-    else:
-        binary = np.frombuffer("".join(mask).encode(), np.uint8).reshape(height, width) - 48
     count, labels, stats, centers = cv2.connectedComponentsWithStats(binary)
     indices = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] >= max(24, width*height*.02)]
     if not 2 <= len(indices) <= 4:
@@ -197,4 +182,3 @@ def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
 def perceive(rgba, width, height):
     mask = silhouette(rgba, width, height)
     return mask, describe_surface(mask, rgba)
-

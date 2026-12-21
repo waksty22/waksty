@@ -26,6 +26,7 @@ ASSETS = (
     "backend/docs/ACCELERATED_VALIDATION.md",
     "backend/docs/G4_OBSERVATION_LONGITUDINALE.md",
     "backend/tests/__init__.py",
+    "backend/tests/test_sound_events.py",
     "backend/requirements-accelerated-hosted.txt",
 )
 
@@ -79,7 +80,7 @@ def package(destination):
     if files["backend/scripts/accelerated_revision.txt"].decode().strip() != sha:
         raise RuntimeError("Missing or incorrect archive revision")
     if (
-        len([name for name in files if name.endswith(".cmd")]) != 6
+        len([name for name in files if name.endswith(".cmd")]) != 7
         or "demarrer.py" not in files
     ):
         raise RuntimeError("Incomplete launchers")

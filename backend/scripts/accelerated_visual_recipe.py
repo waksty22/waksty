@@ -6,10 +6,10 @@ import re
 
 from accelerated_timing import connection_factory
 from accelerated_recipe_environment import build_environment
-from learning.language import advance_word, init_language_tables, normalize_word, record_heard_word
-from learning.sensory import associate_word_with_observation, init_sensory_tables, record_observation
-from learning.shape_memory import describe_mask, describe_surface, recognize_shape, teach_shape, _surface_valid
-from world.world_model import init_world_tables, upsert_world_entity
+from learning.language import init_language_tables, normalize_word
+from learning.sensory import init_sensory_tables
+from learning.shape_memory import describe_mask, describe_surface, recognize_shape, teach_view, _surface_valid
+from world.world_model import init_world_tables
 
 OWNER = "creator"
 UNKNOWN = {"candidate": None, "observation_id": None, "conflict": False,
@@ -101,31 +101,8 @@ def teach_visual_views(workspace: Path, label: str, frames, width, height, *, co
 def teach_visual_in_transaction(db, word, mask, surface=None, *, keep_note=True):
     """Attach the user's label and contour in the caller's transaction."""
     word = normalize_word(word)
-    describe_mask(mask)
-    if surface is not None and not _surface_valid(surface):
-        raise ValueError("Invalid visual surface descriptor.")
-    row = db.execute("SELECT state FROM personal_vocabulary WHERE user_id=? AND word=?",
-                     (OWNER, word)).fetchone()
-    if row is None:
-        record_heard_word(db, OWNER, word, evidence="Isolated visual lesson")
-    if row is None or row["state"] == "heard":
-        advance_word(db, OWNER, word, "imitated", evidence="Confirmed visual lesson")
-    # This is the supervisor's annotation, not an analysis inferred
-    # from transport bytes or a claim that the software knew the label.
-    observation = record_observation(
-        db, OWNER, "vision", word, "recipe_supervised_visual_annotation",
-        metadata={"semantic_analysis_performed": True, "analysis_origin": "human_supervisor",
-                  **({"surface_v1": surface[:11]} if surface is not None else {}),
-                  **({"surface_v2": surface[:16]} if surface is not None and len(surface) >= 16 else {}),
-                  **({"surface_v3": surface} if surface is not None and len(surface) in (25, 26) else {})},
-    )
-    associate_word_with_observation(db, OWNER, word, observation["observation_id"],
-                                   "Object explicitly named and confirmed by the supervisor")
-    if not db.execute("SELECT 1 FROM world_entities WHERE id=? AND user_id=?",
-                      ("object:" + word, OWNER)).fetchone():
-        upsert_world_entity(db, OWNER, "object:" + word, "object",
-                            {"label": word}, "confirmed")
-    receipt = teach_shape(db, OWNER, word, mask, "Confirmed recipe silhouette", approved=True)
+    receipt = teach_view(db, OWNER, word, mask, surface,
+                         "Confirmed recipe silhouette", approved=True, accelerated=True)
     label_statement = f"Cet objet montré s’appelle {word}."
     if keep_note:
         learn_once(db, user_message=label_statement, literal_excerpt=label_statement,

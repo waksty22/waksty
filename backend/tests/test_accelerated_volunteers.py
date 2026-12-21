@@ -104,3 +104,43 @@ def test_explicit_trial(tmp_path, mode):
         client.post(path + "enroll", headers=headers, content=original).status_code
         == 422
     )
+
+
+@pytest.mark.parametrize("mode",["face","voice"])
+def test_encrypted_single_slot_restart_and_revocation(tmp_path,mode):
+    from base64 import b64encode
+    from tests.test_accelerated_archive import client_at, PASSWORD, EXPORT
+    from accelerated_archive import restore_fresh
+    work=tmp_path/"local"
+    initialize_workspace(work)
+    original,similar,other=(draw(),draw(2),draw(2,14)) if mode=="face" else (voiced(125,[0,1,2,3]),voiced(126,[3,1,0,2],0.7),voiced(225,[2,3,1,0]))
+    path="/recipe/volunteers/"+mode+"/1/"
+    consent={"x-supervisor":"yes","x-participant":"yes","x-retention":"yes"}
+    def reserve():
+        return {**consent,"x-ticket":api.post(path+"reserve",headers=consent).json()["ticket"]}
+    def send(action,sample=original,headers=None,phrase=PASSWORD):
+        return api.post(path+action,headers=headers or reserve(),json={"phrase":phrase,"alias":"Nivola","sample":b64encode(sample).decode()})
+    with client_at(work,True) as api:
+        assert api.post(path+"reserve",headers=consent).status_code==404
+    with client_at(work) as api:
+        for missing in consent:
+            assert api.post(path+"reserve",headers={**consent,missing:"no"}).status_code==403
+        assert send("verify").json()["result"]=="unknown"
+        assert send("enroll").json()["result"]=="enrolled"
+        assert send("enroll").status_code==409
+        assert send("append",other).status_code==409
+        assert send("append",similar).json()["result"]=="added"
+        assert b"Nivola" not in (work/"volunteers.sqlite3").read_bytes()
+        archive=tmp_path/"copy.ceui"
+        archive.write_bytes(api.post(EXPORT,headers={"x-recipe-export":"encrypted"},content=PASSWORD).content)
+    with client_at(work) as api:
+        assert send("verify",similar).json()=={"result":"similar","alias":"Nivola"}
+        assert send("verify",other).json()=={"result":"unknown","alias":None}
+        assert send("verify",phrase=PASSWORD+"!").status_code==422
+        delayed=reserve()
+        assert api.post(path+"revoke").json()["result"]=="revoked"
+        assert send("enroll",headers=delayed).status_code==409
+    restore_fresh(archive,PASSWORD,tmp_path/"copy")
+    for directory in (work,tmp_path/"copy"):
+        with client_at(directory) as api:
+            assert send("verify").json()["result"]=="unknown"

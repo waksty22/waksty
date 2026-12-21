@@ -303,6 +303,30 @@ def exercise(browser, url, token, mobile):
         page.click("#revoke")
         expect(page.locator("#identity-status")).to_contain_text("révoqué")
         expect(page.locator("#alias")).to_have_value("")
+        page.click("#saved-profiles summary")
+        page.fill("#alias","Nivola")
+        for action,result in [("save","chiffré"),("check","Nivola")]:
+            page.fill("#profile-pass","essai fictif local 483")
+            for box in ("supervisor","participant","retention"):
+                page.check("#"+box)
+            page.click("#"+action+"-profile")
+            expect(page.locator("#identity-status")).to_contain_text("maintenant")
+            page.evaluate("pulse(1800)")
+            expect(page.locator("#identity-status")).to_contain_text(result)
+            expect(page.locator("#profile-pass")).to_have_value("")
+            expect(page.locator("#retention")).not_to_be_checked()
+        page.once("dialog",lambda dialog:dialog.accept())
+        page.click("#delete-profile")
+        expect(page.locator("#identity-status")).to_contain_text("révoqué")
+        page.click('[data-open="memory"]')
+        page.click("#private-backup summary")
+        for name in ("key","again"):
+            page.fill("#backup-"+name,"test archive synthétique 99")
+        with page.expect_download(timeout=6000) as export:
+            page.click("#backup-download")
+        blob=export.value.path().read_bytes()
+        assert blob.startswith(b"CEUI-MEMORY-1") and b"meldori" not in blob
+        expect(page.locator("#backup-key")).to_have_value("")
         assert page.evaluate("tracks.every(t=>t.readyState==='ended')")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not errors, errors

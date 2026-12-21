@@ -192,3 +192,40 @@ def test_explicit_unfinished_input_cannot_commit_or_speak(tmp_path, finalized):
     assert bool(receipt) == spoken == bool(sent) == finalized
     assert len(history(workspace)) == (2 if finalized else 0)
     assert context(workspace)["personal_visual_labels"] == (["félinor"] if finalized else [])
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_final_marker_not_reused_for_later_input_or_partial_output(late):
+    writes = []
+    sent = []
+
+    class Session:
+        async def send_tool_response(self, *, function_responses):
+            self.approved = function_responses.response["texte"]
+
+        async def receive(self):
+            yield NS(data=None,tool_call=NS(function_calls=[
+                NS(id="q",name="reponse_de_chappie",args={"vision":False})]),
+                server_content=NS(interrupted=False,turn_complete=False,
+                    input_transcription=NS(text="Je m’appelle Nolio",finished=True),
+                    output_transcription=None))
+            yield NS(data=bytes(240),tool_call=None,server_content=NS(
+                interrupted=False,turn_complete=True,
+                input_transcription=NS(text=" mais",finished=None) if late else None,
+                output_transcription=NS(text=self.approved,finished=late)))
+
+    async def decide(text, visual, reformulation=None, *, preview=False):
+        if not preview:
+            writes.append(text)
+        return {"reply":"Prénom retenu."}
+
+    async def send(audio):
+        sent.append(audio)
+
+    receipt, spoken = asyncio.run(brain_directed_answer(NS(send_bytes=send), Session(), {}, decide))
+    assert not spoken and not sent
+    assert writes == ([] if late else ["Je m’appelle Nolio"])
+    if late:
+        assert receipt is None
+    else:
+        assert receipt["audio_reason"]=="provider_partial_output"

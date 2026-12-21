@@ -547,14 +547,31 @@ def register_stream(app, workspace, token, connect, lock, remaining, spend):
                 or auth.get("consent") is not True
                 or not isinstance(auth.get("token"), str)
                 or not secrets.compare_digest(auth["token"].encode(), token.encode())
-                or lock.locked()
                 or not _available(remaining)
             ):
                 await ws.close(code=1008)
                 return
-            async with lock, asyncio.timeout(None if remaining() is None else 150):
-                await bridge(ws, workspace, connect, remaining, spend, continuous_eyes=(auth.get("continuous_eyes") is True),
-                             immediate=(auth.get("immediate") is True))
+            # A browser can reconnect before the previous provider socket has
+            # finished closing. Wait briefly without spending a turn or
+            # opening a second session. Busy is distinct from invalid consent.
+            try:
+                async with asyncio.timeout(0.6):
+                    await lock.acquire()
+            except TimeoutError:
+                await ws.close(code=1013)
+                return
+            try:
+                if not _available(remaining):
+                    await ws.close(code=1008)
+                    return
+                async with asyncio.timeout(None if remaining() is None else 150):
+                    await bridge(
+                        ws, workspace, connect, remaining, spend,
+                        continuous_eyes=auth.get("continuous_eyes") is True,
+                        immediate=auth.get("immediate") is True,
+                    )
+            finally:
+                lock.release()
             await ws.close()
         except WebSocketDisconnect:
             return

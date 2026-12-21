@@ -201,14 +201,17 @@ start.onclick = async () => {
         loadHistory().catch(()=>field("result").textContent="Historique indisponible.");
       }
     };
-    ws.onclose = () => {
+    ws.onclose = event => {
       if (current !== active) return;
       ready = false;
       clearTimeout(active.timer);
       clearInterval(active.eyesTimer);
       active.mic.getTracks().forEach(track=>track.stop());
       const closed = () => { active.timer = setTimeout(()=>{
-        if (current === active) finish(last ? "Plafond atteint. Tu peux continuer par écrit." : "Session terminée ou indisponible. Vérifie la connexion et les crédits.");
+        if (current !== active) return;
+        finish(event.code === 1013 ? "Une autre session vocale est active. Termine-la puis réessaie." :
+          last ? "Plafond atteint. Tu peux continuer par écrit." :
+          "Session terminée ou indisponible. Vérifie l’historique avant de reprendre, puis la connexion et les crédits.");
       },Math.max(0,1000*(active.end-ctx.currentTime)+100)); };
       if (active.reading) active.afterReading = closed;
       else closed();

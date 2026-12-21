@@ -596,3 +596,45 @@ def test_continuous_speech_limit_is_not_a_completed_utterance(env):
             assert ws.receive_json() == {"type": "ready", "remaining": 1}
             assert closed == [True]
         assert not api.get("/recipe/history").json()["messages"]
+
+
+def test_immediate_reconnect_waits_for_cleanup_without_spending_another_turn(env):
+    import asyncio
+    from threading import Event
+
+    started, closing, released = Event(), Event(), Event()
+
+    class Session:
+        async def send_realtime_input(self, **frame):
+            started.set()
+
+    @asynccontextmanager
+    async def connect(ctx):
+        try:
+            yield Session()
+        finally:
+            closing.set()
+            await asyncio.sleep(0.2)
+            released.set()
+
+    with (
+        client(env, stream=connect, live_turn_limit=2) as api,
+        api.websocket_connect(PATH, headers=ORIGIN) as first,
+    ):
+        open_turn(first, env)
+        first.send_text("start")
+        first.send_bytes(bytes(6400))
+        assert started.wait(3)
+        first.close()
+        assert closing.wait(3)
+        with api.websocket_connect(PATH, headers=ORIGIN) as second:
+            open_turn(second, env)
+            assert released.is_set()
+            with (
+                pytest.raises(WebSocketDisconnect) as error,
+                api.websocket_connect(PATH, headers=ORIGIN) as busy,
+            ):
+                open_turn(busy, env)
+            assert error.value.code == 1013
+            data = api.get("/recipe/history").json()
+            assert data["messages"] == [] and data["live_remaining"] == 1

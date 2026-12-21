@@ -221,10 +221,10 @@ def exercise(profile, sha):
     )
 
 
-def compare():
+def compare(normal=NORMAL):
     results = []
     candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    for profile, sha in [("normal", NORMAL), ("recette", candidate)]:
+    for profile, sha in [("normal", normal), ("recette", candidate)]:
         with tempfile.TemporaryDirectory() as root:
             archive = Path(root) / "code.zip"
             subprocess.run(
@@ -271,12 +271,19 @@ def compare():
         "supervised",
     ]:
         assert first[key] == second[key]
+    if normal != NORMAL:
+        assert first["rotated_half_turn"] == second["rotated_half_turn"] == "veloro"
     print(json.dumps(results, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 1:
         compare()
+    elif len(sys.argv)==3 and sys.argv[1]=="--normal":
+        import re
+        if not re.fullmatch("[0-9a-f]{40}",sys.argv[2]):
+            raise SystemExit("SHA Git complet requis.")
+        compare(sys.argv[2])
     else:
         if (
             len(sys.argv) != 3

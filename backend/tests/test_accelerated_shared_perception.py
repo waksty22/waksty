@@ -162,3 +162,27 @@ def test_perspective_two_objects_and_supervised_category(tmp_path):
     assert "patin" not in converse(ws,"different-object","Quelle est la catégorie du kisuro ?")["reply"]
     with database(ws) as db:
         assert not db.execute("SELECT 1 FROM personal_vocabulary WHERE word='syrol'").fetchone()
+
+
+def test_grounded_groups_and_event_link(tmp_path):
+    from tests.test_sound_events import transient
+    from learning.sound_events import sound_event
+
+    ws = tmp_path / "groups"
+    initialize_workspace(ws)
+    assert converse(ws,"nickname","Ton nouveau surnom est Koviel.",immediate=True)["personal_learning"]
+    assert "Koviel" in decide_live(ws,"ask","Quel est ton surnom ?",False,None,False)["reply"]
+    for word, colour in (("tobila",(201,24,44)),("vilor",(22,43,207))):
+        assert decide_live(ws,word,"Ceci est un "+word,True,shoe(colour),True)["visual_learned"]
+        assert not converse(ws,word+"-test",f"Le {word} est un doval ?")["personal_learning"]
+        assert decide_live(ws,word+"-class",f"Le {word} est un doval.",False,None,False)["personal_learning"]
+        assert not converse(ws,word+"-conflict",f"Le {word} est un pinol.")["personal_learning"]
+    group=converse(ws,"list","Quels objets font partie de la catégorie doval ?")["reply"]
+    assert "tobila" in group and "vilor" in group
+    assert "doval" in converse(ws,"classification","Est-ce que le vilor est un pinol ?")["reply"]
+    assert not converse(ws,"missing","Le tobila fait le bruit berodi.")["personal_learning"]
+    with database(ws) as db:
+        sound_event(db,"creator",transient(),16000,label="berodi",evidence="two pulses",approved=True)
+    assert converse(ws,"associate","Le tobila fait le bruit berodi.")["personal_learning"]
+    assert "berodi" in decide_live(ws,"recall-sound","Quel bruit produit le tobila ?",False,None,False)["reply"]
+    assert "berodi" not in converse(ws,"other","Quel son fait le vilor ?")["reply"]

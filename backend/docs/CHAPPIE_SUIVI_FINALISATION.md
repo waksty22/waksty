@@ -1,5 +1,11 @@
 # Chappie — finalisation logicielle avant robot
 
+## Reprise après #666
+
+La prévisualisation Git est en `39f0c588`. La recette décrit les [preuves de perception, de conservation et de reprise](RECETTE_ENFANT.md#lot-de-reprise-après-la-fusion-de-666-en-39f0c588).
+Le candidat normal isolé `b23f086f` est distinct de main. Les exécutions, SHA et blocages de publication sont suivis dans [#637](https://github.com/waksty22/waksty/issues/637).
+Aucune coche humaine ajoutée. Les totaux historiques de main restent à 42/50 et 74/84 tant que la preuve B3 de #661 reste hors de main.
+
 ## Candidat de recette [#666](https://github.com/waksty22/waksty/pull/666)
 
 La [#664](https://github.com/waksty22/waksty/pull/664) est intégrée à la prévisualisation en

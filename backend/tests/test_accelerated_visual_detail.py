@@ -1,0 +1,74 @@
+"""Essais de robustesse sur un objet procédural distinct du banc habituel."""
+
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+root = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(root), str(root / "scripts")]
+from accelerated_recipe_workspace import initialize_workspace
+from accelerated_visual_recipe import (
+    UnusableSilhouette,
+    perceive,
+    recall_visual,
+    teach_visual_views,
+)
+
+
+def sample(angle=0, light=1.0, occlusion=0, kind="reference", size=1.0, noise=0):
+    # A non-geometric contour, perforated key head, machined ridges and ring.
+    a = np.full((128, 128, 3), 202, np.uint8)
+    gold = (176, 117, 43) if kind != "silver" else (104, 132, 165)
+    cv2.circle(a, (35, 61), 21, gold, -1)
+    cv2.circle(a, (32, 61), 9, (202, 202, 202), -1)
+    cv2.rectangle(a, (47, 53), (111, 64), gold, -1)
+    cv2.line(a, (48, 56), (108, 56), (74, 45, 24), 2)
+    if kind != "plain":
+        for x, h in [(63, 11), (72, 9), (83, 14), (93, 8), (103, 12)]:
+            cv2.rectangle(a, (x, 64), (x + 6, 64 + h), gold, -1)
+    if kind == "mark":
+        cv2.rectangle(a, (19, 48), (43, 56), (20, 38, 77), -1)
+    if kind == "empty":
+        a[:] = 202
+    if occlusion:
+        a[:, 71 : 71 + occlusion] = 202
+    b = cv2.warpAffine(
+        a,
+        cv2.getRotationMatrix2D((64, 64), angle, size),
+        (128, 128),
+        borderValue=(202, 202, 202),
+    )
+    b = np.clip(
+        light * b + np.random.default_rng(42).normal(0, noise, b.shape), 0, 255
+    ).astype(np.uint8)
+    return cv2.cvtColor(b, cv2.COLOR_RGB2RGBA).tobytes()
+
+
+def infer(ws, **opts):
+    try:
+        m, s = perceive(sample(**opts), 128, 128)
+        return recall_visual(ws, m, s)["candidate"] or "abstain"
+    except UnusableSilhouette as exc:
+        return exc.reason
+
+
+def test_multiview_small_contrasting_patch_and_occlusion(tmp_path):
+    ws = tmp_path / "camera"
+    initialize_workspace(ws)
+    assert infer(ws) == "abstain"
+    lesson = teach_visual_views(
+        ws, "norvile", [sample(a) for a in [-25, 0, 45]], 128, 128, confirmed=True
+    )
+    assert lesson["views_learned"] == 3
+    for angle in [-25, 0, 45, 23, 90, 180]:
+        assert infer(ws, angle=angle) == "norvile"
+    assert infer(ws, light=0.63) == "norvile"
+    assert infer(ws, size=0.73) == "norvile"
+    assert infer(ws, noise=4) == "norvile"
+    for width in [2, 8, 19]:
+        assert infer(ws, occlusion=width) == "multiple_shapes"
+    for kind in ["silver", "mark", "plain"]:
+        assert infer(ws, kind=kind) == "abstain"
+    assert infer(ws, kind="empty") == "low_contrast"

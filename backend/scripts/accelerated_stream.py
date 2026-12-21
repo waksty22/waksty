@@ -155,6 +155,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
     script_at = None
     early_audio = False
     input_pending = False
+    output_pending = False
     sealed = False
     async for msg in session.receive():
         content = msg.server_content
@@ -164,10 +165,16 @@ async def brain_directed_answer(ws, session, metrics, decide):
             # The SDK may omit finished entirely. Once it explicitly reports
             # an unfinished segment, turn_complete alone cannot seal that lesson.
             finished = getattr(content.input_transcription, "finished", None)
-            if content.input_transcription and (finished is not None or content.input_transcription.text):
-                sealed = finished is True
             if finished is not None:
-                input_pending = not finished
+                sealed = finished is True
+                input_pending = not sealed
+            elif sealed and getattr(content.input_transcription, "text", ""):
+                # A previous final marker cannot authorize the next fragment.
+                sealed = False
+                input_pending = True
+            rendered = getattr(content.output_transcription, "finished", None)
+            if rendered is not None:
+                output_pending = not rendered
             if getattr(content.input_transcription, "text", "") or finished is True:
                 metrics["transcription_ms"] = round((perf_counter() - ended) * 1000, 1)
             heard += getattr(content.input_transcription, "text", "") or ""
@@ -216,7 +223,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
                     receipt = {**receipt, "local_recovery": True}
             same_reply = bool(approved and receipt and approved["reply"] == receipt["reply"])
             spoken = bool(
-                same_reply and audio and not early_audio and
+                same_reply and audio and not early_audio and not output_pending and
                 _speech_tokens(said) == _speech_tokens(receipt["reply"])
             )
             if not spoken:
@@ -227,6 +234,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
                     "provider_spoke_before_script" if early_audio else
                     "late_input_or_changed_answer" if not same_reply else
                     "provider_no_audio" if not audio else
+                    "provider_partial_output" if output_pending else
                     "provider_no_output_transcript" if not said.strip() else
                     "provider_words_differ"
                 )

@@ -6626,6 +6626,47 @@ def api_recognize_shape(payload: ShapeSample, auth=Depends(require_auth)):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+class ObjectView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    width: StrictInt = Field(ge=8, le=128)
+    height: StrictInt = Field(ge=8, le=128)
+    rgba_base64: str = Field(min_length=1, max_length=87384)
+    supervisor_approved: StrictBool = False
+
+
+class ObjectViewLesson(ObjectView):
+    word: str = Field(min_length=1, max_length=80)
+    evidence: str = Field(min_length=1, max_length=500)
+
+
+def _supervised_view(payload, auth):
+    from learning.visual_perception import perceive
+    from learning.shape_memory import teach_view
+
+    owner = _authenticated_user(auth)
+    if not payload.supervisor_approved:
+        raise HTTPException(status_code=403, detail="Validation explicite requise.")
+    try:
+        rgba = base64.b64decode(payload.rgba_base64, validate=True)
+        mask, surface = perceive(rgba, payload.width, payload.height)
+        with db_connection() as db:
+            if isinstance(payload, ObjectViewLesson):
+                return teach_view(db, owner, payload.word, mask, surface, payload.evidence, approved=True)
+            return recognize_shape(db, owner, mask, surface=surface)
+    except (ValueError, binascii.Error) as exc:
+        raise HTTPException(status_code=422, detail="Image ou leçon inutilisable.") from exc
+
+
+@app.post("/api/perception/object-views/teach")
+def api_teach_view(payload: ObjectViewLesson, auth=Depends(require_auth)):
+    return _supervised_view(payload, auth)
+
+
+@app.post("/api/perception/object-views/recognize")
+def api_recognize_view(payload: ObjectView, auth=Depends(require_auth)):
+    return _supervised_view(payload, auth)
+
+
 class ToneSample(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sample_rate: StrictInt
@@ -6667,6 +6708,42 @@ def api_recognize_tone(payload: ToneSample, auth=Depends(require_auth)):
             return recognize_tone(db, owner, payload.decode(), payload.sample_rate)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class SoundEventSample(ToneSample):
+    supervisor_approved: StrictBool = False
+
+
+class SoundEventLesson(SoundEventSample):
+    label: str = Field(min_length=1, max_length=80)
+    evidence: str = Field(min_length=1, max_length=500)
+
+
+def _supervised_sound(payload, auth):
+    from learning.sound_events import sound_event
+
+    owner = _authenticated_user(auth)
+    if not payload.supervisor_approved:
+        raise HTTPException(status_code=403, detail="Validation explicite requise.")
+    try:
+        with db_connection() as db, learning_transaction(db):
+            lesson = isinstance(payload, SoundEventLesson)
+            result = sound_event(db, owner, payload.decode(), payload.sample_rate, approved=True,
+                                 label=payload.label if lesson else None,
+                                 evidence=payload.evidence if lesson else None)
+            return result
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/perception/sound-events/teach")
+def api_teach_sound(payload: SoundEventLesson, auth=Depends(require_auth)):
+    return _supervised_sound(payload, auth)
+
+
+@app.post("/api/perception/sound-events/recognize")
+def api_recognize_sound(payload: SoundEventSample, auth=Depends(require_auth)):
+    return _supervised_sound(payload, auth)
 
 
 @app.get("/api/perception/fusions")

@@ -53,6 +53,7 @@ async function loadHistory(older=false) {
   transcript.scrollTop = transcript.scrollHeight;
   field("assist-box").hidden = !data.assisted_remaining;
   field("identity").hidden = !data.identity;
+  field("saved-profiles").hidden = !data.private_profiles;
   field("continuous").hidden = !data.continuous;
   field("one-turn").hidden = !data.one_turn;
   field("availability").textContent = !(data.continuous || data.one_turn)
@@ -119,15 +120,42 @@ field("discard").onclick = clearLesson;
 for (const id of ["word","meaning"]) {
   field(id).addEventListener("input", () => { field("confirmed").checked = false; });
 }
+let knowledgeVersion = 0;
 async function knowledge() {
+  const version = ++knowledgeVersion;
   const box = field("knowledge");
   const resp = await fetch("/recipe/knowledge?query="+encodeURIComponent(field("lookup").value),{headers:auth(),credentials:"omit"});
   if (!resp.ok) throw new Error("Mémoire indisponible");
   const data = await resp.json();
+  if (version!==knowledgeVersion) return;
   box.replaceChildren();
   const labels = document.createElement("p");
   labels.textContent = data.objects.length ? "Objets montrés · "+data.objects.join(", ") : "Aucune silhouette apprise.";
   box.append(labels);
+  const sounds = document.createElement("div");
+  box.append(sounds);
+  fetch("/recipe/sounds",{headers:auth(),credentials:"omit",cache:"no-store"})
+    .then(response => { if (!response.ok) throw Error(); return response.json(); })
+    .then(entries => {
+      for (const entry of entries) {
+        const row = document.createElement("p"), remove = document.createElement("button");
+        row.textContent = entry.name+" · "+entry.kind+" · "+entry.created+" ";
+        remove.textContent = "Oublier ce son";
+        remove.setAttribute("aria-label","Oublier ce son · "+entry.name);
+        remove.onclick = async () => {
+          if (!confirm("Retirer cette référence de « "+entry.name+" » de la reconnaissance et ses liens actifs sans autre exemple ? Les anciens échanges et les sauvegardes restent inchangés.")) return;
+          remove.disabled = true;
+          try {
+            const response = await fetch("/recipe/sounds/forget",{method:"POST",credentials:"omit",
+              headers:{...auth(),"X-Recipe-Forget":entry.id}});
+            if (!response.ok) throw Error();
+            row.textContent = (await response.json()).removed ? "Référence retirée." : "Référence déjà absente.";
+          } catch { remove.disabled=false; remove.textContent="Échec. Réessayer"; }
+        };
+        row.append(remove);
+        sounds.append(row);
+      }
+    }).catch(()=>{sounds.textContent="Liste sonore indisponible.";});
   for (const entry of data.definitions) {
     const p = document.createElement("p"), edit = document.createElement("button");
     p.textContent = entry.word+" — "+entry.meaning+" ";
@@ -1220,3 +1248,43 @@ field("causal").onsubmit = event => {
   inspectDisposition({event:field("event-name").value, outcome:field("consequence").value,
     confirmed:field("approve-event").checked});
 };
+
+(() => {
+  const button = field("backup-download"), result = field("backup-result");
+  const key = field("backup-key"), confirmation = field("backup-again");
+  let controller;
+  function clear() { key.value = confirmation.value = ""; }
+  window.addEventListener("recipe-logout", () => {
+    controller?.abort();
+    clear();
+    result.textContent = "";
+  });
+  button.onclick = async () => {
+    if (key.value.trim().length < 16 || confirmation.value !== key.value ||
+        key.value === field("token").value.trim()) {
+      result.textContent = "Choisis une phrase distincte du jeton, de 16 caractères minimum, et confirme-la.";
+      return;
+    }
+    button.disabled = true;
+    controller = new AbortController();
+    result.textContent = "Chiffrement en cours…";
+    try {
+      const transfer = fetch("/recipe/memory/export", {method:"POST", cache:"no-store",
+        signal:controller.signal, credentials:"omit", body:key.value,
+        headers:{...auth(), "X-Recipe-Export":"encrypted"}});
+      clear();
+      const response = await transfer;
+      if (!response.ok) throw Error();
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "Chappie-" + Date.now() + ".ceui";
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+      result.textContent = "Téléchargement demandé. Vérifie le fichier et sa restauration avant toute mise à jour.";
+    } catch {
+      if (!controller.signal.aborted) result.textContent = "Échec de la sauvegarde. Conserve la session.";
+    } finally { button.disabled = false; clear(); }
+  };
+})();

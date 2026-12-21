@@ -290,6 +290,20 @@ def _detailed_agreement(current, original):
 
 
 
+def _new_hue(current, original):
+    # The seven buckets store R,G,B,C,M,Y and neutral on a 255-point scale.
+    # A new saturated region covering roughly 1/16 of the object can be a
+    # distinctive mark even when the average colour is barely affected.
+    # Allow adjacent hue bins to exchange mass as exposure changes.
+    wheel = (4, 9, 5, 7, 6, 8)
+    for i, index in enumerate(wheel):
+        if current[index] >= 16 and sum(
+            original[wheel[j % 6]] for j in (i - 1, i, i + 1)
+        ) <= 3:
+            return True
+    return False
+
+
 def _compatible_surface(current, original):
     # Old supervised contours have no colour evidence. A surface can veto
     # a proposed match, never authorize one on its own.
@@ -308,6 +322,8 @@ def _compatible_surface(current, original):
         if _texture_distance(current, original) > 160:
             return False
     if min(len(current), len(original)) >= 25:
+        if _new_hue(current, original) or _new_hue(original, current):
+            return False
         # A local contradiction may veto a match but cannot establish one.
         changes = [abs(a-b) for a,b in zip(current[16:25], original[16:25])]
         if sum(changes) > 205 or max(changes) > 48:
@@ -376,3 +392,41 @@ def recognize_shape(db, user_id, mask, *, surface=None):
         if len(rows) < 100:
             return result
         after = rows[-1]["lesson_id"]
+
+
+def teach_view(db, owner, word, mask, surface, evidence, *, approved=False, accelerated=False):
+    """Bind a supervised view atomically, reserving first-exposure advancement for CEUI."""
+    from .language import normalize_word, record_heard_word, advance_word
+    from .sensory import associate_word_with_observation
+    from storage.learning_transaction import learning_transaction
+    from world.world_model import upsert_world_entity
+
+    owner = _require_user_id(owner)
+    word = normalize_word(word)
+    if approved is not True or not isinstance(evidence, str) or not evidence.strip() or len(evidence)>500:
+        raise ValueError("Supervision and evidence required.")
+    if surface is not None and not _surface_valid(surface):
+        raise ValueError("Invalid visual surface descriptor.")
+    with learning_transaction(db):
+        if accelerated is True:
+            row = db.execute("SELECT state FROM personal_vocabulary WHERE user_id=? AND word=?",
+                             (owner, word)).fetchone()
+            if row is None:
+                record_heard_word(db, owner, word, evidence="Isolated visual lesson")
+            if row is None or row["state"] == "heard":
+                advance_word(db, owner, word, "imitated", evidence="Confirmed visual lesson")
+        else:
+            _require_known_object(db, owner, word)
+        observation = record_observation(
+            db, owner, "vision", word,
+            "recipe_supervised_visual_annotation" if accelerated else "supervised_visual_annotation",
+            metadata={"semantic_analysis_performed": True, "analysis_origin": "human_supervisor",
+                      **({"surface_v1": surface[:11]} if surface is not None else {}),
+                      **({"surface_v2": surface[:16]} if surface is not None and len(surface) >= 16 else {}),
+                      **({"surface_v3": surface} if surface is not None and len(surface) in (25, 26) else {})},
+        )
+        associate_word_with_observation(db, owner, word, observation["observation_id"], evidence)
+        if accelerated and not db.execute("SELECT 1 FROM world_entities WHERE id=? AND user_id=?",
+                          ("object:" + word, owner)).fetchone():
+            upsert_world_entity(db, owner, "object:" + word, "object", {"label": word}, "confirmed")
+        return teach_shape(db, owner, word, mask, evidence, approved=True)

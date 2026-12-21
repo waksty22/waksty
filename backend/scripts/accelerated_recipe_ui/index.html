@@ -21,6 +21,8 @@
 <div id="continuous" hidden>
 <button id="start-stream" class="primary" type="button">Activer Gemini</button>
 <button id="stop-stream" type="button" hidden disabled>Désactiver Gemini</button>
+<button id="skip-reply" type="button" hidden>Couper la réponse et reprendre</button>
+<label><input id="retry-voice" type="checkbox"> Autoriser une reconnexion du micro après une coupure réseau entre deux tours, caméra éteinte. Aucun renvoi de phrase.</label>
 <label><input id="spoken-views" type="checkbox"> Pour ma prochaine phrase, apprendre plusieurs vues du même objet. Tourne-le lentement en disant son nom.</label>
 <p id="stream-status" role="status"></p>
 </div>
@@ -137,9 +139,16 @@
 <details id="memory"><summary>Mémoire partagée</summary>
 <label>Retrouver un mot <input id="lookup" maxlength="80"></label>
 <button id="refresh">Afficher les acquis</button>
-<div id="knowledge"></div></details>
+<div id="knowledge"></div>
+<details id="private-backup"><summary>Sauvegarder les acquis</summary>
+<p>Archive chiffrée des conversations, leçons et essais. Les profils de personnes restent hors de l’archive. La restauration s’effectue sur PC dans un nouveau dossier. Garde ta phrase unique hors de ce fichier. Elle sera transmise au serveur de recette pour le chiffrement.</p>
+<label>Phrase privée de 16 à 128 caractères<input id="backup-key" type="password" maxlength="128" autocomplete="new-password"></label>
+<label>Confirme la phrase<input id="backup-again" type="password" maxlength="128" autocomplete="new-password"></label>
+<button id="backup-download" type="button">Télécharger ma sauvegarde</button>
+<p id="backup-result" role="status"></p></details></details>
 <details id="tones"><summary>Apprendre un son</summary>
 <p>Fais entendre un bip continu, sans voix, dès le début de la capture. Chappie compare sa fréquence. Seuls le nom et les caractéristiques du son sont conservés.</p>
+<label><input id="event-mode" type="checkbox"> Bruit bref sans parole, avec plusieurs fréquences. Produis-le dès que l’écoute commence.</label>
 <label>Nom du son à enseigner<input id="tone-name" maxlength="80" autocomplete="off"></label>
 <label><input id="tone-consent" type="checkbox"> J’autorise cet extrait de moins d’une seconde sur le serveur de recette, sans Gemini.</label>
 <button type="button" id="tone-teach">Écouter et apprendre</button>
@@ -150,13 +159,21 @@
 <p>Comparaison expérimentale avec ton profil temporaire dans cet onglet, sans identification automatique. Utilise la caméra avant ou prononce deux fois la même phrase. Échantillon traité sur le serveur de test. Empreinte en mémoire vive pendant dix minutes maximum, révocable ici.</p>
 <label>Profil à comparer <select id="profile-slot"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
 <p class="hint">Choisis le profil et la modalité avant chaque comparaison. Chaque enregistrement nécessite ses propres accords. La révocation concerne uniquement le profil et la modalité affichés.</p>
-<label>Prénom fictif ou pseudonyme de ce profil, conservé dans cet onglet seulement<input id="alias" maxlength="32" autocomplete="off"></label>
+<label>Prénom fictif ou pseudonyme de ce profil, temporaire sauf enregistrement privé explicite<input id="alias" maxlength="32" autocomplete="off"></label>
 <label>Modalité <select id="modality"><option value="face">Visage</option><option value="voice">Voix</option></select></label>
 <p><label><input type="checkbox" id="participant"> Je suis la personne concernée et je consens à cette capture et à cette comparaison.</label></p>
 <p><label><input type="checkbox" id="supervisor"> Le superviseur approuve cet essai.</label></p>
 <button id="enroll">Enregistrer mon profil</button>
 <button id="verify">Comparer</button>
 <button id="revoke">Révoquer et effacer</button>
+<details id="saved-profiles" hidden><summary>Conserver un profil privé sur ce PC</summary>
+<p>Choisis le numéro et la modalité ci-dessus. Chaque profil est séparé. Seuls le pseudonyme et les caractéristiques sont chiffrés sur ce PC jusqu’à révocation. Ils sont exclus des sauvegardes. Une comparaison ne prouve aucune identité.</p>
+<label>Phrase privée distincte du jeton, 16 à 128 caractères<input id="profile-pass" type="password" maxlength="128" autocomplete="new-password"></label>
+<label><input type="checkbox" id="retention"> Je consens aussi à conserver ce profil sur ce PC jusqu’à révocation.</label>
+<button id="save-profile">Créer avec le pseudonyme</button>
+<button id="append-profile">Ajouter une vue ou une phrase (3 maximum)</button>
+<button id="check-profile">Comparer au profil du PC</button>
+<button id="delete-profile">Révoquer et effacer sur ce PC</button></details>
 <p role="status" id="identity-status"></p></details>
 <p class="hint">Les réponses générées restent dans l’historique. Les enseignements explicites sont conservés. Une correction peut demander confirmation.</p>
 <details><summary>Durées du dernier tour</summary><small id="timings">En attente d’un échange.</small></details>

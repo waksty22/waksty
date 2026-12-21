@@ -73,6 +73,25 @@ def _voice(raw):
     return np.concatenate([envelope, 0.4 * np.linalg.norm(envelope) * periods / np.linalg.norm(periods)])
 
 
+def descriptor(mode,raw):
+    import numpy as np
+    sample = _face(raw) if mode == "face" else _voice(raw)
+    norm = np.linalg.norm(sample)
+    if not np.isfinite(norm) or norm < 1e-5:
+        raise ValueError("Insufficient signal")
+    sample /= norm
+    return sample
+
+
+def resemblance(mode,views,sample):
+    import numpy as np
+    scores = [np.dot(view,sample) for view in views]
+    threshold = 0.94 if mode == "face" else 0.96
+    if max(scores) >= threshold and min(scores) >= threshold-0.06:
+        return "similar"
+    return "uncertain" if max(scores) >= threshold - 0.06 else "unknown"
+
+
 class Profiles:
     """One instance per workspace. Revocation invalidates late uploads for the same handle."""
 
@@ -102,28 +121,18 @@ class Profiles:
             self._remove(key)
 
     def apply(self, key, mode, action, raw):
-        import numpy as np
-
         with self.lock:
             if not self._authorized(key, action):
                 return "unknown"
-        sample = _face(raw) if mode == "face" else _voice(raw)
+        sample = descriptor(mode,raw)
         try:
-            norm = np.linalg.norm(sample)
-            if not np.isfinite(norm) or norm < 1e-5:
-                raise ValueError("Insufficient signal")
-            sample /= norm
             with self.lock:
                 if not self._authorized(key, action):
                     return "unknown"
                 if action == "enroll":
                     self.entries[key] = sample.copy()
                     return "enrolled"
-                score = np.dot(self.entries[key], sample)
-                threshold = 0.94 if mode == "face" else 0.96
-                if score >= threshold:
-                    return "similar"
-                return "uncertain" if score >= threshold - 0.06 else "unknown"
+                return resemblance(mode,[self.entries[key]],sample)
         finally:
             sample.fill(0)
 

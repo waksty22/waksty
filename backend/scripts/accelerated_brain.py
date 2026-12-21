@@ -197,7 +197,7 @@ def provider_context(ctx):
 _NAME_ATOM = r"[^\W\d_]+(?:[-'][^\W\d_]+)*"
 _NAME_CLAIMS = (
     ("user", r"(?:je m'appelle|mon prénom est|mon nom est|mon prénom,? c'est|appelle-moi)"),
-    ("assistant", r"(?:tu t'appelles?|ton prénom est|ton nom est|ton (?:surnom|prénom),? c'est|ton surnom est|je t'appellerai|je (?:vais |veux )?t'appeler|je décide de t'appeler)"),
+    ("assistant", r"(?:tu t'appelles?|ton prénom est|ton nom est|ton (?:surnom|prénom),? c'est|ton (?:nouveau )?surnom est|je t'appellerai|je (?:vais |veux )?t'appeler|je décide de t'appeler)"),
 )
 _NAME_EXCLUSIONS = {"pas", "plus", "personne", "rien", "comme", "ça", "ceci", "prêt", "prête"}
 _NAME_CONFIRM = {"oui", "je confirme", "oui je confirme", "oui, je confirme", "oui c'est ça", "oui, c'est ça"}

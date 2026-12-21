@@ -238,7 +238,7 @@ Conserver les refus au lieu de déduire une identité d’une catégorie suppos�
 ## Lot de reprise après la fusion de #666 en 39f0c588
 
 La branche de référence pour Chappie normal reste main en be08f43a. Pour comparer le code proposé hors production, utiliser également
-`python backend/scripts/compare_recipe_profiles.py --normal ed01fd8bd9bde8836a1b74e5837c8ddbff5e3a41`.
+`python backend/scripts/compare_recipe_profiles.py --normal b23f086f2ebe3022cf389d0f40f916b05d8b7a1d`.
 Cette seconde exécution impose la parité sur le demi-tour en plus des autres contrôles.
 La branche de travail normale emploie les mêmes fichiers de perception et de calcul affectif. Les différences de version avec main restent applicables jusqu’à une intégration réelle.
 
@@ -252,3 +252,8 @@ La branche de travail normale emploie les mêmes fichiers de perception et de ca
 
 Le [guide local](../recipe_pc/ESSAIS-ANDROID.md) détaille les essais complémentaires. Le dossier de l’archive contient sa propre copie du guide à la racine.
 La validation de la restauration de cette version sur des données synthétiques ne protège pas la mémoire hébergée de la version précédente. Avant toute publication, préserver les données de l’instance active ou obtenir un nouvel accord. Ne pas déployer le service normal.
+
+
+### Distinction entre deux objets proches
+
+Sur le premier essai distinct de la chaussure, la version 303e7992 a accepté une clé synthétique portant une marque d’une autre couleur. La correction commune contrôle la présence de zones colorées différentes avant de proposer un nom. Le test `test_accelerated_visual_detail` vérifie les trois poses enseignées, d’autres rotations, l’éclairage, la distance et le bruit, puis exige une abstention pour les motifs modifiés. Ce cas fait maintenant partie des tests de régression. L’occultation qui sépare la forme en deux régions reste un cas de refus, sans tentative de recomposition.

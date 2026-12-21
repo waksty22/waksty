@@ -290,6 +290,20 @@ def _detailed_agreement(current, original):
 
 
 
+def _new_hue(current, original):
+    # The seven buckets store R,G,B,C,M,Y and neutral on a 255-point scale.
+    # A new saturated region covering roughly 1/16 of the object can be a
+    # distinctive mark even when the average colour is barely affected.
+    # Allow adjacent hue bins to exchange mass as exposure changes.
+    wheel = (4, 9, 5, 7, 6, 8)
+    for i, index in enumerate(wheel):
+        if current[index] >= 16 and sum(
+            original[wheel[j % 6]] for j in (i - 1, i, i + 1)
+        ) <= 3:
+            return True
+    return False
+
+
 def _compatible_surface(current, original):
     # Old supervised contours have no colour evidence. A surface can veto
     # a proposed match, never authorize one on its own.
@@ -308,6 +322,8 @@ def _compatible_surface(current, original):
         if _texture_distance(current, original) > 160:
             return False
     if min(len(current), len(original)) >= 25:
+        if _new_hue(current, original) or _new_hue(original, current):
+            return False
         # A local contradiction may veto a match but cannot establish one.
         changes = [abs(a-b) for a,b in zip(current[16:25], original[16:25])]
         if sum(changes) > 205 or max(changes) > 48:

@@ -8,7 +8,7 @@ from accelerated_timing import connection_factory
 from accelerated_recipe_environment import build_environment
 from learning.language import advance_word, init_language_tables, normalize_word, record_heard_word
 from learning.sensory import associate_word_with_observation, init_sensory_tables, record_observation
-from learning.shape_memory import describe_mask, describe_surface, recognize_shape, teach_shape
+from learning.shape_memory import describe_mask, describe_surface, recognize_shape, teach_shape, _surface_valid
 from world.world_model import init_world_tables, upsert_world_entity
 
 OWNER = "creator"
@@ -100,6 +100,8 @@ def teach_visual_in_transaction(db, word, mask, surface=None, *, keep_note=True)
     """Attach the user's label and contour in the caller's transaction."""
     word = normalize_word(word)
     describe_mask(mask)
+    if surface is not None and not _surface_valid(surface):
+        raise ValueError("Invalid visual surface descriptor.")
     row = db.execute("SELECT state FROM personal_vocabulary WHERE user_id=? AND word=?",
                      (OWNER, word)).fetchone()
     if row is None:

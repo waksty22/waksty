@@ -206,3 +206,24 @@ def test_distinct_views_requires_complete_valid_surface():
         with pytest.raises(UnusableSilhouette, match="invalid_surface"):
             distinct_views([a, (b[0], invalid)])
     assert len(distinct_views([a, b])) == 2
+
+
+def test_multiview_memory_survives_process_restart_and_isolation(tmp_path):
+    import subprocess
+    ws = tmp_path / "recipe"
+    other = tmp_path / "other"
+    initialize_workspace(ws)
+    initialize_workspace(other)
+    teach_visual_views(ws, "norvile", [sample(), sample(angle=90)], 96, 96, confirmed=True)
+    script = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from accelerated_visual_recipe import perceive, recall_visual
+mask, surface = perceive(sys.stdin.buffer.read(), 96, 96)
+assert recall_visual(Path(sys.argv[2]), mask, surface)['candidate'] == 'norvile'
+assert recall_visual(Path(sys.argv[3]), mask, surface)['candidate'] is None
+"""
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    subprocess.run([sys.executable, "-c", script, str(scripts), str(ws), str(other)],
+                   input=sample(angle=90), cwd=scripts.parent, check=True, timeout=30)

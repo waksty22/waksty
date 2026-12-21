@@ -15,7 +15,7 @@ from learning.object_learning import init_object_learning_tables
 
 from accelerated_teaching_memory import initialize_teaching_memory, learn_once, recall_taught, recent_taught
 from accelerated_visual_recipe import (
-    UnusableSilhouette, recall_visual, separated_views, perceive, spoken_object_label, teach_visual_in_transaction,
+    UnusableSilhouette, recall_visual, recall_views, separated_views, perceive, distinct_views, spoken_object_label, teach_visual_in_transaction,
 )
 from accelerated_confirmed_teaching import teach_in_transaction
 from accelerated_recipe_environment import build_environment
@@ -81,6 +81,9 @@ def database(workspace):
                 db.execute(
                     "CREATE INDEX IF NOT EXISTS recipe_last ON recipe_turns(last_id)"
                 )
+        db.execute("""CREATE TABLE IF NOT EXISTS recipe_visual_receipts (
+            request_id TEXT PRIMARY KEY REFERENCES recipe_turns(request_id) ON DELETE CASCADE,
+            diagnostic TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS recipe_conversational_names (
             role TEXT PRIMARY KEY CHECK(role IN ('assistant','user')),
             name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
@@ -189,8 +192,8 @@ def provider_context(ctx):
 
 _NAME_ATOM = r"[^\W\d_]+(?:[-'][^\W\d_]+)*"
 _NAME_CLAIMS = (
-    ("user", r"(?:je m'appelle|mon prénom est|mon nom est)"),
-    ("assistant", r"(?:tu t'appelles?|ton prénom est|ton nom est|je (?:vais |veux )?t'appeler|je décide de t'appeler)"),
+    ("user", r"(?:je m'appelle|mon prénom est|mon nom est|mon prénom,? c'est|appelle-moi)"),
+    ("assistant", r"(?:tu t'appelles?|ton prénom est|ton nom est|ton (?:surnom|prénom),? c'est|ton surnom est|je t'appellerai|je (?:vais |veux )?t'appeler|je décide de t'appeler)"),
 )
 _NAME_EXCLUSIONS = {"pas", "plus", "personne", "rien", "comme", "ça", "ceci", "prêt", "prête"}
 _NAME_CONFIRM = {"oui", "je confirme", "oui je confirme", "oui, je confirme", "oui c'est ça", "oui, c'est ça"}
@@ -320,10 +323,9 @@ def _immediate_lesson(db, key, message):
     if "?" in message or re.search(r"\b(?:peut-être|pas|jamais|plus|ou|si|non)\b", plain, re.I):
         return None
     claim = _name_claim(message)
-    if claim and re.fullmatch(
-        rf"(?:je m'appelle|mon prénom est|ton prénom est|je vais t'appeler|tu t'appelles) +{_NAME_ATOM}",
-        plain, re.I,
-    ):
+    intro = re.sub(r"^(?:bonjour|salut|bonsoir|coucou)(?:[\s,]+chappie\b)?[\s,!.]+", "", plain, flags=re.I)
+    if claim and any(role == claim[0] and re.fullmatch(rf"{prefix}\s+{_NAME_ATOM}", intro, re.I)
+                     for role, prefix in _NAME_CLAIMS):
         role, name = claim
         current = db.execute("SELECT name FROM recipe_conversational_names WHERE role=?", (role,)).fetchone()
         if not current:
@@ -358,7 +360,21 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False):
     sounds = recall_names(db, OWNER, message)
     if sounds:
         return sounds, False
-    grounded = object_turn(db, message, can_teach=can_teach)
+    referent = None
+    if re.search(r"\b(?:cet objet|ce dernier|cette dernière)\b", message, re.I):
+        # Only the immediately preceding explicit, committed naming turn can
+        # supply a referent. A mere resemblance, a preview or a stale turn cannot.
+        row = db.execute("""
+            SELECT c.content, v.diagnostic FROM recipe_turns t
+            JOIN conversations c ON c.id=t.first_id
+            JOIN recipe_visual_receipts v ON v.request_id=t.request_id
+            WHERE t.last_id=(SELECT MAX(last_id) FROM recipe_turns)
+              AND t.learned=1 AND c.user_id=?
+              AND (julianday('now')-julianday(c.created_at))*86400 BETWEEN -1 AND 120
+        """, (OWNER,)).fetchone()
+        if row and json.loads(row["diagnostic"]).get("views_learned"):
+            referent = spoken_object_label(re.sub(r"^ce que tu vois[\s,:]+", "", row["content"], flags=re.I))
+    grounded = object_turn(db, message, can_teach=can_teach, referent=referent)
     if grounded is not None:
         return grounded
     if immediate and can_teach:
@@ -545,13 +561,20 @@ def _local_reply(message, ctx):
                 continue
             if terms.intersection(re.findall(r"[\w-]+", content.casefold())):
                 return f"Dans notre échange du {event['happened_at'][:10]}, tu m’as dit « {content[:500]} »."
+    term = re.fullmatch(
+        r"(?:que signifie|que veut dire|c'est quoi|qu'est-ce que c'est,?) (?:une? |des |le |la |les )?([\w-]{1,80})",
+        text,
+    )
+    if term:
+        return f"Je n’ai pas encore appris le sens de « {term[1]} ». Comment le décrirais-tu ?"
     if re.search(r"\b(désigne|signifie|veut dire)\b", text):
         return (
             "Je peux retenir cette définition si tu la confirmes avec « M’apprendre »."
         )
-    return (
-        "Je ne le sais pas encore. Peux-tu me donner un exemple ou m’apprendre le mot ?"
-    )
+    if any(entry["role"] == "assistant" and entry["content"].startswith("Je ne le sais pas encore")
+           for entry in ctx["recent"][-2:]):
+        return "Je n’ai pas compris le lien avec notre échange. Tu parles d’un objet, d’un mot ou d’un souvenir ?"
+    return "Je ne le sais pas encore. Peux-tu me donner un exemple ou m’apprendre le mot ?"
 
 
 def _existing(db, request_id, digest):
@@ -626,6 +649,8 @@ def converse(
     local_speech=False,
     teach_message=False,
     visual_lesson=None,
+    other_views=(),
+    vision=None,
     written_visual=False,
     preview_digest=None,
     live_preview=False,
@@ -636,6 +661,8 @@ def converse(
         raise ValueError("Invalid message")
     if teach_message and (lesson or previous is not None or assistant or local_speech):
         raise ValueError("A teaching action must carry one source only")
+    if other_views and (not visual_lesson or len(other_views) > 2):
+        raise ValueError("Missing or excessive perspectives")
     if visual_lesson is not None and (not teach_message or live_reply is None):
         raise ValueError("Visual Live teaching requires an explicit teaching turn")
     if live_query is not None and (live_reply is not None or assistant or local_speech or lesson or teach_message):
@@ -663,11 +690,15 @@ def converse(
         digest = hashlib.sha256(
             json.dumps(
                 ["written_visual", message, preview_digest] if written_visual else
-                [channel, message, lesson, previous, live_reply, bool(assistant)] + (["shared_identity"] if live_identity else []) + (["immediate"] if immediate else []) + ([True, visual_lesson] if teach_message else [])
+                [channel, message, lesson, previous, live_reply, bool(assistant)] + (["shared_identity"] if live_identity else []) + (["immediate"] if immediate else []) + ([True, visual_lesson] if teach_message else []) + ([other_views] if other_views else [])
             ).encode()
         ).hexdigest()
         cached = _existing(db, key, digest)
         if cached:
+            if vision is not None:
+                saved = db.execute("SELECT diagnostic FROM recipe_visual_receipts WHERE request_id=?", (key,)).fetchone()
+                if saved:
+                    cached["vision"] = json.loads(saved[0])
             db.rollback()
             return cached
         if live_reply is not None:
@@ -700,6 +731,8 @@ def converse(
                     learn_once(db, user_message=message, literal_excerpt=message, channel=source, teaching_intent=True)
                 if visual_lesson:
                     teach_visual_in_transaction(db, *visual_lesson, keep_note=False)
+                    for mask, features in other_views:
+                        teach_visual_in_transaction(db, visual_lesson[0], mask, features, keep_note=False)
         elif teach_message:
             learn_once(db, user_message=message, literal_excerpt=message, channel="text", teaching_intent=True)
             reply = f"J’ai retenu ce que tu m’as appris : « {message} »."
@@ -780,7 +813,11 @@ def converse(
                     reply = "Tu m’as appris : " + " ; ".join(f"« {item['content']} »" for item in matches[:2])
                 else:
                     reply = _local_reply(message, ctx)
-        return _store(db, key, digest, message, reply, channel, bool(lesson or teach_message))
+        result = _store(db, key, digest, message, reply, channel, bool(lesson or teach_message))
+        if vision is not None:
+            db.execute("INSERT INTO recipe_visual_receipts VALUES (?,?)", (key, json.dumps(vision)))
+            result["vision"] = vision
+        return result
 
 def _personal_meaning(db, message):
     normalized = _identity_text(message)
@@ -788,7 +825,7 @@ def _personal_meaning(db, message):
     return associations.recall_meaning(db, m[1].strip()) if m else None
 
 
-def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None, live_preview=False, perception=None, immediate=False):
+def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None, live_preview=False, perception=None, immediate=False, perspectives=None):
     """Decide from Chappie's own memory; the provider never supplies a reply or a label."""
     message = message.strip()
     label_source = re.sub(r"^ce que tu vois[\s,:]+", "", message, flags=re.IGNORECASE)
@@ -799,12 +836,22 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     frame_status = "inactive"
     frame_reason = None
     recognition = "not_requested"
+    other_views = []
+    if camera_active and not label and not teaching and not relation:
+        # A visual question can be missed by the provider or by a missing tool call.
+        visual_question = visual_question or bool(re.search(
+            r"\b(?:tu vois|vois-tu|tu reconnais|reconnais-tu|je te montre|sur l.image|devant toi|regarde|qu.est-ce que c.est)\b",
+            message.casefold(),
+        ))
     if camera_active and (label or visual_question):
         frame_status = "missing" if frame is None else "unusable"
         if frame is not None and len(frame) >= 2:
             try:
                 outline, surface = perception() if perception else perceive(frame[2:], frame[0], frame[1])
+                if label and perspectives:
+                    other_views = distinct_views([(outline, surface), *perspectives()])[1:]
             except UnusableSilhouette as exc:
+                outline = surface = None
                 frame_reason = exc.reason
                 if frame_reason == "multiple_shapes" and visual_question and not label:
                     views = separated_views(frame[2:], frame[0], frame[1])
@@ -828,6 +875,8 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     elif label:
         if visual_lesson:
             reply = f"J’ai retenu que ça s’appelle {label}."
+        elif frame_reason == "inconsistent_views":
+            reply = "Les vues ne concordent pas. Je n’ai rien appris. Montre le même objet sous chaque angle."
         elif frame_status == "missing":
             reply = "Je n’ai pas d’image récente. Montre-moi l’objet et redis son nom. Je ne l’ai pas appris."
         else:
@@ -840,7 +889,7 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
         elif frame_status == "missing":
             reply = "Je n’ai pas d’image récente. Montre-moi l’objet face à la caméra."
         elif views:
-            candidates = [recall_visual(workspace, mask, features)["candidate"] for mask, features in views]
+            candidates = [r["candidate"] for r in recall_views(workspace, views)]
             recognition = "multiple_views"
             reply = "De gauche à droite, je distingue des formes — " + ", ".join(
                 f"ressemblance avec « {word} »" if word else "forme inconnue" for word in candidates
@@ -861,11 +910,15 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     query = None
     if reply is None:
         query = reformulation.strip() if isinstance(reformulation, str) and 0 < len(reformulation.strip()) <= 4000 else message
+    vision = None
+    if camera_active and (label or visual_question):
+        vision = {"status": "multiple" if views else frame_status, "reason": frame_reason,
+                  "recognition": recognition, "views_learned": 1 + len(other_views) if visual_lesson else 0}
     stored = converse(
-        workspace, key, message, live_reply=reply, live_query=query,
+        workspace, key, message, vision=vision, live_reply=reply, live_query=query,
         live_identity=not (written_visual or teaching or label or relation),
         teach_message=explicit and (not label or visual_lesson is not None),
-        visual_lesson=visual_lesson, written_visual=written_visual,
+        visual_lesson=visual_lesson, other_views=other_views, written_visual=written_visual,
         preview_digest=hashlib.sha256(frame).hexdigest() if written_visual and frame else None,
         live_preview=live_preview, immediate=immediate,
     )
@@ -877,4 +930,5 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
             "committed" if visual_lesson and stored.get("personal_learning") else
             "not_confirmed" if label else "none",
         )
-    return {**stored, "visual_learned": not live_preview and visual_lesson is not None}
+    receipt = stored.get("vision") or {}
+    return {**stored, "visual_learned": bool(receipt.get("views_learned") and stored["personal_learning"])}

@@ -169,7 +169,31 @@ def describe_surface(mask, rgba):
     # Darkness makes hue unreliable. Preserve that uncertainty.
     rgb = [round(255 * v/total) for v in sums] if total > 60*pixels else [85]*3
     legacy = rgb + [round(255 * edges / max(1, pairs))] + [round(255*c/pixels) for c in colours]
-    return legacy + _texture_histogram(mask, rgba)
+    return legacy + _texture_histogram(mask, rgba) + _radial_contrast(mask, rgba)
+
+
+def _radial_contrast(mask, rgba):
+    """Where are the markings? Three rotation-invariant regions, no retained pixels.
+
+    Relative channel means cancel uniform exposure changes. Use neutral values
+    for poorly sampled regions, e.g. the centre of a ring.
+    """
+    import numpy as np
+    y, x = np.nonzero(np.frombuffer("".join(mask).encode(), dtype=np.uint8)
+                      .reshape(len(mask), -1) == ord("1"))
+    radius2 = (x-x.mean())**2 + (y-y.mean())**2
+    rings = np.digitize(radius2, [0.42*radius2.mean(), 1.24*radius2.mean()])
+    samples = np.frombuffer(rgba, dtype=np.uint8).reshape(len(mask), -1, 4)[y, x, :3]
+    mean = samples.mean(axis=0)
+    result = []
+    for i in range(3):
+        part = samples[rings == i]
+        if len(part) < max(10, len(samples)*.04):
+            result.extend([128]*3)
+        else:
+            contrast = (part.mean(axis=0) - mean) / max(30, mean.mean())
+            result.extend(np.clip(np.rint(128+100*contrast), 0, 255).astype(int).tolist())
+    return result
 
 
 def _texture_histogram(mask, rgba):
@@ -209,18 +233,18 @@ def _texture_histogram(mask, rgba):
 
 
 def _surface_valid(value):
-    return (isinstance(value, list) and len(value) in (4,11,16)
+    return (isinstance(value, list) and len(value) in (4,11,16,25)
             and all(type(n) is int and 0 <= n <= 255 for n in value)
             and (len(value) == 4 or abs(sum(value[4:11])-255) <= 3)
-            and (len(value) != 16 or sum(value[11:]) == 0
-                 or abs(sum(value[11:])-255) <= 3))
+            and (len(value) < 16 or sum(value[11:16]) == 0
+                 or abs(sum(value[11:16])-255) <= 3))
 
 
 def _texture_distance(current, original):
     # Ordered histogram bins: small shifts between adjacent contrast counts
     # are less significant than a change from smooth to highly textured.
     cumulative = distance = 0
-    for a,b in zip(current[11:-1],original[11:-1]):
+    for a,b in zip(current[11:15],original[11:15]):
         cumulative += a-b
         distance += abs(cumulative)
     return distance
@@ -228,10 +252,10 @@ def _texture_distance(current, original):
 
 def _detailed_agreement(current, original):
     if not (_surface_valid(current) and _surface_valid(original)
-            and len(current) == len(original) == 16):
+            and min(len(current), len(original)) >= 16):
         return False
     # Flat patches do not provide evidence to relax silhouette matching.
-    return (sum(current[12:]) >= 35 and sum(original[12:]) >= 35
+    return (sum(current[12:16]) >= 35 and sum(original[12:16]) >= 35
             and _texture_distance(current, original) <= 75
             and max(abs(a-b) for a,b in zip(current[:3],original[:3])) <= 30)
 
@@ -249,8 +273,12 @@ def _compatible_surface(current, original):
             return False
         if abs(current[3]-original[3]) > 50:
             return False
-    if len(current) == len(original) == 16 and sum(current[11:]) and sum(original[11:]):
+    if min(len(current), len(original)) >= 16 and sum(current[11:16]) and sum(original[11:16]):
         if _texture_distance(current, original) > 160:
+            return False
+    if len(current) == len(original) == 25:
+        # A local contradiction may veto a match but cannot establish one.
+        if sum(abs(a-b) for a,b in zip(current[16:], original[16:])) > 205:
             return False
     return (max(abs(current[i]-original[i]) for i in range(3)) <= 55
             and abs(current[3]-original[3]) <= 90)
@@ -289,7 +317,7 @@ def recognize_shape(db, user_id, mask, *, surface=None):
             except (TypeError, ValueError):
                 continue
             word = row["word"]
-            original = source.get("surface_v2", source.get("surface_v1"))
+            original = source.get("surface_v3", source.get("surface_v2", source.get("surface_v1")))
             if not _compatible_surface(surface, original):
                 continue
             supported = (surface is not None and original is not None

@@ -53,6 +53,7 @@ def init_object_learning_tables(db: sqlite3.Connection) -> None:
             source_type TEXT NOT NULL CHECK(source_type IN ('taught','observed','confirmed')),
             confidence REAL NOT NULL CHECK(confidence >= 0 AND confidence <= 1),
             created_at TEXT NOT NULL,
+            autobiographical_event_id INTEGER,
             FOREIGN KEY(object_id) REFERENCES world_entities(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_object_experiences_user_object
@@ -65,10 +66,17 @@ def init_object_learning_tables(db: sqlite3.Connection) -> None:
         ).fetchall()
     }
     if "autobiographical_event_id" not in columns:
-        db.execute(
-            "ALTER TABLE object_experiences "
-            "ADD COLUMN autobiographical_event_id INTEGER"
-        )
+        try:
+            db.execute(
+                "ALTER TABLE object_experiences "
+                "ADD COLUMN autobiographical_event_id INTEGER"
+            )
+        except sqlite3.OperationalError as exc:
+            # Two first requests can observe the old schema before either ALTER.
+            if (str(exc) != "duplicate column name: autobiographical_event_id"
+                    or not any(row[1] == "autobiographical_event_id"
+                               for row in db.execute("PRAGMA table_info(object_experiences)"))):
+                raise
 
     db.executescript("""
         CREATE TABLE IF NOT EXISTS object_property_history (

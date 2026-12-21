@@ -44,17 +44,24 @@ def _locations(db, word):
             yield (direction if direct else _DIRECTIONS[direction]), other[7:]
 
 
-def object_turn(db, message, *, can_teach):
+def object_turn(db, message, *, can_teach, referent=None):
     """Only take lessons from the user's literal words about grounded objects."""
     text = " ".join(message.casefold().replace("’", "'").split()).rstrip(" .!?")
     text = re.sub(r"\bdu (?=" + _WORD + r"(?: est |$))", "de le ", text) if " sert à " not in text else text
     unknown = "Je ne reconnais pas encore cet objet. Montre-le-moi en me donnant son nom."
+    if re.search(r"\b(?:cet objet|ce dernier|cette dernière)\b", text):
+        if not referent:
+            return "De quel objet parles-tu ? Donne-moi son nom pour éviter une confusion.", False
+        text = re.sub(r"\b(?:cet objet|ce dernier|cette dernière)\b", referent, text, count=1)
     lookup = re.fullmatch(rf"(?:à quoi sert|quel est l'usage de) {_OBJECT}", text)
     key = "fonction"
     if not lookup:
         lookup = re.fullmatch(rf"quelle est la ({_KEYS}) de {_OBJECT}", text)
         if lookup:
             key = lookup[1].replace("è", "e").replace("é", "e")
+    if not lookup:
+        lookup = re.fullmatch(rf"de quelle couleur est {_OBJECT}", text)
+        key = "couleur"
     if lookup:
         word = lookup.groups()[-1]
         if not _known(db, word):
@@ -100,7 +107,12 @@ def object_turn(db, message, *, can_teach):
         add_world_relation(db, OWNER, "object:" + first, "object:" + second,
                            relation_type=direction, source_type="taught")
         return f"J’ai retenu que « {first} » est {direction} « {second} ».", True
-    usage = re.fullmatch(rf"{_OBJECT} sert à ({_VALUE})", text)
+    colour = re.fullmatch(
+        rf"{_OBJECT} est (rouge|bleu|bleue|vert|verte|jaune|orange|violet|violette|rose|"
+        r"blanc|blanche|noir|noire|gris|grise|brun|brune|marron|beige|turquoise)", text)
+    if colour:
+        text = f"la couleur de {colour[1]} est {colour[2]}"
+    usage = re.fullmatch(rf"{_OBJECT} (?:sert à|permet de) ({_VALUE})", text)
     old = None
     if usage:
         word, value = usage.groups()

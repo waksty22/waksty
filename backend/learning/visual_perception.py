@@ -73,11 +73,21 @@ def _uniform_silhouette(rgba, width, height):
 
 
 def separated_views(rgba, width, height):
-    """Two to four detached objects on a plain background, from left to right."""
+    """Two to four detached objects on a plain or smoothly lit background, from left to right."""
     import cv2
     import numpy as np
-    mask = _matte(rgba, width, height)
-    binary = np.frombuffer("".join(mask).encode(), np.uint8).reshape(height, width) - 48
+    try:
+        mask = _matte(rgba, width, height)
+    except UnusableSilhouette as exc:
+        if exc.reason != "busy_border":
+            return []
+        image = np.frombuffer(rgba, np.uint8).reshape(height, width, 4)
+        gradient = _gradient_background(image[:, :, :3], width, height)
+        if gradient is None:
+            return []
+        binary = gradient.astype(np.uint8)
+    else:
+        binary = np.frombuffer("".join(mask).encode(), np.uint8).reshape(height, width) - 48
     count, labels, stats, centers = cv2.connectedComponentsWithStats(binary)
     indices = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] >= max(24, width*height*.02)]
     if not 2 <= len(indices) <= 4:
@@ -102,6 +112,8 @@ def _dominant_mask(foreground, width, height, reason):
     if not areas:
         raise UnusableSilhouette(reason)
     area,index = areas[0]
+    if len(areas) > 1 and areas[1][0] >= max(24, width*height*.02):
+        raise UnusableSilhouette("multiple_shapes")
     if not .015 <= area/(width*height) <= .72 or sum(a for a,_ in areas[1:]) > area*.15:
         raise UnusableSilhouette(reason)
     x,y,w,h,_ = stats[index]
@@ -164,8 +176,9 @@ def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
         if gradient is not None:
             try:
                 return _dominant_mask(gradient,width,height,original_reason)
-            except UnusableSilhouette:
-                pass
+            except UnusableSilhouette as exc:
+                if exc.reason == "multiple_shapes":
+                    raise
     margin = max(2, min(width, height) // 24)
     labels = np.zeros((height, width), dtype=np.uint8)
     try:

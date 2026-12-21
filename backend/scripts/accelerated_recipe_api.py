@@ -21,7 +21,7 @@ from accelerated_runtime_guard import validate_runtime_environment
 from accelerated_dialogue import respond
 from accelerated_dialogue_context import personal_context
 from accelerated_live_turn import MAX_INPUT, wav_bytes
-from accelerated_visual_recipe import UnusableSilhouette, recall_visual, perceive, teach_visual, teach_visual_views
+from accelerated_visual_recipe import UnusableSilhouette, recall_visual, recall_views, separated_views, perceive, teach_visual, teach_visual_views
 
 class Lesson(BaseModel):
     word: str = Field(min_length=1, max_length=100)
@@ -164,6 +164,17 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
         frames = await read_visual_frames(request, width, height)
         return await run_in_threadpool(perceive, frames[0], width, height)
 
+    @app.post("/recipe/camera/inspect")
+    async def inspect_image(request: Request, width: int = Query(ge=8, le=128),
+                            height: int = Query(ge=8, le=128), authorization: str = Header(default="")):
+        require_recipe_token(authorization)
+        try:
+            mask, _ = await visual_frame(request, width, height)
+        except UnusableSilhouette as exc:
+            raise HTTPException(422, detail={"silhouette_reason": exc.reason}) from None
+        return {"analyzed": True, "learned": False,
+                "percent": round(100 * sum(row.count("1") for row in mask)/(width*height), 1)}
+
     @app.post("/recipe/camera/teach")
     async def teach_image(request: Request, width: int = Query(ge=8, le=128),
                           height: int = Query(ge=8, le=128), confirmed: bool = False,
@@ -188,12 +199,17 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
     @app.post("/recipe/camera/recall")
     async def recall_image(request: Request, width: int = Query(ge=8, le=128),
                            height: int = Query(ge=8, le=128),
-                           authorization: str = Header(default="")):
+                           scene: bool = False, authorization: str = Header(default="")):
         require_recipe_token(authorization)
+        frame, = await read_visual_frames(request, width, height)
         try:
-            mask, surface = await visual_frame(request, width, height)
+            mask, surface = await run_in_threadpool(perceive, frame, width, height)
             return await run_in_threadpool(recall_visual, workspace, mask, surface)
         except UnusableSilhouette as exc:
+            if scene and exc.reason == "multiple_shapes":
+                views = await run_in_threadpool(separated_views, frame, width, height)
+                if views:
+                    return {"regions": await run_in_threadpool(recall_views, workspace, views)}
             raise HTTPException(status_code=422, detail={"silhouette_reason": exc.reason}) from None
 
 

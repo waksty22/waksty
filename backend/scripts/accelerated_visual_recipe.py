@@ -46,6 +46,27 @@ def teach_visual(workspace: Path, label: str, mask: list[str], *, confirmed: boo
             return teach_visual_in_transaction(db, word, mask, surface)
 
 
+def distinct_views(views):
+    """Deduplicate translations and minor jitter. Reject unrelated colour evidence."""
+    unique = []
+    descriptors = []
+    for mask, surface in views:
+        if unique:
+            reference = unique[0][1]
+            if (max(abs(a-b) for a,b in zip(reference[:3], surface[:3])) > 65
+                    and sum(abs(a-b) for a,b in zip(reference[4:11], surface[4:11])) > 180):
+                raise UnusableSilhouette("inconsistent_views")
+        shape = describe_mask(mask)
+        if any(abs(shape["aspect"]/other["aspect"] - 1) < .045
+               and sum(abs(x-y) for x,y in zip(shape["grid"], other["grid"])) < 40
+               and sum(abs(x-y) for x,y in zip(surface[11:16], texture)) < 45
+               for other, texture in descriptors):
+            continue
+        descriptors.append((shape, surface[11:16]))
+        unique.append((mask, surface))
+    return unique
+
+
 def teach_visual_views(workspace: Path, label: str, frames, width, height, *, confirmed=False):
     """One supervised annotation, two to four distinct, usable perspectives.
     Nothing is persisted if any view is unusable or the lesson is cancelled
@@ -55,12 +76,7 @@ def teach_visual_views(workspace: Path, label: str, frames, width, height, *, co
         raise ValueError("Explicit multi-view confirmation required.")
     word = normalize_word(label)
     views = [perceive(frame,width,height) for frame in frames]
-    # Do not inflate the number of views with identical captures. Descriptors
-    # rather than photos are compared; repetition is not a new perspective.
-    unique = []
-    for mask,surface in views:
-        if not any(mask == m and surface == f for m,f in unique):
-            unique.append((mask,surface))
+    unique = distinct_views(views)
     if len(unique) < 2:
         raise UnusableSilhouette("same_view")
     with closing(sqlite3.connect(_database(workspace))) as db:
@@ -96,7 +112,8 @@ def teach_visual_in_transaction(db, word, mask, surface=None, *, keep_note=True)
         db, OWNER, "vision", word, "recipe_supervised_visual_annotation",
         metadata={"semantic_analysis_performed": True, "analysis_origin": "human_supervisor",
                   **({"surface_v1": surface[:11]} if surface is not None else {}),
-                  **({"surface_v2": surface} if surface is not None and len(surface) == 16 else {})},
+                  **({"surface_v2": surface[:16]} if surface is not None and len(surface) >= 16 else {}),
+                  **({"surface_v3": surface} if surface is not None and len(surface) == 25 else {})},
     )
     associate_word_with_observation(db, OWNER, word, observation["observation_id"],
                                    "Object explicitly named and confirmed by the supervisor")
@@ -118,7 +135,7 @@ def spoken_object_label(transcript):
     # Accept an explicit declarative visual annotation, never a question.
     if "?" not in phrase:
         phrase = re.sub(r"^ce que tu vois\s+est\s+", "c'est ", phrase)
-    if "?" in phrase:
+    if re.search(r"[?…]|\.\.|\b(?:non|erreur|peut-être|probablement|incertain|pas|plutôt|ou)\b", phrase):
         return None
     pattern = (
         r"(?:[çc]a(?:(?:,\s*|\s+)(?:c'est|ce sont|[çc]a\s+s'appelle)|\s+s'appelle)|ceci (?:est|s'appelle)|ce sont|c'est)"
@@ -129,16 +146,23 @@ def spoken_object_label(transcript):
     if len(candidates) != 1:
         return None
     label = candidates[0][1]
-    if label in {"pas", "non", "rien", "personne", "ça", "ceci"} or len(label) > 80:
+    if label in {"un", "une", "le", "la", "des", "les", "de", "du", "mon", "ma", "mes",
+                 "ce", "cette", "peut-être", "probablement", "oui", "bien", "vrai", "faux", "pas", "non", "rien", "personne", "ça", "ceci"} or len(label) > 80:
         return None
     return normalize_word(label)
 
 
 
 def recall_visual(workspace: Path, mask: list[str], surface=None):
+    return recall_views(workspace, [(mask, surface)])[0]
+
+
+def recall_views(workspace, views):
+    """Use one read-only snapshot for every region of the same scene."""
     with closing(sqlite3.connect(_database(workspace).as_uri() + "?mode=ro", uri=True, factory=connection_factory())) as db:
         db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
         # A fresh workspace, including one with only a textual lesson, is unknown.
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='word_visual_associations'").fetchone():
-            return dict(UNKNOWN)
-        return recognize_shape(db, OWNER, mask, surface=surface)
+            return [dict(UNKNOWN) for _ in views]
+        return [recognize_shape(db, OWNER, mask, surface=surface) for mask, surface in views]

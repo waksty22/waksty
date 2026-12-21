@@ -1,5 +1,55 @@
 # Recette enfant et comparaison avec le profil normal
 
+## Essais ciblés après les retours du mobile sur 8bed5469
+
+Le candidat de [#666](https://github.com/waksty22/waksty/pull/666) complète le travail
+de `319900d8`. Relever la version dans le centre, utiliser des mots fictifs et exporter
+le journal avant tout changement de version. Cet export ne sauvegarde pas les acquis.
+Le suivi [#637](https://github.com/waksty22/waksty/issues/637) identifie les exécutions.
+Les résultats de l’ancienne version ne valent pas validation de ce candidat.
+
+1. Activer la caméra. **Analyser le cadrage** doit indiquer la part occupée par un objet
+   ou une cause de refus. Tester d’abord le fond vide puis un objet jamais nommé.
+   Vérifier que la mémoire reste vierge de cette étiquette.
+2. Montrer un seul objet pendant la leçon. Saisir une fois un nom fictif, puis
+   **Enseigner sous 3 angles**. Garder la première pose au clic. À chaque indication
+   de changement, tourner légèrement l’objet et le stabiliser avant deux secondes.
+   Vérifier le nombre de vues. En cas d’échec, aucun enregistrement partiel.
+3. Retirer puis représenter l’objet. Tester chaque angle, une vue intermédiaire, une
+   autre lumière, un autre fond et une autre distance, une seule variation à la fois.
+   Comparer un objet proche, un objet inconnu puis deux objets séparés de gauche à droite.
+   Compter séparément correspondances correctes, abstentions et fausses reconnaissances.
+   Le nom décrit une ressemblance avec les vues apprises. Il ne prouve ni l’identité
+   exacte de l’objet ni une catégorie générale. Une autre chaussure reste un essai ouvert.
+4. Essai vocal facultatif, uniquement avec quota autorisé. Cocher la capture de plusieurs
+   vues juste avant de parler. Donner le nom une fois en tournant lentement le même objet
+   pendant la phrase. La sélection vaut pour un tour. Vérifier la transcription, le nombre
+   de vues et le rappel écrit. Après une annotation explicite par chat ou voix, décrire
+   « cet objet » au tour immédiatement suivant dans les deux minutes. Après une simple
+   ressemblance, nommer explicitement l’objet pour éviter toute confusion.
+5. Contrôler **Durées du dernier tour** et l’identifiant du tour. Une transcription
+   explicitement terminée sans appel du fournisseur au cerveau peut donner une réponse
+   locale (`missing_tool_recovered`). Si le fournisseur parle avant la consigne
+   (`provider_spoke_before_script`), son audio est rejeté. Une voix française locale
+   installée peut lire la décision finale. Sinon lire l’historique. Une transcription
+   incomplète doit rester sans acquis. Le délai affiché pour l’image est mesuré depuis
+   sa réception au relais. Chronométrer séparément la sortie réellement entendue.
+6. Comparaison volontaire uniquement. Choisir le numéro de profil et la modalité.
+   Pour chaque capture, obtenir les deux accords. Utiliser un pseudonyme fictif.
+   Comparer le même volontaire, puis, avec accords renouvelés, un autre volontaire.
+   Noter les confusions. Révoquer chaque profil dans chaque modalité et vérifier le refus.
+   Aucune recherche dans les autres profils. Une correspondance ne donne aucun droit.
+
+Les tests `test_accelerated_live_views.py` et `test_accelerated_multiview.py` emploient
+des signaux et scènes synthétiques. Le navigateur vérifie la capture sur canevas,
+l’analyse, la leçon sous trois angles, le rappel et le changement de profil. Le capteur,
+la parole réelle, les écarts entre personnes et la robustesse 3D doivent être évalués
+sur appareil. Le traitement local reste borné à 128 pixels sur le plus grand axe.
+Le modèle de surface conserve des contrastes relatifs par zone concentrique. Il peut
+refuser une association, sans jamais suffire à nommer un objet. Les vues précédentes
+restent lisibles. Un changement d’objet de couleur similaire pendant la leçon reste
+une source possible d’erreur. Éviter les vues superposées et les fonds très chargés.
+
 ## Reprise vérifiable
 
 La base de recette est la fusion `0f521aae` de [#660](https://github.com/waksty22/waksty/pull/660).

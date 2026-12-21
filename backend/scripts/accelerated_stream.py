@@ -153,6 +153,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
     script_at = None
     early_audio = False
     input_pending = False
+    sealed = False
     async for msg in session.receive():
         content = msg.server_content
         if content:
@@ -161,6 +162,8 @@ async def brain_directed_answer(ws, session, metrics, decide):
             # The SDK may omit finished entirely. Once it explicitly reports
             # an unfinished segment, turn_complete alone cannot seal that lesson.
             finished = getattr(content.input_transcription, "finished", None)
+            if content.input_transcription and (finished is not None or content.input_transcription.text):
+                sealed = finished is True
             if finished is not None:
                 input_pending = not finished
             if getattr(content.input_transcription, "text", "") or finished is True:
@@ -201,8 +204,14 @@ async def brain_directed_answer(ws, session, metrics, decide):
             # Input transcripts and tool calls are delivered independently.
             # Only commit the transcript assembled for this response; the
             # earlier tool reply is provisional and never writes a lesson.
-            if called and heard.strip() and not input_pending:
-                receipt = await decide(heard.strip(), args["vision"], args.get("reformulation"))
+            if heard.strip() and not input_pending:
+                if called:
+                    receipt = await decide(heard.strip(), args["vision"], args.get("reformulation"))
+                elif sealed:
+                    # No script was requested. Only an explicitly sealed utterance can
+                    # be recovered locally. Never release the provider's unsolicited PCM.
+                    receipt = await decide(heard.strip(), False)
+                    receipt = {**receipt, "local_recovery": True}
             same_reply = bool(approved and receipt and approved["reply"] == receipt["reply"])
             spoken = bool(
                 same_reply and audio and not early_audio and
@@ -212,12 +221,15 @@ async def brain_directed_answer(ws, session, metrics, decide):
                 reason = (
                     "incomplete_input" if input_pending else
                     "no_brain_reply" if receipt is None else
+                    "missing_tool_recovered" if not called else
                     "provider_spoke_before_script" if early_audio else
                     "late_input_or_changed_answer" if not same_reply else
                     "provider_no_audio" if not audio else
                     "provider_no_output_transcript" if not said.strip() else
                     "provider_words_differ"
                 )
+                if receipt:
+                    receipt = {**receipt, "audio_reason": reason}
                 _LOG.info("Chappie recipe voice not played: %s tool_called=%s input_chars=%d output_chars=%d audio_bytes=%d", reason, called, len(heard.strip()), len(said.strip()), len(audio))
             if spoken:
                 metrics["first_pcm_ms"] = round((perf_counter() - ended) * 1000, 1)
@@ -265,6 +277,8 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
     eyes_on = False
     last_frame_at = 0.0
     latest_anchor = None
+    local_frames = []
+    recording = multiview = False
     camera_active_at_turn = False
     brain_directed = getattr(connect, "brain_directed", False) is True
     async with AsyncExitStack() as stack:
@@ -281,6 +295,23 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
             if signal == "eyes-off":
                 eyes_on = camera_active_at_turn = False
                 latest_anchor = previous = None
+                local_frames.clear()
+                last_frame_at = 0.0
+                return True
+            if signal == "local-missing" and recording and brain_directed:
+                # The preview froze. Never substitute an older periodic JPEG.
+                latest_anchor = None
+                local_frames.clear()
+                eyes_on = True
+                return True
+            if signal == "local-view" and recording and brain_directed:
+                raw = await asyncio.wait_for(ws.receive_bytes(), 3)
+                if (len(raw) < 2 or not (8 <= raw[0] <= 128 and 8 <= raw[1] <= 128)
+                        or len(raw) != 2 + raw[0]*raw[1]*4):
+                    raise ValueError("Invalid local view")
+                if len(local_frames) >= (3 if multiview else 1):
+                    raise ValueError("Excessive local views")
+                local_frames.append((perf_counter(), raw))
                 return True
             if signal != "eyes":
                 return False
@@ -309,6 +340,10 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                 start = await asyncio.wait_for(ws.receive_text(), 300 if remaining() is None else 30)
                 if not await control(start):
                     break
+            local_frames.clear()
+            multiview = continuous_eyes and brain_directed and start == "start-views"
+            if multiview:
+                start = "start"
             if start not in ("start", "start-with-photo", "teach", "teach-with-photo"):
                 raise ValueError("Expected speech")
             teaching = start in ("teach", "teach-with-photo")
@@ -349,7 +384,13 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                     await open_session(memory)
                     metrics["connect_ms"] = round((perf_counter() - started) * 1000, 1)
                 started = perf_counter()
-                if not await capture(ws, session, image, control):
+                recording = True
+                try:
+                    complete = await capture(ws, session, image, control)
+                finally:
+                    recording = False
+                if not complete:
+                    local_frames.clear()
                     # Never synthesize or teach a partial utterance. Do not retry
                     # paid input. Retire this provider session and its context.
                     await stack.aclose()
@@ -360,29 +401,45 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                 metrics["capture_bridge_ms"] = round((perf_counter() - started) * 1000, 1)
             # Camera frames may arrive during speech. Pin the freshest accepted
             # one now, never from a later provider/tool callback.
-            camera_active_at_turn = eyes_on
-            anchor_at_end = latest_anchor if eyes_on and perf_counter() - last_frame_at <= 3 else None
+            camera_active_at_turn = eyes_on or bool(local_frames)
+            at_end = perf_counter()
+            captured_at, latest = local_frames[-1] if local_frames else (last_frame_at, latest_anchor)
+            anchor_at_end = latest if camera_active_at_turn and at_end - captured_at <= 3 else None
+            frozen = tuple(raw for stamp, raw in local_frames[:-1] if at_end - stamp <= 6)
+            local_frames.clear()
             turn_id = secrets.token_hex(16)
             if brain_directed:
                 usable_frame = (frame or anchor_at_end) if (image or camera_active_at_turn) else None
                 # Only this frozen frame may be reused across provisional and
                 # final decisions. Cognitive reads always run again.
-                features = None
+                captured_with_camera = bool(image) or camera_active_at_turn
+                cache = {}
+
+                def analyze(index, raw):
+                    if index not in cache:
+                        started = perf_counter()
+                        try:
+                            cache[index] = perceive(raw[2:], raw[0], raw[1])
+                        except UnusableSilhouette as exc:
+                            cache[index] = exc.reason
+                        metrics["perception_ms"] = round(metrics.get("perception_ms", 0) +
+                                                         (perf_counter()-started)*1000, 1)
+                    if isinstance(cache[index], str):
+                        raise UnusableSilhouette(cache[index])
+                    return cache[index]
 
                 def perception():
-                    nonlocal features
-                    if features is None:
-                        started = perf_counter()
-                        features = perceive(usable_frame[2:], usable_frame[0], usable_frame[1])
-                        metrics["perception_ms"] = round((perf_counter() - started) * 1000, 1)
-                    return features
+                    return analyze(-1, usable_frame)
+
+                def perspectives():
+                    return [analyze(i, raw) for i, raw in enumerate(frozen)]
 
                 async def decide(heard, visual_question, reformulation=None, *, preview=False):
                     started = perf_counter()
                     result = await asyncio.to_thread(
                         measure, metrics, "preview_" if preview else "decision_",
                         decide_live, workspace, turn_id, heard, visual_question,
-                        usable_frame, bool(image) or camera_active_at_turn, teaching,
+                        usable_frame, captured_with_camera, teaching, perspectives=perspectives if frozen else None,
                         reformulation=reformulation, live_preview=preview, perception=perception, immediate=immediate,
                     )
                     metrics["preview_ms" if preview else "storage_ms"] = round((perf_counter() - started) * 1000, 1)
@@ -390,7 +447,15 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
 
                 async with asyncio.timeout(18):
                     receipt, spoken = await interruptible_answer(ws, session, metrics, control, decide=decide)
+                vision = receipt.get("vision") if receipt else None
+                if vision is not None:
+                    vision["frame_age_ms"] = round((at_end-captured_at)*1000) if latest else None
+                reason = receipt.get("audio_reason") if receipt else "incomplete_or_missing_input"
+                _LOG.info("Recipe turn=%s audio=%s vision=%s learned=%s", turn_id,
+                          reason or "verified", vision, bool(receipt and receipt["personal_learning"]))
                 await ws.send_json({
+                    "vision": vision, "audio_reason": reason,
+                    "local_reply": receipt["reply"] if receipt and not spoken else None,
                     "type": "complete", "turn_id": turn_id, "saved": receipt is not None, "spoken": spoken,
                     "learned": bool(receipt and receipt["personal_learning"]),
                     "visual_learned": bool(receipt and receipt["visual_learned"]),

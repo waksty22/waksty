@@ -180,11 +180,11 @@ def register_identity(app, authorize):
         if request.headers.get("content-type") != "application/octet-stream":
             raise HTTPException(415)
         raw = bytearray()
-        async for part in request.stream():
-            if len(raw) + len(part) > 96000:
-                raise HTTPException(413)
-            raw.extend(part)
         try:
+            async for part in request.stream():
+                if len(raw) + len(part) > 96000:
+                    raise HTTPException(413)
+                raw.extend(part)
             result = await run_in_threadpool(profiles.apply, key, mode, action, raw)
             return {"result": result}
         except ValueError:

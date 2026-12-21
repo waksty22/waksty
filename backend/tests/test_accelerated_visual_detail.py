@@ -14,6 +14,7 @@ from accelerated_visual_recipe import (
     perceive,
     recall_visual,
     teach_visual_views,
+    teach_visual,
 )
 
 
@@ -89,6 +90,6 @@ def test_unknown_second_object_does_not_replace_first_lesson(tmp_path):
     mask, surface = perceive(frame, 128, 128)
     assert recall_visual(ws, mask, surface)["candidate"] is None
     assert infer(ws) == "norvile"
-    teach_visual_views(ws, "talvire", [frame], 128, 128, confirmed=True)
+    teach_visual(ws, "talvire", mask, confirmed=True, surface=surface)
     assert recall_visual(ws, mask, surface)["candidate"] == "talvire"
     assert infer(ws) == "norvile"

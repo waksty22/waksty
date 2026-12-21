@@ -113,3 +113,23 @@ def test_shared_view_and_event(tmp_path, monkeypatch):
         assert not other.execute(
             "SELECT 1 FROM sensory_observations WHERE content='monevi'"
         ).fetchall()
+
+
+def test_novel_contrasting_patch_can_veto_an_otherwise_identical_view():
+    from learning.shape_memory import _compatible_surface
+
+    # Same body and carving. A smaller area takes an unrelated hue, without
+    # changing the outline. Check both teaching orders, including a rotated view.
+    original = np.frombuffer(image(colour=(183, 132, 34)), np.uint8).reshape(
+        (64, 64, 4)
+    )
+    changed = original.copy()
+    changed[32:42, 17:28, :3] = (26, 43, 123)
+    mask, ref = perceive(original.tobytes(), 64, 64)
+    same_outline, other = perceive(changed.tobytes(), 64, 64)
+    assert mask == same_outline
+    assert not _compatible_surface(other, ref)
+    assert not _compatible_surface(ref, other)
+    turned = np.rot90(original).copy()
+    turned[:, :, :3] = (turned[:, :, :3] * 0.75).astype(np.uint8)
+    assert _compatible_surface(perceive(turned.tobytes(), 64, 64)[1], ref)

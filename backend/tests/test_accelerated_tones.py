@@ -78,3 +78,33 @@ def test_broadband_after_restart(tmp_path):
         found=api.post("/recipe/tones/recognize",headers=headers,content=transient(.78,320))
         assert found.json()["candidate"]=="vireli"
         assert "vireli" in chat(api,"Quels sons as-tu appris ?")
+
+
+def test_forgetting_is_scoped_confirmed_and_idempotent(tmp_path):
+    from tests.test_accelerated_archive import client_at, chat
+    from tests.test_sound_events import transient
+    from learning.sound_events import sound_event
+    from learning.sensory import record_observation
+
+    work=tmp_path/"forget"
+    initialize_workspace(work)
+    with database(work) as db:
+        foreign=sound_event(db,"other",transient(),16000,label="noval",approved=True,evidence="test")
+        speech=record_observation(db,"creator","audio","test","gemini_live_transcription")
+    with client_at(work) as client:
+        headers={"X-Recipe-Sound":"event","X-Recipe-Consent":"yes","Content-Type":"application/octet-stream"}
+        receipt=client.post("/recipe/tones/teach",headers={**headers,"X-Recipe-Tone":"noval"},content=transient()).json()
+        saved=client.get("/recipe/sounds").json()
+        assert len(saved)==1 and saved[0]["id"]==receipt["observation_id"]
+        url="/recipe/sounds/forget"
+        assert client.post(url).status_code==422
+        def forget(item):
+            return client.post(url,headers={"X-Recipe-Forget":item["observation_id"]}).json()["removed"]
+        assert not forget(foreign) and not forget(speech)
+        assert forget(receipt) and not forget(receipt)
+        assert "noval" not in chat(client,"Quels sons as-tu appris ?")
+    with client_at(work) as client:
+        assert client.get("/recipe/sounds").json()==[]
+        assert client.post("/recipe/tones/recognize",headers=headers,content=transient()).json()["candidate"] is None
+    with database(work) as db:
+        assert db.execute("SELECT COUNT(*) FROM sensory_observations").fetchone()[0]==2

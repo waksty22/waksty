@@ -3,6 +3,24 @@ import {createLiveAudioActivityGate} from "./live-audio-vad.js";
 const start = field("start-stream"), stop = field("stop-stream");
 const status = field("stream-status");
 let current, capture;
+const skip = field("skip-reply"), retry = field("retry-voice");
+skip.onclick = () => {
+  const active = current;
+  if (!active || skip.hidden) return;
+  active.skipped = true;
+  skip.hidden = true;
+  active.end = active.context.currentTime;
+  for (const source of active.sources) source.stop();
+  if (active.reading) {
+    const done = active.reading.onend;
+    window.speechSynthesis.cancel();
+    done();
+  } else if (active.resume) {
+    clearTimeout(active.timer);
+    active.resume();
+  }
+  status.textContent = "Lecture interrompue.";
+};
 
 function closeMedia(owner) {
   owner.mic?.getTracks().forEach(track => track.stop());
@@ -12,7 +30,10 @@ function closeMedia(owner) {
 function finish(message) {
   const active = current;
   if (!active) return;
+  retry.checked = retry.disabled = false;
   current = null;
+  skip.hidden = true;
+  clearTimeout(active.watchdog);
   if (active.reading) window.speechSynthesis.cancel();
   clearTimeout(active.readTimeout);
   clearTimeout(active.timer);
@@ -23,7 +44,7 @@ function finish(message) {
   stop.disabled = stop.hidden = true;
   status.textContent = message;
 }
-stop.onclick = () => finish("Gemini désactivé.");
+stop.onclick = () => { retry.checked = false; finish("Gemini désactivé."); };
 
 function sendEyes(active) {
   const ws = active?.socket;
@@ -74,6 +95,8 @@ async function microphone(owner, processor) {
 }
 
 function play(owner, bytes) {
+  if (owner.skipped) return;
+  skip.hidden = false;
   const ctx = owner.context;
   const pcm = new Int16Array(bytes);
   const buffer = ctx.createBuffer(1,pcm.length,24000);
@@ -87,7 +110,7 @@ function play(owner, bytes) {
     owner.output = null;
     const end = owner.speechEnd;
     source.onended = () => {
-      if (current !== owner || owner.speechEnd !== end || !ctx.getOutputTimestamp) return;
+      if (current !== owner || owner.skipped || owner.speechEnd !== end || !ctx.getOutputTimestamp) return;
       const stamp = ctx.getOutputTimestamp();
       if (!(stamp.contextTime > 0 && stamp.performanceTime > 0)) return;
       const estimate = Math.round(stamp.performanceTime + 1000*(time-stamp.contextTime) - end);
@@ -97,6 +120,8 @@ function play(owner, bytes) {
     };
     owner.first = Math.round(performance.now()-owner.speechEnd + 1000*(time-ctx.currentTime));
   }
+  owner.sources.add(source);
+  source.addEventListener("ended", () => owner.sources.delete(source), {once:true});
   source.start(time);
   owner.end = time + buffer.duration;
 }
@@ -108,11 +133,13 @@ function localPlayback(active, text) {
   reading.voice = voice;
   reading.lang = voice.lang;
   active.reading = reading;
+  skip.hidden = false;
   status.textContent = "Réponse du cerveau · lecture locale";
   const complete = () => {
     if (current !== active || active.reading !== reading) return;
     clearTimeout(active.readTimeout);
     active.reading = null;
+    skip.hidden = true;
     active.afterReading?.();
     active.afterReading = null;
   };
@@ -122,7 +149,8 @@ function localPlayback(active, text) {
   },30000);
   try { window.speechSynthesis.speak(reading); } catch { complete(); }
 }
-start.onclick = async () => {
+start.onclick = () => openVoice(false);
+async function openVoice(reconnected) {
   if (current || capture || localSession || !field("token").value.trim()) {
     status.textContent = "Termine les autres captures avant de démarrer Gemini.";
     return;
@@ -130,7 +158,12 @@ start.onclick = async () => {
   stopSpeech();
   clearDictation();
   resetLive();
-  const active = current = {end:0};
+  const active = current = {end:0,sources:new Set()};
+  retry.disabled = reconnected;
+  const watch = (ms,message) => {
+    clearTimeout(active.watchdog);
+    active.watchdog = setTimeout(()=>{if(current===active) finish(message);},ms);
+  };
   start.disabled = start.hidden = true;
   stop.disabled = stop.hidden = false;
   status.textContent = "Ouverture du micro…";
@@ -140,6 +173,7 @@ start.onclick = async () => {
     const ctx = active.context;
     const ws = active.socket = new WebSocket((location.protocol === "https:"?"wss://":"ws://")+location.host+"/recipe/live/session");
     ws.binaryType = "arraybuffer";
+    watch(16000,"Connexion vocale sans réponse. Vérifie le réseau puis recommence.");
     let ready = false, size = 0, gate, discarding = false, last = false, preroll = [];
     ws.onopen = () => {
       if (current === active) ws.send(JSON.stringify({token:field("token").value.trim(),consent:true,continuous_eyes:true,immediate:field("immediate").checked}));
@@ -153,6 +187,7 @@ start.onclick = async () => {
       }
       const msg = JSON.parse(event.data);
       if (msg.type === "ready") {
+        clearTimeout(active.watchdog);
         if (!active.authorized) {
           active.authorized = true;
           sendEyes(active);
@@ -161,9 +196,13 @@ start.onclick = async () => {
         gate = createLiveAudioActivityGate({hangoverMs:500});
         const resume = () => { active.timer = setTimeout(()=>{
           if (current !== active) return;
+          active.resume = null;
+          active.skipped = false;
+          skip.hidden = true;
           ready = true;
           status.textContent = msg.remaining === null ? "Je t’écoute" : "Je t’écoute · " + msg.remaining + " tour(s) disponible(s)";
         }, Math.max(0,1000*(active.end-ctx.currentTime)+100)); };
+        active.resume = resume;
         if (active.reading) active.afterReading = resume;
         else resume();
       } else if (msg.type === "input-limit") {
@@ -203,16 +242,32 @@ start.onclick = async () => {
     };
     ws.onclose = event => {
       if (current !== active) return;
+      const idle = ready && !size && !discarding && !last;
       ready = false;
+      clearTimeout(active.watchdog);
       clearTimeout(active.timer);
       clearInterval(active.eyesTimer);
       active.mic.getTracks().forEach(track=>track.stop());
+      if (event.code===1006 && idle && !stream && !reconnected && retry.checked && !document.hidden) {
+        closeMedia(active);
+        status.textContent = "Coupure réseau entre deux tours. Reconnexion du micro…";
+        active.timer = setTimeout(()=>{
+          if (current!==active) return;
+          const again = retry.checked && !stream && !document.hidden && navigator.onLine;
+          retry.checked = false;
+          finish("Session interrompue. Vérifie la connexion.");
+          if (again) openVoice(true);
+        },1200);
+        return;
+      }
+      active.resume = null;
       const closed = () => { active.timer = setTimeout(()=>{
         if (current !== active) return;
         finish(event.code === 1013 ? "Une autre session vocale est active. Termine-la puis réessaie." :
           last ? "Plafond atteint. Tu peux continuer par écrit." :
           "Session terminée ou indisponible. Vérifie l’historique avant de reprendre, puis la connexion et les crédits.");
       },Math.max(0,1000*(active.end-ctx.currentTime)+100)); };
+      active.resume = closed;
       if (active.reading) active.afterReading = closed;
       else closed();
     };
@@ -259,6 +314,7 @@ start.onclick = async () => {
         if (state === "speech") {
           active.scenes = [];
           ws.send("input-limit");
+          watch(18000,"Pas de reprise après la coupure de la phrase. Vérifie la connexion.");
           ready = false;
           discarding = true;
           size = 0;
@@ -278,6 +334,7 @@ start.onclick = async () => {
       }
       active.scenes = [];
       ws.send("end");
+      watch(42000,"Réponse vocale interrompue. Vérifie l’historique avant de reprendre.");
       status.textContent = "Chappie réfléchit…";
       ready = false;
       size = 0;

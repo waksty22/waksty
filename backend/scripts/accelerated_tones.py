@@ -2,6 +2,7 @@
 import re
 from urllib.parse import unquote
 
+from learning.sound_events import SOURCE as EVENT_SOURCE
 from learning.sound_events import examples, sound_event
 from learning.tones import SOURCE, recognize_tone, teach_tone
 from learning.sensory import _load_strict_metadata
@@ -54,6 +55,40 @@ def recall_names(db, owner, text):
 def register_tones(app, authenticate, workspace, database, owner):
     from fastapi import Header, HTTPException, Request
     from starlette.concurrency import run_in_threadpool
+
+    @app.get("/recipe/sounds")
+    def list_sounds(authorization: str = Header(default="")):
+        authenticate(authorization)
+        with database(workspace) as db:
+            rows = db.execute("""SELECT observation_id,content,source,created_at
+                FROM sensory_observations WHERE user_id=? AND modality='audio' AND source IN (?,?)
+                ORDER BY created_at DESC,observation_id DESC LIMIT 100""",(owner,SOURCE,EVENT_SOURCE))
+            return [{"id":row["observation_id"],"name":row["content"],
+                     "kind":"bruit" if row["source"]==EVENT_SOURCE else "tonalité",
+                     "created":row["created_at"]} for row in rows]
+
+    @app.post("/recipe/sounds/forget")
+    def forget_sound(authorization: str = Header(default=""), x_recipe_forget: str = Header(default="")):
+        authenticate(authorization)
+        if not re.fullmatch("[0-9a-f]{32}",x_recipe_forget):
+            raise HTTPException(422, "Choisis une référence sonore.")
+        with database(workspace) as db:
+            db.execute("PRAGMA secure_delete=ON")
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT content FROM sensory_observations
+                WHERE user_id=? AND modality='audio' AND source IN (?,?) AND observation_id=?""",
+                (owner,SOURCE,EVENT_SOURCE,x_recipe_forget)).fetchone()
+            if not row:
+                return {"removed":False}
+            name = row["content"].casefold()
+            db.execute("DELETE FROM sensory_observations WHERE observation_id=? AND user_id=?",
+                       (x_recipe_forget,owner))
+            remaining = db.execute("""SELECT content FROM sensory_observations WHERE user_id=?
+                AND modality='audio' AND source IN (?,?)""",(owner,SOURCE,EVENT_SOURCE))
+            if not any(item["content"].casefold()==name for item in remaining):
+                db.execute("""DELETE FROM object_properties WHERE user_id=?
+                    AND property_key='son' AND property_value=?""",(owner,name))
+            return {"removed":True}
 
     def process(pcm, label, event):
         with database(workspace) as db:

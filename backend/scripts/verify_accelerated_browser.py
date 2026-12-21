@@ -88,6 +88,15 @@ def exercise(browser, url, token, mobile):
         ),
     )
     page.add_init_script(MEDIA)
+    page.add_init_script("""window.voiceSockets=[];
+      window.WebSocket=class extends WebSocket {
+        constructor(...args){ super(...args); window.voiceSockets.push(this); }
+      };
+      window.simulatedDrop=()=>{
+        const socket=window.voiceSockets.at(-1), handler=socket.onclose;
+        socket.onclose=null; socket.close();
+        handler(new CloseEvent('close',{code:1006}));
+      };""")
     page.set_default_timeout(6000)
     page.goto(url)
     assert page.locator("#login img").evaluate("img=>img.naturalWidth>0")
@@ -228,6 +237,7 @@ def exercise(browser, url, token, mobile):
         assert frames.count("eyes") >= 2
         page.evaluate("pulse()")
         expect(history).to_contain_text("J’ai retenu que ça s’appelle farôli")
+        page.click("#skip-reply")
         expect(status).to_contain_text("Je t’écoute")
         say_by_text("Que t’ai-je appris à propos du farôli ?", "lanterne ambrée")
         page.click("#camera-recall")
@@ -247,6 +257,14 @@ def exercise(browser, url, token, mobile):
             assert completions[-1]["saved"] and completions[-1]["spoken"], completions[-1]
         assert frames.count("eyes") == sent_while_on and "eyes-off" in frames
         assert "lecture programmée" in page.text_content("#timings")
+        expect(status).to_contain_text("Je t’écoute")
+        page.check("#retry-voice")
+        page.evaluate("simulatedDrop()")
+        expect(status).to_contain_text("Reconnexion")
+        expect(status).to_contain_text("Je t’écoute")
+        expect(page.locator("#retry-voice")).not_to_be_checked()
+        assert page.evaluate("voiceSockets.length") == 2
+        assert len(completions)==6
         page.click("#stop-stream")
         expect(page.locator("#start-stream")).to_be_visible()
         sent_before_local = frames.count("eyes")
@@ -319,6 +337,9 @@ def exercise(browser, url, token, mobile):
         page.click("#delete-profile")
         expect(page.locator("#identity-status")).to_contain_text("révoqué")
         page.click('[data-open="memory"]')
+        page.once("dialog",lambda dialog:dialog.accept())
+        page.get_by_role("button", name="Oublier ce son · tavrin").click()
+        expect(page.locator("#knowledge")).to_contain_text("Référence retirée")
         page.click("#private-backup summary")
         for name in ("key","again"):
             page.fill("#backup-"+name,"test archive synthétique 99")
@@ -463,7 +484,7 @@ def run(root):
                 ),
             )
             yield SimpleNamespace(
-                data=bytes(4800), tool_call=None,
+                data=bytes(96000 if len(calls)==1 else 4800), tool_call=None,
                 server_content=SimpleNamespace(
                     interrupted=False, turn_complete=True,
                     input_transcription=None, output_transcription=SimpleNamespace(text=self.script),

@@ -120,15 +120,42 @@ field("discard").onclick = clearLesson;
 for (const id of ["word","meaning"]) {
   field(id).addEventListener("input", () => { field("confirmed").checked = false; });
 }
+let knowledgeVersion = 0;
 async function knowledge() {
+  const version = ++knowledgeVersion;
   const box = field("knowledge");
   const resp = await fetch("/recipe/knowledge?query="+encodeURIComponent(field("lookup").value),{headers:auth(),credentials:"omit"});
   if (!resp.ok) throw new Error("Mémoire indisponible");
   const data = await resp.json();
+  if (version!==knowledgeVersion) return;
   box.replaceChildren();
   const labels = document.createElement("p");
   labels.textContent = data.objects.length ? "Objets montrés · "+data.objects.join(", ") : "Aucune silhouette apprise.";
   box.append(labels);
+  const sounds = document.createElement("div");
+  box.append(sounds);
+  fetch("/recipe/sounds",{headers:auth(),credentials:"omit",cache:"no-store"})
+    .then(response => { if (!response.ok) throw Error(); return response.json(); })
+    .then(entries => {
+      for (const entry of entries) {
+        const row = document.createElement("p"), remove = document.createElement("button");
+        row.textContent = entry.name+" · "+entry.kind+" · "+entry.created+" ";
+        remove.textContent = "Oublier ce son";
+        remove.setAttribute("aria-label","Oublier ce son · "+entry.name);
+        remove.onclick = async () => {
+          if (!confirm("Retirer cette référence de « "+entry.name+" » de la reconnaissance et ses liens actifs sans autre exemple ? Les anciens échanges et les sauvegardes restent inchangés.")) return;
+          remove.disabled = true;
+          try {
+            const response = await fetch("/recipe/sounds/forget",{method:"POST",credentials:"omit",
+              headers:{...auth(),"X-Recipe-Forget":entry.id}});
+            if (!response.ok) throw Error();
+            row.textContent = (await response.json()).removed ? "Référence retirée." : "Référence déjà absente.";
+          } catch { remove.disabled=false; remove.textContent="Échec. Réessayer"; }
+        };
+        row.append(remove);
+        sounds.append(row);
+      }
+    }).catch(()=>{sounds.textContent="Liste sonore indisponible.";});
   for (const entry of data.definitions) {
     const p = document.createElement("p"), edit = document.createElement("button");
     p.textContent = entry.word+" — "+entry.meaning+" ";

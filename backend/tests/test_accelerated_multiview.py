@@ -195,3 +195,14 @@ def test_invalid_surface_cannot_create_visual_knowledge(tmp_path):
         assert db.execute("SELECT COUNT(*) FROM sensory_observations WHERE content=?", ("norvile",)).fetchone()[0] == 0
     teach_visual(ws, "norvile", mask, surface=surface, confirmed=True)
     assert recall_visual(ws, mask, surface)["candidate"] == "norvile"
+
+
+def test_distinct_views_requires_complete_valid_surface():
+    import pytest
+    from accelerated_visual_recipe import distinct_views
+    a = perceive(sample(), 96, 96)
+    b = perceive(sample(angle=90), 96, 96)
+    for invalid in (None, [85, 85, 85, 0], [256] * 26):
+        with pytest.raises(UnusableSilhouette, match="invalid_surface"):
+            distinct_views([a, (b[0], invalid)])
+    assert len(distinct_views([a, b])) == 2

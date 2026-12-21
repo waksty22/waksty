@@ -108,3 +108,18 @@ def test_separated_dim_objects_on_uniform_background():
     assert views[0][0][64][94] == "0"
     assert views[1][0][64][94] == "1"
     assert views[1][0][60][25] == "0"
+
+
+def test_invalid_visual_evidence_rejected_even_before_first_lesson(tmp_path):
+    import pytest
+
+    ws = tmp_path / "camera"
+    initialize_workspace(ws)
+    mask, surface = perceive(sample(), 128, 128)
+    assert recall_visual(ws, mask, surface)["candidate"] is None
+    with pytest.raises(ValueError, match="Invalid visual surface descriptor"):
+        recall_visual(ws, mask, [999])
+    teach_visual(ws, "norvile", mask, confirmed=True, surface=surface)
+    with pytest.raises(ValueError, match="Invalid visual surface descriptor"):
+        recall_visual(ws, mask, [999])
+    assert recall_visual(ws, mask, surface)["candidate"] == "norvile"

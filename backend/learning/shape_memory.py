@@ -342,6 +342,10 @@ def recognize_shape(db, user_id, mask, *, surface=None):
     descriptor = describe_mask(mask)
     result = {"candidate": None, "observation_id": None, "conflict": False,
               "requires_confirmation": True, "read_only": True}
+    # Invalid evidence must never be treated as an ordinary unknown object,
+    # even when the owner has not yet learned any visual examples.
+    if surface is not None and not _surface_valid(surface):
+        raise ValueError("Invalid visual surface descriptor.")
     after = ""
     while True:
         rows = db.execute(

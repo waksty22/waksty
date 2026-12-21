@@ -1,0 +1,51 @@
+CHAPPIE  |  APPLICATION DE RECETTE  |  PC ET ANDROID PAR USB
+
+Démarrage sur PC
+Installer Python 3.11 et extraire toute l’archive dans un dossier privé accessible en écriture. Ne pas lancer dans le ZIP.
+Windows : ouvrir Chappie-Windows.cmd.
+macOS et Linux : dans le dossier extrait, exécuter python3.11 demarrer.py avec venv installé.
+Le premier démarrage installe les bibliothèques depuis PyPI. Aucun appel à Gemini.
+Choisir une clé aléatoire inédite d’au moins 32 caractères ASCII. La coller dans le terminal puis valider. La saisie est invisible. Garder la fenêtre ouverte. Dans le navigateur, ouvrir http://127.0.0.1:8765/recipe puis coller la même clé.
+
+Utilisation sur Android depuis le PC
+Arrêter d’abord le serveur PC avec Ctrl+C s’il est ouvert. Sur le PC, installer les Android SDK Platform Tools officiels depuis https://developer.android.com/tools/releases/platform-tools et rendre adb accessible via le PATH. Utiliser uniquement un PC de confiance. Le débogage USB lui confère des droits étendus sur le téléphone. Activer le débogage USB pour cet essai, brancher un seul téléphone, valider l’autorisation. Vérifier la connexion avec adb devices.
+Windows : ouvrir Chappie-Android-USB.cmd au lieu de Chappie-Windows.cmd.
+macOS et Linux : lancer python3.11 demarrer.py --android-usb.
+Ouvrir http://127.0.0.1:8765/recipe dans Chrome Android et sur le PC. Saisir la même clé. Le PC sert la même mémoire aux deux navigateurs. La page n’est pas publiée sur le Wi-Fi. Après utilisation, quitter la conversation, arrêter le serveur avec Ctrl+C, débrancher le câble et retirer les autorisations de débogage. Désactiver le débogage USB.
+
+Seuls les deux lanceurs nommés Facultatif-Gemini proposent un accès Gemini après ton accord. Aucun accès à Turso. La clé de test se choisit sur le PC.
+Ne colle aucune clé Google, GitHub ou de production dans la page. Ferme le serveur
+avec Ctrl+C après le test et désactive le débogage USB.
+
+Activer « Apprendre dès la première explication » à la connexion avec des noms fictifs.
+Présenter un objet seul à la caméra et écrire « Ça, c’est un » suivi de son nom.
+Retirer l’objet puis le montrer à nouveau. Demander « Que vois-tu ? ».
+Utiliser le Centre de validation pour choisir une étape et un objectif, puis consigner
+le résultat. Les essais et la mémoire restent dans ma-recette en clair. Ne partage
+jamais le dossier utilisé. Ne partage que l’export après relecture.
+Ne supprime pas le dossier ma-recette si tu souhaites reprendre tes essais.
+
+Dans Outils de test, Apprendre un son compare uniquement des bips stables.
+L’accord est demandé pour chaque capture. En cas d’interruption du réseau, contrôle
+les noms déjà appris avant de recommencer.
+
+Les deux lanceurs avec comparaison affichent le volet de comparaison expérimentale
+avec double consentement. Révoquer les profils après chaque essai.
+Si la dictée locale française et la voix locale sont disponibles, utiliser le panneau
+Voix. Sinon le chat au clavier reste disponible. La dictée ne valide aucune leçon.
+Les tests de cette archive sont logiciels, avec médias synthétiques sur Linux.
+Le matériel Windows, Android et Gemini réel restent à contrôler. Les autres protocoles
+externes indiqués dans backend/docs/RECETTE_ENFANT.md nécessitent le dépôt complet.
+Version Git de recette @REVISION@
+
+Voir ESSAIS-ANDROID.md pour la recette guidée. Les scripts de vérification sont facultatifs. Ils nécessitent les dépendances de test.
+
+## Gemini Live facultatif sur le PC ou le téléphone
+
+À utiliser uniquement si tu autorises la consommation de tes crédits. Pour comparer une voix ou un visage, quitte d’abord Gemini et utilise le lanceur avec comparaison sans fournisseur.
+
+1. Ferme le serveur précédent et les autres onglets. Utilise uniquement des exemples fictifs. Lancer **Facultatif-Gemini-PC.cmd** ou **Facultatif-Gemini-Android.cmd** après préparation USB.
+2. Lis l’avertissement. Entrée annule. Si tu acceptes, saisis OUI, le nom exact du modèle Gemini Live disponible sur ton compte de test, puis entre 1 et 5 tours. Le plafond revient à chaque démarrage et ne garantit aucun montant. Commence avec un tour et coupe la caméra si elle n’est pas utile.
+3. Dans la console privée, choisis d’abord le jeton local de 32 caractères ou plus puis, à la seconde demande uniquement, entre une clé Gemini de test dédiée. Ces champs sont invisibles. La page web reçoit uniquement le jeton local. Ne transmets jamais ces valeurs à une autre personne.
+4. Ouvre http://127.0.0.1:8765/recipe et utilise le jeton local. Appuie sur **Activer Gemini** uniquement quand tu es prêt. Les prises audio, des éléments du contexte de recette et, si elle est active, les images de la caméra peuvent partir chez le fournisseur. Arrête Gemini dès la fin de l’essai. Un appel interrompu peut consommer des crédits.
+5. Le chronométrage Web Audio est une estimation. Dans le centre, rattache les durées disponibles au tour concerné. Note séparément le délai audible observé. Si la session est indisponible, vérifie le modèle, le quota, les permissions et l’historique avant de décider d’un autre essai.

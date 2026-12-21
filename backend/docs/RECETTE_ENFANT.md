@@ -1,5 +1,55 @@
 # Recette enfant et comparaison avec le profil normal
 
+## Essais ciblés après les retours du mobile sur 8bed5469
+
+Le candidat de [#666](https://github.com/waksty22/waksty/pull/666) complète le travail
+de `319900d8`. Relever la version dans le centre, utiliser des mots fictifs et exporter
+le journal avant tout changement de version. Cet export ne sauvegarde pas les acquis.
+Le suivi [#637](https://github.com/waksty22/waksty/issues/637) identifie les exécutions.
+Les résultats de l’ancienne version ne valent pas validation de ce candidat.
+
+1. Activer la caméra. **Analyser le cadrage** doit indiquer la part occupée par un objet
+   ou une cause de refus. Tester d’abord le fond vide puis un objet jamais nommé.
+   Vérifier que la mémoire reste vierge de cette étiquette.
+2. Montrer un seul objet pendant la leçon. Saisir une fois un nom fictif, puis
+   **Enseigner sous 3 angles**. Garder la première pose au clic. À chaque indication
+   de changement, tourner légèrement l’objet et le stabiliser avant deux secondes.
+   Vérifier le nombre de vues. En cas d’échec, aucun enregistrement partiel.
+3. Retirer puis représenter l’objet. Tester chaque angle, une vue intermédiaire, une
+   autre lumière, un autre fond et une autre distance, une seule variation à la fois.
+   Comparer un objet proche, un objet inconnu puis deux objets séparés de gauche à droite.
+   Compter séparément correspondances correctes, abstentions et fausses reconnaissances.
+   Le nom décrit une ressemblance avec les vues apprises. Il ne prouve ni l’identité
+   exacte de l’objet ni une catégorie générale. Une autre chaussure reste un essai ouvert.
+4. Essai vocal facultatif, uniquement avec quota autorisé. Cocher la capture de plusieurs
+   vues juste avant de parler. Donner le nom une fois en tournant lentement le même objet
+   pendant la phrase. La sélection vaut pour un tour. Vérifier la transcription, le nombre
+   de vues et le rappel écrit. Après une annotation explicite par chat ou voix, décrire
+   « cet objet » au tour immédiatement suivant dans les deux minutes. Après une simple
+   ressemblance, nommer explicitement l’objet pour éviter toute confusion.
+5. Contrôler **Durées du dernier tour** et l’identifiant du tour. Une transcription
+   explicitement terminée sans appel du fournisseur au cerveau peut donner une réponse
+   locale (`missing_tool_recovered`). Si le fournisseur parle avant la consigne
+   (`provider_spoke_before_script`), son audio est rejeté. Une voix française locale
+   installée peut lire la décision finale. Sinon lire l’historique. Une transcription
+   incomplète doit rester sans acquis. Le délai affiché pour l’image est mesuré depuis
+   sa réception au relais. Chronométrer séparément la sortie réellement entendue.
+6. Comparaison volontaire uniquement. Choisir le numéro de profil et la modalité.
+   Pour chaque capture, obtenir les deux accords. Utiliser un pseudonyme fictif.
+   Comparer le même volontaire, puis, avec accords renouvelés, un autre volontaire.
+   Noter les confusions. Révoquer chaque profil dans chaque modalité et vérifier le refus.
+   Aucune recherche dans les autres profils. Une correspondance ne donne aucun droit.
+
+Les tests `test_accelerated_live_views.py` et `test_accelerated_multiview.py` emploient
+des signaux et scènes synthétiques. Le navigateur vérifie la capture sur canevas,
+l’analyse, la leçon sous trois angles, le rappel et le changement de profil. Le capteur,
+la parole réelle, les écarts entre personnes et la robustesse 3D doivent être évalués
+sur appareil. Le traitement local reste borné à 128 pixels sur le plus grand axe.
+Le modèle de surface conserve des contrastes relatifs par zone concentrique. Il peut
+refuser une association, sans jamais suffire à nommer un objet. Les vues précédentes
+restent lisibles. Un changement d’objet de couleur similaire pendant la leçon reste
+une source possible d’erreur. Éviter les vues superposées et les fonds très chargés.
+
 ## Reprise vérifiable
 
 La base de recette est la fusion `0f521aae` de [#660](https://github.com/waksty22/waksty/pull/660).
@@ -51,7 +101,7 @@ Comparer la version, les sources et les paramètres des deux profils avant toute
 
 | Domaine | Comparaison au logiciel normal | Limite |
 |---|---|---|
-| A | instantané cognition.shared_brain utilisé par la recette | cycle et reprise complets à comparer |
+| A | lecture des épisodes via cognition.shared_brain, mêmes sources et classement | cycle et reprise complets à comparer |
 | B | écritures memory.episodic_memory et synchronisation autobiographique | SQLite par espace, aucune preuve Turso en recette |
 | C | même record_confirmed_turn_learning, sens identique, niveaux différents vérifiés | avance explicite jusqu’à usable en recette uniquement |
 | D | transport et décisions accelerated_stream propres à la recette | aucun transfert de performance |
@@ -154,3 +204,33 @@ Le test de reprise dans test_accelerated_timing vérifie aussi le compteur de co
 Le rappel incrémentait le compteur dès la décision provisoire et de nouveau sur les rejeux.
 La consultation et le tour partagent désormais une transaction. Seul le tour définitif
 incrémente le compteur, même après rejeu du même identifiant.
+
+## Archive PC et Android
+
+Depuis un clone propre du candidat, utiliser Python 3.11 et
+`python backend/scripts/package_recipe.py Chappie.zip`. Le fichier de destination
+doit être nouveau. Les lanceurs et les modules proviennent du même commit HEAD.
+Le dossier de travail, les profils et les bases locales ne sont pas inclus.
+Le contrôle CI démarre deux processus successifs à partir de cette archive
+et vérifie sur boucle locale le SHA, les 50 objectifs, les 22 fiches, la leçon
+et la reprise du journal. Les lanceurs Windows et le tunnel USB restent à tester
+sur les appareils visés.
+
+La lecture des épisodes de recette appelle `get_shared_episodes` dans
+`cognition.shared_brain`. Elle conserve le classement et le filtrage par source de
+l’instantané commun. Le fournisseur en mode voix pilotée ne reçoit aucun historique
+initial. La décision provisoire et la décision finale consultent chacune la base.
+Une session ouverte ne recharge plus le contexte d’ouverture inutilisé.
+
+## Repères visuels synthétiques du candidat
+
+Depuis l’archive extraite, exécuter `python backend/scripts/benchmark_accelerated_vision.py`
+avec les dépendances de recette. Une leçon sur trois poses est suivie de 32 observations.
+Le tracé est procédural et les variations de perspective sont planes. Le banc de travail
+a permis de trouver deux confusions sur `9352ec55` avec une marque différente ou des traits
+fins absents. Ces cas ont servi à régler les refus. Ce jeu ne permet donc pas d’estimer un taux
+de réussite indépendant. Un motif différent est également testé sur une étiquette synthétique.
+Les détails fins ne peuvent opposer de veto que sur des vues assez grandes et assez éclairées.
+Les anciens descripteurs sans cette mesure restent lisibles et ne la récupèrent pas rétroactivement.
+Tester également les vues jamais enseignées, le fond sombre et les fortes déformations.
+Conserver les refus au lieu de déduire une identité d’une catégorie supposée.

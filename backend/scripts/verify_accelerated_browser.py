@@ -32,7 +32,10 @@ navigator.mediaDevices.getUserMedia = async constraints => {
         function draw() {
             g.fillStyle='white'; g.fillRect(0,0,240,240);
             g.fillStyle='black';
-            if (window.recipeTriangle) {
+            if (window.recipeAngle) {
+                g.save(); g.translate(120,120); g.rotate(window.recipeAngle);
+                g.fillRect(-70,-12,120,54); g.fillRect(-70,-50,36,50); g.restore();
+            } else if (window.recipeTriangle) {
                 g.beginPath(); g.moveTo(120,50); g.lineTo(50,190); g.lineTo(190,190); g.fill();
             } else g.fillRect(80,60,80,120);
         }
@@ -193,6 +196,8 @@ def exercise(browser, url, token, mobile):
         page.click('[data-open="vision"]')
         page.click("#camera-start")
         expect(page.locator("video")).to_have_js_property("videoWidth", 240)
+        page.click("#camera-send")
+        expect(page.locator("#camera-result")).to_contain_text("Image analysée")
         page.fill("#visual-word", "zibou")
         page.click("#camera-teach")
         expect(page.locator("#camera-result")).to_contain_text("Silhouette enseignée")
@@ -249,6 +254,17 @@ def exercise(browser, url, token, mobile):
         expect(page.locator("#camera-preview")).to_be_visible()
         expect(page.locator("#start-stream")).to_be_visible()
         assert frames.count("eyes") == sent_before_local
+        page.evaluate("window.recipeAngle = 0.05")
+        page.wait_for_timeout(350)
+        page.fill("#visual-word", "meldori")
+        page.click("#camera-teach-views")
+        expect(page.locator("#camera-result")).to_contain_text("vue 2/3")
+        page.evaluate("window.recipeAngle = 0.6")
+        expect(page.locator("#camera-result")).to_contain_text("vue 3/3")
+        page.evaluate("window.recipeAngle = 1.6")
+        expect(page.locator("#camera-result")).to_contain_text("3 vues mémorisées")
+        page.click("#camera-recall")
+        expect(page.locator("#camera-result")).to_contain_text("meldori")
         page.click("#camera-stop")
         page.click("#tones summary")
         page.fill("#tone-name", "tavrin")
@@ -279,6 +295,11 @@ def exercise(browser, url, token, mobile):
             page.evaluate("pulse(1800)")
             expect(page.locator("#identity-status")).to_contain_text(result)
         expect(page.locator("#identity-status")).to_contain_text("Profil-Fictif")
+        page.select_option("#profile-slot", "2")
+        expect(page.locator("#alias")).to_have_value("")
+        expect(page.locator("#participant")).not_to_be_checked()
+        page.select_option("#profile-slot", "1")
+        expect(page.locator("#alias")).to_have_value("Profil-Fictif")
         page.click("#revoke")
         expect(page.locator("#identity-status")).to_contain_text("révoqué")
         expect(page.locator("#alias")).to_have_value("")

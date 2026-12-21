@@ -1,5 +1,14 @@
 # Chappie — finalisation logicielle avant robot
 
+## Candidat de recette [#666](https://github.com/waksty22/waksty/pull/666)
+
+La [#664](https://github.com/waksty22/waksty/pull/664) est intégrée à la prévisualisation en
+`8bed5469`. Le [journal #637](https://github.com/waksty22/waksty/issues/637) rassemble les
+essais mobiles et les résultats des contrôles par SHA. Le correctif prolonge `319900d8`.
+La [recette détaillée](RECETTE_ENFANT.md) distingue les 22 exercices hors ligne
+des résultats humains. Aucun transfert des observations personnelles, des nouveaux
+descripteurs ou des validations vers main. Les scores du registre restent inchangés.
+
 ## Recette isolée après #663
 
 Les [22 exercices et la matrice de compatibilité](RECETTE_ENFANT.md) de la branche

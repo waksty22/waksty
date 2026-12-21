@@ -202,6 +202,7 @@ async function sendTurn(teaching, teachMessage = false) {
     if (!turn.reply) throw new Error("Réponse vide");
     pending = null;
     lastRecipeTurn = payload.request_id;
+    visionReport(turn.vision);
     const duration = response.headers.get("Server-Timing")?.match(/chat;dur=([0-9.]+)/)?.[1];
     lastTimings = {roundtrip_ms:Math.round(performance.now()-started)};
     if (duration) lastTimings.server_ms = Number(duration);
@@ -240,8 +241,24 @@ function wantsVisualTurn(message, aboutPreview) {
     (aboutPreview && /^(?:ce sont|c'est)\s+(?:un|une|des|le|la|les)\s+\S+/u.test(text));
 }
 
-function sampleWrittenPreview() {
-  if (!camera.srcObject || !camera.videoWidth || !camera.videoHeight) return null;
+function visionReport(snapshot) {
+  const panel = field("vision-status");
+  panel.hidden = !snapshot;
+  if (!snapshot) { panel.textContent = ""; return; }
+  const action = snapshot.views_learned > 0 ? snapshot.views_learned + " vue(s) mémorisée(s)" :
+    silhouetteHints.get(snapshot.reason) && snapshot.status !== "multiple" ? silhouetteHints.get(snapshot.reason) :
+    snapshot.status === "missing" ? "Aucune image récente. Rien appris." :
+    ({ambiguous:"Plusieurs noms possibles", unknown:"Objet inconnu", matched:"Ressemblance trouvée",
+      multiple_views:"Plusieurs objets détectés"})[snapshot.recognition] || "Aucune association confirmée";
+  panel.textContent = action + (snapshot.frame_age_ms == null ? "" : " · image reçue il y a " + snapshot.frame_age_ms + " ms à la fin de parole");
+}
+function currentView() {
+  if (!stream || camera.readyState < 2 || camera.paused || document.hidden ||
+      !stream.getVideoTracks().some(t=>t.readyState==="live" && !t.muted)) return false;
+  return performance.now() - lastCameraFrame <= 1500;
+}
+function cameraPixels() {
+  if (!currentView() || !camera.srcObject || !camera.videoWidth || !camera.videoHeight) return null;
   try {
     const scale = Math.min(1, 128 / Math.max(camera.videoWidth, camera.videoHeight));
     const canvas = document.createElement("canvas");
@@ -253,6 +270,13 @@ function sampleWrittenPreview() {
     const bytes = new Uint8Array(rgba.length + 2);
     bytes.set([canvas.width, canvas.height]);
     bytes.set(rgba, 2);
+    return bytes;
+  } catch { return null; }
+}
+function sampleWrittenPreview() {
+  const bytes = cameraPixels();
+  if (!bytes) return null;
+  try {
     let binary = "";
     for (let offset = 0; offset < bytes.length; offset += 8192) {
       binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
@@ -269,6 +293,7 @@ const cameraStart = field("camera-start");
 const cameraStop = field("camera-stop");
 const cameraSend = field("camera-send");
 const cameraTeach = field("camera-teach");
+const cameraTeachViews = field("camera-teach-views");
 const cameraRecall = field("camera-recall");
 const voiceButton = field("camera-read");
 const voiceStatus = field("camera-voice-status");
@@ -280,6 +305,9 @@ const silhouetteHints = new Map([
   ["multiple_shapes", "Je vois plusieurs formes séparées. Montre un seul objet."],
   ["object_too_large", "L’objet occupe presque tout le cadre. Recule un peu."],
   ["object_too_small", "L’objet est trop petit ou trop fin. Rapproche-le."],
+  ["object_clipped", "L’objet touche le bord. Recule un peu."],
+  ["inconsistent_views", "Les couleurs divergent fortement. Vérifie que le même objet est cadré à chaque prise."],
+  ["same_view", "Je n’ai pas obtenu deux angles différents. Fais tourner le même objet."],
   ["invalid_frame", "L’image est trop petite ou incomplète."],
 ]);
 
@@ -326,9 +354,23 @@ function readAloud(message,feedback) {
   synth.speak(reading);
 }
 function allowCameraActions(enabled) {
-  [cameraSend, cameraTeach, cameraRecall].forEach((button) => { button.disabled = !enabled; });
+  [cameraSend, cameraTeach, cameraTeachViews, cameraRecall].forEach((button) => { button.disabled = !enabled; });
 }
 let stream = null;
+let lastCameraFrame = -Infinity;
+function trackFrames(active) {
+  if (active !== generation || !stream) return;
+  if (camera.requestVideoFrameCallback) {
+    camera.requestVideoFrameCallback(()=>{
+      if (active !== generation || !stream) return;
+      lastCameraFrame = performance.now();
+      trackFrames(active);
+    });
+  }
+}
+camera.addEventListener("timeupdate",()=>{
+  if (!camera.requestVideoFrameCallback && stream && !camera.paused) lastCameraFrame = performance.now();
+});
 let generation = 0;
 let upload = null;
 
@@ -338,6 +380,8 @@ function stopCamera(message = "") {
   window.dispatchEvent(new Event("camera-stop"));
   stopSpeech();
   generation += 1;
+  lastCameraFrame = -Infinity;
+  visionReport(null);
   if (upload) upload.abort();
   upload = null;
   if (stream) stream.getTracks().forEach((track) => track.stop());
@@ -375,6 +419,7 @@ cameraStart.addEventListener("click", async () => {
     stream = acquired;
     camera.srcObject = stream;
     camera.hidden = false;
+    trackFrames(attempt);
     await camera.play();
     if (attempt === generation) window.dispatchEvent(new Event("camera-on"));
     if (attempt !== generation) return;
@@ -395,7 +440,9 @@ async function sendFrame(mode) {
     return;
   }
   const headers = {"Content-Type": "application/octet-stream", "Authorization": "Bearer " + token};
-  if (mode === "teach") {
+  const multi = mode === "teach-views";
+  const teaching = mode === "teach" || multi;
+  if (teaching) {
     const word = field("visual-word").value.trim();
     if (!word) {
       cameraResult.textContent = "Indique le nom de l’objet montré.";
@@ -410,17 +457,34 @@ async function sendFrame(mode) {
   allowCameraActions(false);
   cameraResult.textContent = "Envoi de l’image de test…";
   try {
-    const limit = mode === "check" ? 320 : 128;
+    const limit = 128;
     const scale = Math.min(1, limit / Math.max(camera.videoWidth, camera.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(camera.videoWidth * scale));
     canvas.height = Math.max(1, Math.round(camera.videoHeight * scale));
     const context = canvas.getContext("2d");
-    context.drawImage(camera, 0, 0, canvas.width, canvas.height);
-    const frame = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const captures = multi ? 3 : 1;
+    const frame = new Uint8Array(canvas.width * canvas.height * 4 * captures);
+    for (let i=0; i<captures; i++) {
+      if (i > 0) {
+        cameraResult.textContent = "Tourne le même objet · vue " + (i+1) + "/" + captures;
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+      if (active !== generation || controller.signal.aborted || !stream ||
+          !camera.videoWidth || !camera.videoHeight) return;
+      if (!currentView()) {
+        visualResult("Image figée ou caméra indisponible. Aucun envoi. Réactive la caméra.");
+        return;
+      }
+      context.drawImage(camera, 0, 0, canvas.width, canvas.height);
+      frame.set(context.getImageData(0, 0, canvas.width, canvas.height).data,
+                i * canvas.width * canvas.height * 4);
+    }
+    cameraResult.textContent = "Analyse de la leçon…";
     const query = "?width=" + canvas.width + "&height=" + canvas.height +
-                  (mode === "teach" ? "&confirmed=true" : "");
-    const response = await fetch("/recipe/camera/" + mode + query, {
+                  (teaching ? "&confirmed=true" : "") + (multi ? "&views=3" : "") +
+                  (mode === "recall" ? "&scene=true" : "");
+    const response = await fetch("/recipe/camera/" + (multi ? "teach" : mode) + query, {
       method: "POST", credentials: "omit", cache: "no-store", headers,
       body: frame, signal: controller.signal,
     });
@@ -434,22 +498,33 @@ async function sendFrame(mode) {
       if (active !== generation) return;
       visualResult(mode === "check" ? "Réception de l’image non confirmée."
         : silhouetteHints.get(error?.detail?.silhouette_reason) ??
-          (mode === "teach" && response.status === 422 ? "Indique un seul nom valide pour l’objet."
+          (teaching && response.status === 422 ? "Indique un seul nom valide pour l’objet."
             : "Silhouette non exploitable. Vérifie le cadrage."));
       return;
     }
     const result = await response.json();
     if (active !== generation) return;
-    if (mode === "teach") {
-      visualResult(result.learned ? "Silhouette enseignée : " + result.word + "." : "Enseignement non confirmé.");
+    if (teaching) {
+      visualResult(result.learned ? (multi ? "Objet enseigné : " + result.word +
+        " · " + result.views_learned + " vues mémorisées." : "Silhouette enseignée : " + result.word + ".") : "Enseignement non confirmé.");
       field("refresh").click();
       field("visual-word").value = "";
       return;
     }
     if (mode === "recall") {
+      if (result.regions) {
+        const labels = result.regions.map(r => r.candidate ? "ressemblance avec « " + r.candidate + " »" :
+          r.conflict ? "plusieurs possibilités" : "objet inconnu");
+        visualResult("De gauche à droite · " + labels.join(" · ") + ". À confirmer.");
+        return;
+      }
       visualResult(result.candidate ? "Ressemblance avec « " + result.candidate + " » (à confirmer)."
         : result.conflict ? "Ce contour ressemble à plusieurs objets appris. Je ne peux pas choisir un nom."
         : "Je ne retrouve pas cette silhouette. Montre le même côté sur un fond uni.");
+      return;
+    }
+    if (mode === "inspect" && result.analyzed) {
+      visualResult("Image analysée · " + result.percent + " % du cadre occupé par l’objet. Rien enregistré.");
       return;
     }
     if (result.received !== true || result.analyzed !== false || result.learned !== false) {
@@ -465,8 +540,9 @@ async function sendFrame(mode) {
     }
   }
 }
-cameraSend.addEventListener("click", () => sendFrame("check"));
+cameraSend.addEventListener("click", () => sendFrame("inspect"));
 cameraTeach.addEventListener("click", () => sendFrame("teach"));
+cameraTeachViews.addEventListener("click", () => sendFrame("teach-views"));
 cameraRecall.addEventListener("click", () => sendFrame("recall"));
 
 const Dictation = window.SpeechRecognition ?? window.webkitSpeechRecognition;

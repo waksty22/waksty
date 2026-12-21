@@ -13,6 +13,8 @@ function finish(message) {
   const active = current;
   if (!active) return;
   current = null;
+  if (active.reading) window.speechSynthesis.cancel();
+  clearTimeout(active.readTimeout);
   clearTimeout(active.timer);
   clearInterval(active.eyesTimer);
   active.socket?.close();
@@ -25,7 +27,7 @@ stop.onclick = () => finish("Gemini désactivé.");
 
 function sendEyes(active) {
   const ws = active?.socket;
-  if (active !== current || !active?.authorized || !stream || document.hidden ||
+  if (active !== current || !active?.authorized || !currentView() || !stream || document.hidden ||
       !camera.videoWidth || camera.readyState < 2 || ws?.readyState !== WebSocket.OPEN ||
       ws.bufferedAmount > 64000) return;
   const canvas = document.createElement("canvas");
@@ -50,6 +52,8 @@ function sendEyes(active) {
 }
 window.addEventListener("camera-on",()=>{ if (current) sendEyes(current); });
 window.addEventListener("camera-stop",()=>{
+  if (current) { current.scenes = []; current.collect = false; }
+  field("spoken-views").checked = false;
   if (current?.authorized && current.socket?.readyState === WebSocket.OPEN) current.socket.send("eyes-off");
 });
 
@@ -97,6 +101,27 @@ function play(owner, bytes) {
   owner.end = time + buffer.duration;
 }
 
+function localPlayback(active, text) {
+  const voice = frenchVoice();
+  if (!voice || !window.SpeechSynthesisUtterance || !text) return;
+  const reading = new SpeechSynthesisUtterance(text);
+  reading.voice = voice;
+  reading.lang = voice.lang;
+  active.reading = reading;
+  status.textContent = "Réponse du cerveau · lecture locale";
+  const complete = () => {
+    if (current !== active || active.reading !== reading) return;
+    clearTimeout(active.readTimeout);
+    active.reading = null;
+    active.afterReading?.();
+    active.afterReading = null;
+  };
+  reading.onend = reading.onerror = complete;
+  active.readTimeout = setTimeout(()=>{
+    if (active.reading === reading) { window.speechSynthesis.cancel(); complete(); }
+  },30000);
+  try { window.speechSynthesis.speak(reading); } catch { complete(); }
+}
 start.onclick = async () => {
   if (current || capture || localSession || !field("token").value.trim()) {
     status.textContent = "Termine les autres captures avant de démarrer Gemini.";
@@ -134,11 +159,13 @@ start.onclick = async () => {
           active.eyesTimer = setInterval(()=>sendEyes(active),1100);
         }
         gate = createLiveAudioActivityGate({hangoverMs:500});
-        active.timer = setTimeout(()=>{
+        const resume = () => { active.timer = setTimeout(()=>{
           if (current !== active) return;
           ready = true;
           status.textContent = msg.remaining === null ? "Je t’écoute" : "Je t’écoute · " + msg.remaining + " tour(s) disponible(s)";
-        }, Math.max(0,1000*(active.end-ctx.currentTime)+100));
+        }, Math.max(0,1000*(active.end-ctx.currentTime)+100)); };
+        if (active.reading) active.afterReading = resume;
+        else resume();
       } else if (msg.type === "input-limit") {
         last = msg.remaining === 0;
         field("result").textContent = "Phrase coupée à six secondes. Rien enregistré. Fais une pause puis utilise une phrase plus courte.";
@@ -152,9 +179,9 @@ start.onclick = async () => {
           lastTimings = Object.fromEntries(Object.entries(values).filter(([key,v]) =>
             Number.isFinite(v) && v >= 0 && !/^(?:preview_|context_)(?:non_sql|transaction|write)_ms$|^preview_read_ms$/.test(key)));
           field("timings").textContent = [
-          "Échange " + msg.turn_id, "décision provisoire " + (m.preview_ms ?? "—"), "vision " + (m.perception_ms ?? "—"),
+          "Échange " + msg.turn_id, "audio " + (msg.audio_reason || "vérifié"), "décision provisoire " + (m.preview_ms ?? "—"), "vision " + (m.perception_ms ?? "—"),
           "Parole détectée " + active.duration, "contexte " + m.context_ms,
-          "ouverture fournisseur " + m.connect_ms, "fin d’envoi au premier PCM " + m.first_pcm_ms,
+          "ouverture fournisseur " + m.connect_ms, "fin d’envoi au premier PCM " + (m.first_pcm_ms ?? "—"),
           "capture au relais " + (m.capture_bridge_ms ?? "—"),
           "dernière transcription reçue " + (m.transcription_ms ?? "—"),
           "consigne au premier PCM fournisseur " + (m.provider_pcm_ms ?? "—"),
@@ -168,19 +195,26 @@ start.onclick = async () => {
         ].join(" · ") + " (ms). Ces durées se chevauchent. Sortie audible à vérifier.";
         };
         active.display();
+        visionReport(msg.vision);
+        if (msg.saved && msg.spoken === false && msg.local_reply) localPlayback(active, msg.local_reply);
         field("result").textContent = msg.visual_learned ? "Nom et contour retenus ensemble." : msg.learned ? "Tes mots sont retenus. Aucun contour ajouté." : msg.saved ? (msg.spoken === false ? "La réponse de Chappie est disponible par écrit." : "") : "Transcription incomplète. Échange non enregistré.";
         loadHistory().catch(()=>field("result").textContent="Historique indisponible.");
       }
     };
-    ws.onclose = () => {
+    ws.onclose = event => {
       if (current !== active) return;
       ready = false;
       clearTimeout(active.timer);
       clearInterval(active.eyesTimer);
       active.mic.getTracks().forEach(track=>track.stop());
-      active.timer = setTimeout(()=>{
-        if (current === active) finish(last ? "Plafond atteint. Tu peux continuer par écrit." : "Session terminée ou indisponible. Vérifie la connexion et les crédits.");
-      },Math.max(0,1000*(active.end-ctx.currentTime)+100));
+      const closed = () => { active.timer = setTimeout(()=>{
+        if (current !== active) return;
+        finish(event.code === 1013 ? "Une autre session vocale est active. Termine-la puis réessaie." :
+          last ? "Plafond atteint. Tu peux continuer par écrit." :
+          "Session terminée ou indisponible. Vérifie l’historique avant de reprendre, puis la connexion et les crédits.");
+      },Math.max(0,1000*(active.end-ctx.currentTime)+100)); };
+      if (active.reading) active.afterReading = closed;
+      else closed();
     };
     node.port.onmessage = ({data}) => {
       if (!ready || current !== active || ws.readyState !== WebSocket.OPEN) return;
@@ -199,10 +233,23 @@ start.onclick = async () => {
           return;
         }
         active.began = now;
-        ws.send("start");
+        active.collect = field("spoken-views").checked && !!stream;
+        field("spoken-views").checked = false;
+        active.scenes = [];
+        active.nextScene = 0;
+        ws.send(active.collect ? "start-views" : "start");
         for (const chunk of preroll) { ws.send(chunk); size += chunk.byteLength; }
         preroll = [];
         status.textContent = "Je t’écoute…";
+      }
+      if (state === "speech" && stream && now >= active.nextScene) {
+        const view = cameraPixels();
+        if (view) {
+          if (!active.collect) active.scenes = [];
+          if (active.scenes.length === 3) active.scenes.splice(1,1);
+          active.scenes.push({view, at:now});
+        }
+        active.nextScene = now + (active.collect ? 550 : 280);
       }
       if (!silence || size < 3200) {
         const chunk = frame.slice(0,192000-size);
@@ -210,6 +257,7 @@ start.onclick = async () => {
         size += chunk.byteLength;
         if (size < 192000) return;
         if (state === "speech") {
+          active.scenes = [];
           ws.send("input-limit");
           ready = false;
           discarding = true;
@@ -219,6 +267,16 @@ start.onclick = async () => {
       }
       active.first = active.output = active.display = null;
       active.duration = Math.round(active.speechEnd-active.began);
+      if (stream && currentView() && active.scenes.length &&
+          now-active.scenes.at(-1).at < 1600 && ws.bufferedAmount < 64000) {
+        for (const {view} of active.scenes) {
+          ws.send("local-view");
+          ws.send(view);
+        }
+      } else if (stream) {
+        ws.send("local-missing");
+      }
+      active.scenes = [];
       ws.send("end");
       status.textContent = "Chappie réfléchit…";
       ready = false;
@@ -236,6 +294,8 @@ window.addEventListener("pagehide",suspend);
 window.addEventListener("recipe-stop",suspend);
 document.addEventListener("visibilitychange",()=>{ if (document.hidden) suspend(); });
 
+const profileSlot = field("profile-slot");
+const selectedProfile = () => mode.value + ":" + profileSlot.value;
 const profiles = new Map();
 const aliases = new Map();
 const alias = field("alias");
@@ -244,14 +304,14 @@ const toneConsent = field("tone-consent");
 function forgetLocal(kind) {
   profiles.delete(kind);
   aliases.delete(kind);
-  if (mode.value === kind) {
+  if (selectedProfile() === kind) {
     alias.value = "";
     alias.disabled = false;
   }
 }
 function selectProfile() {
-  alias.value = aliases.get(mode.value) || "";
-  alias.disabled = profiles.has(mode.value);
+  alias.value = aliases.get(selectedProfile()) || "";
+  alias.disabled = profiles.has(selectedProfile());
   participant.checked = supervisor.checked = false;
   notice.textContent = "";
 }
@@ -267,17 +327,17 @@ function cancelCapture() {
   clearTimeout(owner.timer);
   owner.reject?.(new Error());
   closeMedia(owner);
-  mode.disabled = false;
+  profileSlot.disabled = mode.disabled = false;
   if (owner.tone) {
     field("tone-stop").disabled = true;
     toneConsent.checked = false;
     if (!owner.done) toneNotice.textContent = "Capture interrompue. Vérifie le résultat avant de réessayer.";
   } else {
-    alias.disabled = profiles.has(mode.value);
+    alias.disabled = profiles.has(selectedProfile());
   }
 }
 function faceFrame() {
-  if (!stream || !camera.videoWidth) throw new Error();
+  if (!stream || !currentView() || !camera.videoWidth) throw new Error();
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 240;
   const g = canvas.getContext("2d");
@@ -299,7 +359,7 @@ async function voiceFrame(owner) {
 }
 async function identityRequest(kind,action,owner,body) {
   const revoke = action==="revoke";
-  const request = fetch("/recipe/identity/"+kind+"/"+action,{
+  const request = fetch("/recipe/identity/"+kind.split(":")[0]+"/"+action,{
     method:"POST", credentials:"omit", body, signal:owner?.controller.signal, keepalive:revoke,
     headers:{...auth(),"Content-Type":"application/octet-stream","X-Profile":profiles.get(kind)||"",
       "X-Participant":participant.checked?"yes":"no","X-Supervisor":supervisor.checked?"yes":"no"}
@@ -312,7 +372,7 @@ async function revoke(kind) {
   cancelCapture();
   participant.checked = supervisor.checked = false;
   aliases.delete(kind);
-  if (mode.value === kind) alias.value = "";
+  if (selectedProfile() === kind) alias.value = "";
   if (!profiles.has(kind)) {
     notice.textContent = "Aucun profil dans cet onglet pour cette modalité.";
     return;
@@ -320,13 +380,13 @@ async function revoke(kind) {
   try {
     await identityRequest(kind,"revoke");
     forgetLocal(kind);
-    notice.textContent = "Profil révoqué.";
+    if (kind === selectedProfile()) notice.textContent = "Profil révoqué.";
   } catch {
     notice.textContent = "Révocation non confirmée. Réessaie. Expiration automatique après dix minutes.";
   }
 }
 async function compare(action) {
-  const kind = mode.value;
+  const kind = selectedProfile();
   if (!participant.checked || !supervisor.checked || current || localSession || liveStream || liveAudio || !speechStop.disabled || capture) {
     notice.textContent = "Confirme les deux accords et arrête toute autre capture audio.";
     return;
@@ -339,9 +399,9 @@ async function compare(action) {
   const pseudonym = alias.value.trim();
   alias.disabled = true;
   const owner = capture = {controller:new AbortController()};
-  mode.disabled = true;
+  profileSlot.disabled = mode.disabled = true;
   try {
-    const sample = kind==="face" ? faceFrame() : await voiceFrame(owner);
+    const sample = kind.startsWith("face:") ? faceFrame() : await voiceFrame(owner);
     if (capture!==owner) return;
     owner.mic?.getTracks().forEach(track=>track.stop());
     if (action==="enroll") {
@@ -372,12 +432,15 @@ async function compare(action) {
     }
   }
 }
-mode.onchange = selectProfile;
+profileSlot.onchange = mode.onchange = selectProfile;
 field("enroll").onclick = ()=>compare("enroll");
 field("verify").onclick = ()=>compare("verify");
-field("revoke").onclick = ()=>revoke(mode.value);
-for (const box of [participant,supervisor]) box.onchange = ()=>{ if (!box.checked && capture) revoke(mode.value); };
+field("revoke").onclick = ()=>revoke(selectedProfile());
+for (const box of [participant,supervisor]) box.onchange = ()=>{ if (!box.checked && capture) revoke(selectedProfile()); };
 function clearProfiles() {
+  cancelCapture();
+  alias.value = "";
+  notice.textContent = "";
   for (const kind of profiles.keys()) revoke(kind);
 }
 window.addEventListener("recipe-logout",clearProfiles);

@@ -2,6 +2,7 @@
 
 import hashlib
 import threading
+from time import monotonic
 
 from fastapi import Header, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
@@ -78,41 +79,63 @@ class Profiles:
     def __init__(self):
         self.lock = threading.Lock()
         self.entries = {}
+        self.deadlines = {}
+
+    def _remove(self, key):
+        self.deadlines.pop(key, None)
+        old = self.entries.pop(key, None)
+        if old is not None:
+            old.fill(0)
+
+    def _authorized(self, key, action):
+        # The scheduled eviction may be late. Check both sides of extraction.
+        if key in self.entries and monotonic() >= self.deadlines[key]:
+            self._remove(key)
+        if action == "enroll":
+            if key not in self.entries or self.entries[key] is not None:
+                raise ValueError("Expired or already enrolled")
+            return True
+        return self.entries.get(key) is not None
 
     def erase(self, key):
         with self.lock:
-            old = self.entries.pop(key, None)
-            if old is not None:
-                old.fill(0)
+            self._remove(key)
 
     def apply(self, key, mode, action, raw):
         import numpy as np
 
-        sample = _face(raw) if mode == "face" else _voice(raw)
-        norm = np.linalg.norm(sample)
-        if norm < 1e-5:
-            raise ValueError("Insufficient signal")
-        sample /= norm
         with self.lock:
-            if action == "enroll":
-                if key not in self.entries or self.entries[key] is not None:
-                    raise ValueError("Expired or already enrolled")
-                self.entries[key] = sample
-                return "enrolled"
-            reference = self.entries.get(key)
-            if reference is None:
+            if not self._authorized(key, action):
                 return "unknown"
-            score = np.dot(reference, sample)
-            threshold = 0.94 if mode == "face" else 0.96
-            if score >= threshold:
-                return "similar"
-            return "uncertain" if score >= threshold - 0.06 else "unknown"
+        sample = _face(raw) if mode == "face" else _voice(raw)
+        try:
+            norm = np.linalg.norm(sample)
+            if not np.isfinite(norm) or norm < 1e-5:
+                raise ValueError("Insufficient signal")
+            sample /= norm
+            with self.lock:
+                if not self._authorized(key, action):
+                    return "unknown"
+                if action == "enroll":
+                    self.entries[key] = sample.copy()
+                    return "enrolled"
+                score = np.dot(self.entries[key], sample)
+                threshold = 0.94 if mode == "face" else 0.96
+                if score >= threshold:
+                    return "similar"
+                return "uncertain" if score >= threshold - 0.06 else "unknown"
+        finally:
+            sample.fill(0)
 
     def reserve(self, key):
         with self.lock:
+            now = monotonic()
+            for expired in [handle for handle, deadline in self.deadlines.items() if deadline <= now]:
+                self._remove(expired)
             if len(self.entries) >= 8 or key in self.entries:
                 raise ValueError("Busy")
             self.entries[key] = None
+            self.deadlines[key] = monotonic() + 600
             timer = threading.Timer(600, self.erase, args=(key,))
             timer.daemon = True
             timer.start()
@@ -160,11 +183,11 @@ def register_identity(app, authorize):
         if request.headers.get("content-type") != "application/octet-stream":
             raise HTTPException(415)
         raw = bytearray()
-        async for part in request.stream():
-            if len(raw) + len(part) > 96000:
-                raise HTTPException(413)
-            raw.extend(part)
         try:
+            async for part in request.stream():
+                if len(raw) + len(part) > 96000:
+                    raise HTTPException(413)
+                raw.extend(part)
             result = await run_in_threadpool(profiles.apply, key, mode, action, raw)
             return {"result": result}
         except ValueError:

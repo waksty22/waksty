@@ -21,11 +21,13 @@
 <div id="continuous" hidden>
 <button id="start-stream" class="primary" type="button">Activer Gemini</button>
 <button id="stop-stream" type="button" hidden disabled>Désactiver Gemini</button>
+<label><input id="spoken-views" type="checkbox"> Pour ma prochaine phrase, apprendre plusieurs vues du même objet. Tourne-le lentement en disant son nom.</label>
 <p id="stream-status" role="status"></p>
 </div>
 <button id="camera-start" type="button">Activer la caméra</button>
 <button id="camera-stop" type="button" hidden disabled>Désactiver la caméra</button>
 </section>
+<p id="vision-status" role="status" hidden></p>
 <p id="availability" role="status"></p>
 <small>Activer Gemini envoie le micro et les acquis de test à Google. Si la caméra est aussi activée, elle envoie des images en direct, environ une par seconde. Les messages écrits sur ce que tu montres envoient une image à Chappie test, sans passer par Google. Cette utilisation de Gemini dépend des crédits Google du projet de test.</small>
 <video id="camera-preview" width="300" playsinline muted autoplay hidden aria-label="Aperçu de la caméra"></video>
@@ -93,18 +95,20 @@
 <p><button id="teach" class="primary">Enregistrer</button> <button id="discard">Annuler</button></p>
 </details>
 <details id="vision"><summary>Caméra</summary>
-<p>Ces outils ne transmettent pas les images à Gemini. Chappie conserve le contour, la couleur relative et le contraste des objets enseignés, sans photo brute.</p>
+<p>Ces outils ne transmettent pas les images à Gemini. Chappie conserve le contour, les proportions, la couleur relative et les caractéristiques de texture des objets enseignés, sans photo brute.</p>
 <label>Objectif <select id="facing"><option value="environment">Arrière</option><option value="user">Avant</option></select></label>
 
-<p><button id="camera-send" type="button" disabled>Tester le cadrage</button></p>
+<p><button id="camera-send" type="button" disabled>Analyser le cadrage</button></p>
 <fieldset>
-<legend>Apprendre une silhouette</legend>
-<p>Cadre un seul objet contrasté sur un fond uni, sans toucher les bords.</p>
+<legend>Apprendre un objet</legend>
+<p>Cadre un seul objet, sans toucher les bords. Si le fond est complexe, rapproche-toi ou choisis un endroit plus dégagé.</p>
 <p><label>Nom de l’objet <input id="visual-word" maxlength="80"></label></p>
 <p>Le bouton « Enseigner cet objet » enregistre le nom que tu donnes à l’objet cadré.</p>
 <p><button id="camera-teach" type="button" disabled>Enseigner cet objet</button>
+<button id="camera-teach-views" type="button" disabled>Enseigner sous 3 angles</button>
 <button id="camera-recall" type="button" disabled>Retrouver l’objet</button></p>
 </fieldset>
+<p>Pour les trois angles, saisis un seul nom puis tourne le même objet entre les prises (environ 4 secondes). Aucune photo brute n’est conservée.</p>
 <p id="camera-result" role="status" aria-live="polite"></p>
 <p><button id="camera-read" type="button" disabled>Lire le résultat à voix haute</button></p>
 <p id="camera-voice-status" role="status"></p>
@@ -144,7 +148,9 @@
 <p id="tone-status" role="status"></p></details>
 <details id="identity" hidden><summary>Reconnaissance volontaire</summary>
 <p>Comparaison expérimentale avec ton profil temporaire dans cet onglet, sans identification automatique. Utilise la caméra avant ou prononce deux fois la même phrase. Échantillon traité sur le serveur de test. Empreinte en mémoire vive pendant dix minutes maximum, révocable ici.</p>
-<label>Pseudonyme facultatif de ce profil, conservé dans cet onglet seulement<input id="alias" maxlength="32" autocomplete="off"></label>
+<label>Profil à comparer <select id="profile-slot"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+<p class="hint">Choisis le profil et la modalité avant chaque comparaison. Chaque enregistrement nécessite ses propres accords. La révocation concerne uniquement le profil et la modalité affichés.</p>
+<label>Prénom fictif ou pseudonyme de ce profil, conservé dans cet onglet seulement<input id="alias" maxlength="32" autocomplete="off"></label>
 <label>Modalité <select id="modality"><option value="face">Visage</option><option value="voice">Voix</option></select></label>
 <p><label><input type="checkbox" id="participant"> Je suis la personne concernée et je consens à cette capture et à cette comparaison.</label></p>
 <p><label><input type="checkbox" id="supervisor"> Le superviseur approuve cet essai.</label></p>

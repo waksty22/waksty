@@ -1,4 +1,5 @@
 """Small offline recognizer for segmented silhouettes, never identity proof."""
+from math import atan2, cos, sin, sqrt, floor
 from .perception_fusion import observation_digest, observation_session
 from .object_learning import _require_known_object
 from .sensory import _load_strict_metadata, _require_user_id, record_observation
@@ -30,7 +31,51 @@ def describe_mask(mask):
                 mask[top + (row*8 + dy)*height // 64][left + (col*8 + dx)*width // 64] == "1"
                 for dy in (1, 3, 5, 7) for dx in (1, 3, 5, 7)
             ))
-    return {"aspect": width / height, "grid": grid}
+    descriptor = {"aspect": width / height, "grid": grid}
+    # A principal axis is stable only for sufficiently elongated silhouettes.
+    # Preserve the old view descriptor for small or nearly symmetric objects.
+    aligned = _axis_descriptor(mask, points)
+    if aligned is not None:
+        descriptor["axis_v2"] = aligned
+    return descriptor
+
+
+def _axis_descriptor(mask, points):
+    n = len(points)
+    if n < 80:
+        return None
+    cx = sum(x for x, _ in points) / n
+    cy = sum(y for _, y in points) / n
+    xx = sum((x-cx)**2 for x, _ in points) / n
+    yy = sum((y-cy)**2 for _, y in points) / n
+    xy = sum((x-cx)*(y-cy) for x, y in points) / n
+    separation = sqrt((xx-yy)**2 + 4*xy*xy)
+    if separation < .25*(xx+yy):
+        return None
+    angle = .5*atan2(2*xy, xx-yy)
+    c, s = cos(angle), sin(angle)
+    u = [c*(x-cx)+s*(y-cy) for x,y in points]
+    v = [-s*(x-cx)+c*(y-cy) for x,y in points]
+    pad = (abs(c)+abs(s))/2
+    left, top = min(u)-pad, min(v)-pad
+    width, height = max(u)+pad-left, max(v)+pad-top
+    if min(width,height) < 6:
+        return None
+    grid = []
+    for row in range(8):
+        for col in range(8):
+            count = 0
+            for dy in (1,3,5,7):
+                for dx in (1,3,5,7):
+                    a = left + (col*8+dx)*width/64
+                    b = top + (row*8+dy)*height/64
+                    x = floor(cx+c*a-s*b+.5)
+                    y = floor(cy+s*a+c*b+.5)
+                    count += (0 <= y < len(mask) and 0 <= x < len(mask[0])
+                              and mask[y][x] == "1")
+            grid.append(count)
+    return {"aspect": width/height, "grid": grid}
+
 
 
 def teach_shape(db, user_id, word, mask, evidence, *, approved=False):
@@ -57,7 +102,7 @@ def teach_shape(db, user_id, word, mask, evidence, *, approved=False):
     )
 
 
-def _similar(first, second, *, supported=False):
+def _similar(first, second, *, supported=False, aligned=False):
     ratio, grid = second.get("aspect"), second.get("grid")
     if (type(ratio) not in (int, float) or not 1/32 <= ratio <= 32
             or not isinstance(grid, list) or len(grid) != 64
@@ -75,7 +120,12 @@ def _similar(first, second, *, supported=False):
     # A quarter turn also inverts the aspect ratio. Keep the same overlap gate.
     if max(first["aspect"], 1/ratio) <= limit * min(first["aspect"], 1/ratio):
         rotated = [grid[(7-x)*8+y] for y in range(8) for x in range(8)]
-        return matches(rotated) or matches(rotated[::-1])
+        if matches(rotated) or matches(rotated[::-1]):
+            return True
+    # Alignment alone is not evidence of identity. Require independent,
+    # detailed appearance agreement and retain a strict overlap gate.
+    if aligned and isinstance(first.get("axis_v2"), dict) and isinstance(second.get("axis_v2"), dict):
+        return _similar(first["axis_v2"], second["axis_v2"], supported=False, aligned=False)
     return False
 
 
@@ -118,24 +168,153 @@ def describe_surface(mask, rgba):
         raise ValueError("Empty surface")
     # Darkness makes hue unreliable. Preserve that uncertainty.
     rgb = [round(255 * v/total) for v in sums] if total > 60*pixels else [85]*3
-    return rgb + [round(255 * edges / max(1, pairs))] + [round(255*c/pixels) for c in colours]
+    legacy = rgb + [round(255 * edges / max(1, pairs))] + [round(255*c/pixels) for c in colours]
+    return legacy + _texture_histogram(mask, rgba) + _radial_contrast(mask, rgba)
+
+
+def _radial_contrast(mask, rgba):
+    """Where are the markings? Three rotation-invariant regions, no retained pixels.
+
+    Relative channel means cancel uniform exposure changes. Use neutral values
+    for poorly sampled regions, e.g. the centre of a ring.
+    """
+    import numpy as np
+    y, x = np.nonzero(np.frombuffer("".join(mask).encode(), dtype=np.uint8)
+                      .reshape(len(mask), -1) == ord("1"))
+    radius2 = (x-x.mean())**2 + (y-y.mean())**2
+    rings = np.digitize(radius2, [0.42*radius2.mean(), 1.24*radius2.mean()])
+    samples = np.frombuffer(rgba, dtype=np.uint8).reshape(len(mask), -1, 4)[y, x, :3]
+    mean = samples.mean(axis=0)
+    result = []
+    for i in range(3):
+        part = samples[rings == i]
+        if len(part) < max(10, len(samples)*.04):
+            result.extend([128]*3)
+        else:
+            contrast = (part.mean(axis=0) - mean) / max(30, mean.mean())
+            result.extend(np.clip(np.rint(128+100*contrast), 0, 255).astype(int).tolist())
+    return result + [_stroke_density(mask, rgba, x, y, mean.mean())]
+
+
+def _stroke_density(mask, rgba, x, y, intensity):
+    """Count thin contrasting markings with similar material on both sides.
+
+    Use a radius relative to the object rather than the frame. The sentinel
+    255 means unobservable, e.g. a distant view lacking fine detail.
+    """
+    import numpy as np
+    span = int(max(np.ptp(x), np.ptp(y)))
+    if span < 56 or intensity < 30:
+        return 255
+    rgb = np.frombuffer(rgba, np.uint8).reshape(len(mask), -1, 4)[:, :, :3].astype(np.int16)
+    inside = np.zeros(rgb.shape[:2], dtype=bool)
+    inside[y, x] = True
+    radius = round(span * .035)
+    diagonal = round(radius * .707)
+    marked = np.zeros_like(inside)
+    for dx, dy in ((0, radius), (radius, 0), (diagonal, diagonal), (-diagonal, diagonal)):
+        centre = np.s_[dy:len(mask)-dy, abs(dx):len(mask[0])-abs(dx)]
+        if min(inside[centre].shape) == 0:
+            continue
+        left = np.s_[:len(mask)-2*dy, abs(dx)-dx:len(mask[0])-abs(dx)-dx]
+        right = np.s_[2*dy:, abs(dx)+dx:len(mask[0])-abs(dx)+dx]
+        a, b = rgb[left], rgb[right]
+        marked[centre] |= (inside[left] & inside[right]
+                           & (np.max(np.abs(a-b), axis=2) < 30)
+                           & (np.max(np.abs(a+b-2*rgb[centre]), axis=2) > max(80, .9*intensity)))
+    return min(254, round(1000 * int((inside & marked).sum()) / len(x)))
+
+
+def _texture_histogram(mask, rgba):
+    """Scale-normalized, rotation-tolerant local contrast counts (no pixels saved)."""
+    height, width = len(mask), len(mask[0])
+    points = [(x,y) for y,row in enumerate(mask) for x,bit in enumerate(row) if bit == "1"]
+    left, top = map(min, zip(*points))
+    right, bottom = map(max, zip(*points))
+    # Sample a fixed grid from the foreground bounding box. Restrict texture
+    # to interior patches: background edges must not become object features.
+    samples = []
+    for y in range(32):
+        row = []
+        sy = top + (2*y+1)*(bottom-top+1)//64
+        for x in range(32):
+            sx = left + (2*x+1)*(right-left+1)//64
+            offset = 4*(sy*width+sx)
+            row.append(sum(rgba[offset:offset+3]) if mask[sy][sx] == "1" else None)
+        samples.append(row)
+    hist = [0]*5
+    total = 0
+    for y in range(1,31):
+        for x in range(1,31):
+            center = samples[y][x]
+            neighbors = [samples[y+dy][x+dx] for dy,dx in
+                         ((-1,-1),(-1,0),(-1,1),(0,-1),(0,1),(1,-1),(1,0),(1,1))]
+            if center is None or any(v is None for v in neighbors):
+                continue
+            # Relative contrast, rather than raw intensity, tolerates global
+            # illumination gain. A floor avoids amplifying dark sensor noise.
+            threshold = max(15, .12*center)
+            count = sum(abs(v-center) > threshold for v in neighbors)
+            hist[(count+1)//2] += 1
+            total += 1
+    # An empty/undersampled interior conveys no independent texture evidence.
+    return [round(255*v/total) for v in hist] if total >= 40 else [0]*5
+
+
+def _surface_valid(value):
+    return (isinstance(value, list) and len(value) in (4,11,16,25,26)
+            and all(type(n) is int and 0 <= n <= 255 for n in value)
+            and (len(value) == 4 or abs(sum(value[4:11])-255) <= 3)
+            and (len(value) < 16 or sum(value[11:16]) == 0
+                 or abs(sum(value[11:16])-255) <= 3))
+
+
+def _texture_distance(current, original):
+    # Ordered histogram bins: small shifts between adjacent contrast counts
+    # are less significant than a change from smooth to highly textured.
+    cumulative = distance = 0
+    for a,b in zip(current[11:15],original[11:15]):
+        cumulative += a-b
+        distance += abs(cumulative)
+    return distance
+
+
+def _detailed_agreement(current, original):
+    if not (_surface_valid(current) and _surface_valid(original)
+            and min(len(current), len(original)) >= 16):
+        return False
+    # Flat patches do not provide evidence to relax silhouette matching.
+    return (sum(current[12:16]) >= 35 and sum(original[12:16]) >= 35
+            and _texture_distance(current, original) <= 75
+            and max(abs(a-b) for a,b in zip(current[:3],original[:3])) <= 30)
+
 
 
 def _compatible_surface(current, original):
     # Old supervised contours have no colour evidence. A surface can veto
     # a proposed match, never authorize one on its own.
+    if current is not None and not _surface_valid(current):
+        return False
+    if original is not None and not _surface_valid(original):
+        return False
     if current is None or original is None:
         return True
-    if any(not isinstance(v, list) or len(v) not in (4, 11) or
-           any(type(n) is not int or not 0 <= n <= 255 for n in v)
-           for v in (current, original)):
-        return False
-    if len(current) == len(original) == 11:
-        if any(abs(sum(v[4:])-255) > 3 for v in (current, original)):
-            return False
-        if sum(abs(a-b) for a,b in zip(current[4:], original[4:])) > 105:
+    if len(current) >= 11 and len(original) >= 11:
+        if sum(abs(a-b) for a,b in zip(current[4:11], original[4:11])) > 105:
             return False
         if abs(current[3]-original[3]) > 50:
+            return False
+    if min(len(current), len(original)) >= 16 and sum(current[11:16]) and sum(original[11:16]):
+        if _texture_distance(current, original) > 160:
+            return False
+    if min(len(current), len(original)) >= 25:
+        # A local contradiction may veto a match but cannot establish one.
+        changes = [abs(a-b) for a,b in zip(current[16:25], original[16:25])]
+        if sum(changes) > 205 or max(changes) > 48:
+            return False
+    if len(current) == len(original) == 26:
+        low, high = sorted((current[25], original[25]))
+        if high != 255 and low < 10 and high >= 40:
             return False
     return (max(abs(current[i]-original[i]) for i in range(3)) <= 55
             and abs(current[3]-original[3]) <= 90)
@@ -174,13 +353,14 @@ def recognize_shape(db, user_id, mask, *, surface=None):
             except (TypeError, ValueError):
                 continue
             word = row["word"]
-            original = source.get("surface_v1")
+            original = source.get("surface_v3", source.get("surface_v2", source.get("surface_v1")))
             if not _compatible_surface(surface, original):
                 continue
             supported = (surface is not None and original is not None
-                         and len(surface) == len(original) == 11
+                         and len(surface) >= 11 and len(original) >= 11
                          and max(surface[4:10]) > 100
-                         and max(abs(a-b) for a,b in zip(surface, original)) <= 20)
+                         and max(abs(a-b) for a,b in zip(surface[:11], original[:11])) <= 20)
+            detailed = _detailed_agreement(surface, original)
             if (not isinstance(word, str) or not word.strip() or len(word) > 80
                     or not isinstance(row["visual_evidence"], str) or not row["visual_evidence"].strip()
                     or meta.get("visual_id") != row["observation_id"]
@@ -188,7 +368,7 @@ def recognize_shape(db, user_id, mask, *, surface=None):
                     or meta.get("object_id") != "object:" + word
                     or meta.get("supervisor_approved") is not True
                     or not isinstance(meta.get("evidence"), str) or not meta["evidence"].strip()
-                    or not _similar(descriptor, meta, supported=supported)):
+                    or not _similar(descriptor, meta, supported=supported or detailed, aligned=detailed)):
                 continue
             if result["candidate"] and word != result["candidate"]:
                 return dict(result, conflict=True, candidate=None, observation_id=None)

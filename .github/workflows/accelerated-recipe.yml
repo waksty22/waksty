@@ -4,9 +4,11 @@ on:
     branches:
       - work/accelerated-validation-diagnostics
       - fix/recipe-shared-cognition
+      - work/shared-vision-multiview-20261221
   pull_request:
     branches:
       - work/accelerated-validation-diagnostics
+      - preview/chappie-mobile-20261217
 permissions:
   contents: read
 jobs:
@@ -44,3 +46,9 @@ jobs:
           python scripts/run_accelerated_lexical_recipe.py "$workspace" recall zibou
           python scripts/run_accelerated_lexical_recipe.py "$workspace" teach zibou "objet fictif bleu" --confirm
           python scripts/run_accelerated_lexical_recipe.py "$workspace" recall zibou | python -c 'import json,sys; r=json.load(sys.stdin); assert r["state"]=="usable" and r["exposure_count"]==1 and r["meaning"]=="objet fictif bleu"'
+      - name: Verify the portable bundle and journal after a process restart
+        run: |
+          set -eu
+          bundle="$(mktemp -d)/Chappie.zip"
+          python scripts/package_recipe.py "$bundle"
+          python scripts/verify_recipe_package.py "$bundle" "$(git rev-parse HEAD)"

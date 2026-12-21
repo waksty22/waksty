@@ -794,6 +794,19 @@ def _consistent_read_snapshot(db: sqlite3.Connection) -> Iterator[None]:
                 raise
 
 
+def get_shared_episodes(
+    db: sqlite3.Connection, user_id: str, *, limit: int = DEFAULT_LIMIT, query: str = "",
+) -> list[dict[str, Any]]:
+    """Project only the episode list with the same ranking and provenance checks."""
+    if not isinstance(user_id, str) or not 1 <= len(user_id.strip()) <= 80:
+        raise ValueError("Identifiant utilisateur invalide.")
+    if type(limit) is not int or limit < 1:
+        raise ValueError("La limite doit être un entier positif.")
+    with _consistent_read_snapshot(db):
+        table, order_by = TABLES["autobiographical_events"]
+        return _rows(db, table, order_by, user_id.strip(), min(limit, MAX_LIMIT), query=query)
+
+
 def get_shared_brain_snapshot(
     db: sqlite3.Connection,
     user_id: str,

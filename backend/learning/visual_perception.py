@@ -158,13 +158,11 @@ def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
     try:
         return _uniform_silhouette(rgba, width, height)
     except UnusableSilhouette as exc:
-        if exc.reason not in {"busy_border", "multiple_shapes", "low_contrast"}:
+        if exc.reason not in {"busy_border", "low_contrast"}:
             raise
         original_reason = exc.reason
     import cv2
     import numpy as np
-    if original_reason == "multiple_shapes" and separated_views(rgba, width, height):
-        raise UnusableSilhouette(original_reason)
     if min(width, height) < 24:
         raise UnusableSilhouette(original_reason)
     image = np.frombuffer(rgba, dtype=np.uint8).reshape(height, width, 4)

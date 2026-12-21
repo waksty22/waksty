@@ -325,3 +325,31 @@ def test_projected_episodes_keep_ranking_provenance_and_transaction(tmp_path):
         db.rollback()
         assert get_shared_episodes(db, "other") == []
         assert not db.in_transaction
+
+
+def test_fine_details_can_veto_but_are_not_inferred_at_low_resolution(tmp_path):
+    ws = tmp_path / "recipe"
+    initialize_workspace(ws)
+
+    def badge(width, pattern):
+        image = np.full((width, width, 4), 250, np.uint8)
+        image[:, :, 3] = 255
+        edge = width // 6
+        image[edge:-edge, edge:-edge, :3] = 114
+        if pattern:
+            for x in range(width // 3, 2 * width // 3, 10):
+                image[width // 3 : 2 * width // 3, x : x + 2, :3] = 30
+        return bytes([width, width]) + image.tobytes()
+
+    original = badge(120, True)
+    plain = badge(120, False)
+    assert brain.decide_live(ws, "src", "C’est une daline.", False, original, True)[
+        "visual_learned"
+    ]
+    assert (
+        "daline"
+        in brain.decide_live(ws, "q", "Que vois-tu ?", True, original, True)["reply"]
+    )
+    assert not recall_visual(ws, *perceive(plain[2:], 120, 120))["candidate"]
+    distant = badge(48, False)
+    assert perceive(distant[2:], 48, 48)[1][-1] == 255

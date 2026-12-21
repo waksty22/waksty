@@ -113,7 +113,7 @@ def teach_visual_in_transaction(db, word, mask, surface=None, *, keep_note=True)
         metadata={"semantic_analysis_performed": True, "analysis_origin": "human_supervisor",
                   **({"surface_v1": surface[:11]} if surface is not None else {}),
                   **({"surface_v2": surface[:16]} if surface is not None and len(surface) >= 16 else {}),
-                  **({"surface_v3": surface} if surface is not None and len(surface) == 25 else {})},
+                  **({"surface_v3": surface} if surface is not None and len(surface) in (25, 26) else {})},
     )
     associate_word_with_observation(db, OWNER, word, observation["observation_id"],
                                    "Object explicitly named and confirmed by the supervisor")

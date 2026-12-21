@@ -193,7 +193,36 @@ def _radial_contrast(mask, rgba):
         else:
             contrast = (part.mean(axis=0) - mean) / max(30, mean.mean())
             result.extend(np.clip(np.rint(128+100*contrast), 0, 255).astype(int).tolist())
-    return result
+    return result + [_stroke_density(mask, rgba, x, y, mean.mean())]
+
+
+def _stroke_density(mask, rgba, x, y, intensity):
+    """Count thin contrasting markings with similar material on both sides.
+
+    Use a radius relative to the object rather than the frame. The sentinel
+    255 means unobservable, e.g. a distant view lacking fine detail.
+    """
+    import numpy as np
+    span = int(max(np.ptp(x), np.ptp(y)))
+    if span < 56 or intensity < 30:
+        return 255
+    rgb = np.frombuffer(rgba, np.uint8).reshape(len(mask), -1, 4)[:, :, :3].astype(np.int16)
+    inside = np.zeros(rgb.shape[:2], dtype=bool)
+    inside[y, x] = True
+    radius = round(span * .035)
+    diagonal = round(radius * .707)
+    marked = np.zeros_like(inside)
+    for dx, dy in ((0, radius), (radius, 0), (diagonal, diagonal), (-diagonal, diagonal)):
+        centre = np.s_[dy:len(mask)-dy, abs(dx):len(mask[0])-abs(dx)]
+        if min(inside[centre].shape) == 0:
+            continue
+        left = np.s_[:len(mask)-2*dy, abs(dx)-dx:len(mask[0])-abs(dx)-dx]
+        right = np.s_[2*dy:, abs(dx)+dx:len(mask[0])-abs(dx)+dx]
+        a, b = rgb[left], rgb[right]
+        marked[centre] |= (inside[left] & inside[right]
+                           & (np.max(np.abs(a-b), axis=2) < 30)
+                           & (np.max(np.abs(a+b-2*rgb[centre]), axis=2) > max(80, .9*intensity)))
+    return min(254, round(1000 * int((inside & marked).sum()) / len(x)))
 
 
 def _texture_histogram(mask, rgba):
@@ -233,7 +262,7 @@ def _texture_histogram(mask, rgba):
 
 
 def _surface_valid(value):
-    return (isinstance(value, list) and len(value) in (4,11,16,25)
+    return (isinstance(value, list) and len(value) in (4,11,16,25,26)
             and all(type(n) is int and 0 <= n <= 255 for n in value)
             and (len(value) == 4 or abs(sum(value[4:11])-255) <= 3)
             and (len(value) < 16 or sum(value[11:16]) == 0
@@ -276,9 +305,14 @@ def _compatible_surface(current, original):
     if min(len(current), len(original)) >= 16 and sum(current[11:16]) and sum(original[11:16]):
         if _texture_distance(current, original) > 160:
             return False
-    if len(current) == len(original) == 25:
+    if min(len(current), len(original)) >= 25:
         # A local contradiction may veto a match but cannot establish one.
-        if sum(abs(a-b) for a,b in zip(current[16:], original[16:])) > 205:
+        changes = [abs(a-b) for a,b in zip(current[16:25], original[16:25])]
+        if sum(changes) > 205 or max(changes) > 48:
+            return False
+    if len(current) == len(original) == 26:
+        low, high = sorted((current[25], original[25]))
+        if high != 255 and low < 10 and high >= 40:
             return False
     return (max(abs(current[i]-original[i]) for i in range(3)) <= 55
             and abs(current[3]-original[3]) <= 90)

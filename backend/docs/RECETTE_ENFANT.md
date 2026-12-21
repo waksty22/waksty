@@ -101,7 +101,7 @@ Comparer la version, les sources et les paramètres des deux profils avant toute
 
 | Domaine | Comparaison au logiciel normal | Limite |
 |---|---|---|
-| A | instantané cognition.shared_brain utilisé par la recette | cycle et reprise complets à comparer |
+| A | lecture des épisodes via cognition.shared_brain, mêmes sources et classement | cycle et reprise complets à comparer |
 | B | écritures memory.episodic_memory et synchronisation autobiographique | SQLite par espace, aucune preuve Turso en recette |
 | C | même record_confirmed_turn_learning, sens identique, niveaux différents vérifiés | avance explicite jusqu’à usable en recette uniquement |
 | D | transport et décisions accelerated_stream propres à la recette | aucun transfert de performance |
@@ -221,3 +221,16 @@ La lecture des épisodes de recette appelle `get_shared_episodes` dans
 l’instantané commun. Le fournisseur en mode voix pilotée ne reçoit aucun historique
 initial. La décision provisoire et la décision finale consultent chacune la base.
 Une session ouverte ne recharge plus le contexte d’ouverture inutilisé.
+
+## Repères visuels synthétiques du candidat
+
+Depuis l’archive extraite, exécuter `python backend/scripts/benchmark_accelerated_vision.py`
+avec les dépendances de recette. Une leçon sur trois poses est suivie de 32 observations.
+Le tracé est procédural et les variations de perspective sont planes. Le banc de travail
+a permis de trouver deux confusions sur `9352ec55` avec une marque différente ou des traits
+fins absents. Ces cas ont servi à régler les refus. Ce jeu ne permet donc pas d’estimer un taux
+de réussite indépendant. Un motif différent est également testé sur une étiquette synthétique.
+Les détails fins ne peuvent opposer de veto que sur des vues assez grandes et assez éclairées.
+Les anciens descripteurs sans cette mesure restent lisibles et ne la récupèrent pas rétroactivement.
+Tester également les vues jamais enseignées, le fond sombre et les fortes déformations.
+Conserver les refus au lieu de déduire une identité d’une catégorie supposée.

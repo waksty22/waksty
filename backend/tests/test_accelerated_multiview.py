@@ -168,3 +168,15 @@ def test_five_detached_objects_never_become_single_lesson(monkeypatch):
     monkeypatch.setattr(cv2, "grabCut", unexpected_fallback)
     with pytest.raises(UnusableSilhouette, match="multiple_shapes"):
         vision.silhouette(scene.tobytes(), 96, 96)
+
+
+def test_legacy_surface_comparison_rejects_malformed_descriptors():
+    from learning.shape_memory import _compatible_surface
+    valid = [85, 85, 85, 0]
+    for invalid in ([85, 85], [85, 85, 85, 256], "invalid", [True, 85, 85, 0]):
+        assert not _compatible_surface(invalid, None)
+        assert not _compatible_surface(None, invalid)
+        assert not _compatible_surface(valid, invalid)
+    assert _compatible_surface(valid, None)
+    assert _compatible_surface(None, valid)
+    assert _compatible_surface(None, None)

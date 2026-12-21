@@ -72,3 +72,23 @@ def test_multiview_small_contrasting_patch_and_occlusion(tmp_path):
     for kind in ["silver", "mark", "plain"]:
         assert infer(ws, kind=kind) == "abstain"
     assert infer(ws, kind="empty") == "low_contrast"
+
+
+def test_unknown_second_object_does_not_replace_first_lesson(tmp_path):
+    ws = tmp_path / "camera"
+    initialize_workspace(ws)
+    teach_visual_views(
+        ws, "norvile", [sample(a) for a in [-25, 0, 45]], 128, 128, confirmed=True
+    )
+    # A separate procedural object: a broad asymmetric handle, not a key.
+    image = np.full((128, 128, 3), 202, np.uint8)
+    cv2.rectangle(image, (35, 25), (88, 98), (176, 117, 43), -1)
+    cv2.circle(image, (62, 42), 9, (202, 202, 202), -1)
+    cv2.rectangle(image, (76, 80), (88, 98), (202, 202, 202), -1)
+    frame = cv2.cvtColor(image, cv2.COLOR_RGB2RGBA).tobytes()
+    mask, surface = perceive(frame, 128, 128)
+    assert recall_visual(ws, mask, surface)["candidate"] is None
+    assert infer(ws) == "norvile"
+    teach_visual_views(ws, "talvire", [frame], 128, 128, confirmed=True)
+    assert recall_visual(ws, mask, surface)["candidate"] == "talvire"
+    assert infer(ws) == "norvile"

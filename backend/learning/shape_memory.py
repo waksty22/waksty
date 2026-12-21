@@ -293,10 +293,12 @@ def _detailed_agreement(current, original):
 def _compatible_surface(current, original):
     # Old supervised contours have no colour evidence. A surface can veto
     # a proposed match, never authorize one on its own.
+    if current is not None and not _surface_valid(current):
+        return False
+    if original is not None and not _surface_valid(original):
+        return False
     if current is None or original is None:
         return True
-    if not (_surface_valid(current) and _surface_valid(original)):
-        return False
     if len(current) >= 11 and len(original) >= 11:
         if sum(abs(a-b) for a,b in zip(current[4:11], original[4:11])) > 105:
             return False

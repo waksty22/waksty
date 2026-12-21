@@ -136,3 +136,20 @@ def test_segmentation_gradient_scene():
     scene[30:62,25:70,:3] = 45
     mask,_ = perceive(scene.tobytes(),96,96)
     assert sum(row.count("1") for row in mask) == 32*45
+
+
+def test_clipped_gradient_does_not_fall_back_to_grabcut(monkeypatch):
+    import cv2
+    from learning import visual_perception as vision
+    y, x = np.mgrid[0:96, 0:96]
+    scene = np.full((96, 96, 4), 255, np.uint8)
+    scene[:, :, :3] = (130 + x*.6 + y*.35)[:, :, None].astype(np.uint8)
+    foreground = np.zeros((96, 96), dtype=bool)
+    foreground[30:62, :45] = True
+    monkeypatch.setattr(vision, "_gradient_background", lambda *args: foreground)
+    def unexpected_fallback(*args):
+        raise AssertionError("clipped foreground must not reach GrabCut")
+    monkeypatch.setattr(cv2, "grabCut", unexpected_fallback)
+    import pytest
+    with pytest.raises(UnusableSilhouette, match="object_clipped"):
+        vision.silhouette(scene.tobytes(), 96, 96)

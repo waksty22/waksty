@@ -180,3 +180,18 @@ def test_legacy_surface_comparison_rejects_malformed_descriptors():
     assert _compatible_surface(valid, None)
     assert _compatible_surface(None, valid)
     assert _compatible_surface(None, None)
+
+
+def test_invalid_surface_cannot_create_visual_knowledge(tmp_path):
+    import pytest
+    ws = tmp_path / "recipe"
+    initialize_workspace(ws)
+    mask, surface = perceive(sample(), 96, 96)
+    with pytest.raises(ValueError, match="Invalid visual surface descriptor"):
+        teach_visual(ws, "norvile", mask, surface=[85, 85], confirmed=True)
+    assert recall_visual(ws, mask, surface)["candidate"] is None
+    with sqlite3.connect(ws / "recipe.sqlite3") as db:
+        assert db.execute("SELECT COUNT(*) FROM personal_vocabulary WHERE word=?", ("norvile",)).fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM sensory_observations WHERE content=?", ("norvile",)).fetchone()[0] == 0
+    teach_visual(ws, "norvile", mask, surface=surface, confirmed=True)
+    assert recall_visual(ws, mask, surface)["candidate"] == "norvile"

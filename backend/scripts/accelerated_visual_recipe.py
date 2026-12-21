@@ -140,6 +140,11 @@ def recall_visual(workspace: Path, mask: list[str], surface=None):
 
 def recall_views(workspace, views):
     """Use one read-only snapshot for every region of the same scene."""
+    views = list(views)
+    for mask, surface in views:
+        describe_mask(mask)
+        if surface is not None and not _surface_valid(surface):
+            raise ValueError("Invalid visual surface descriptor.")
     with closing(sqlite3.connect(_database(workspace).as_uri() + "?mode=ro", uri=True, factory=connection_factory())) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")

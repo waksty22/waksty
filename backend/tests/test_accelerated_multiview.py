@@ -153,3 +153,18 @@ def test_clipped_gradient_does_not_fall_back_to_grabcut(monkeypatch):
     import pytest
     with pytest.raises(UnusableSilhouette, match="object_clipped"):
         vision.silhouette(scene.tobytes(), 96, 96)
+
+
+def test_five_detached_objects_never_become_single_lesson(monkeypatch):
+    import cv2
+    import pytest
+    from learning import visual_perception as vision
+    scene = np.full((96, 96, 4), 245, np.uint8)
+    scene[:, :, 3] = 255
+    for x in (8, 24, 40, 56, 72):
+        scene[35:55, x:x+10, :3] = 20
+    def unexpected_fallback(*args):
+        raise AssertionError("multiple objects must not reach GrabCut")
+    monkeypatch.setattr(cv2, "grabCut", unexpected_fallback)
+    with pytest.raises(UnusableSilhouette, match="multiple_shapes"):
+        vision.silhouette(scene.tobytes(), 96, 96)

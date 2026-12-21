@@ -4,9 +4,11 @@ on:
     branches:
       - work/accelerated-validation-diagnostics
       - fix/recipe-shared-cognition
+      - work/shared-vision-multiview-20261221
   pull_request:
     branches:
       - work/accelerated-validation-diagnostics
+      - preview/chappie-mobile-20261217
 permissions:
   contents: read
 jobs:

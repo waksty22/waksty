@@ -192,7 +192,7 @@ def test_invalid_surface_cannot_create_visual_knowledge(tmp_path):
     assert recall_visual(ws, mask, surface)["candidate"] is None
     with sqlite3.connect(ws / "recipe.sqlite3") as db:
         assert db.execute("SELECT COUNT(*) FROM personal_vocabulary WHERE word=?", ("norvile",)).fetchone()[0] == 0
-        assert db.execute("SELECT COUNT(*) FROM sensory_observations WHERE content=?", ("norvile",)).fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM sensory_observations").fetchone()[0] == 0
     teach_visual(ws, "norvile", mask, surface=surface, confirmed=True)
     assert recall_visual(ws, mask, surface)["candidate"] == "norvile"
 

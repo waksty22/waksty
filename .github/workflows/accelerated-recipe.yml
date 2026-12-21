@@ -46,3 +46,9 @@ jobs:
           python scripts/run_accelerated_lexical_recipe.py "$workspace" recall zibou
           python scripts/run_accelerated_lexical_recipe.py "$workspace" teach zibou "objet fictif bleu" --confirm
           python scripts/run_accelerated_lexical_recipe.py "$workspace" recall zibou | python -c 'import json,sys; r=json.load(sys.stdin); assert r["state"]=="usable" and r["exposure_count"]==1 and r["meaning"]=="objet fictif bleu"'
+      - name: Verify the portable bundle and journal after a process restart
+        run: |
+          set -eu
+          bundle="$(mktemp -d)/Chappie.zip"
+          python scripts/package_recipe.py "$bundle"
+          python scripts/verify_recipe_package.py "$bundle" "$(git rev-parse HEAD)"

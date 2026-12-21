@@ -204,3 +204,20 @@ Le test de reprise dans test_accelerated_timing vérifie aussi le compteur de co
 Le rappel incrémentait le compteur dès la décision provisoire et de nouveau sur les rejeux.
 La consultation et le tour partagent désormais une transaction. Seul le tour définitif
 incrémente le compteur, même après rejeu du même identifiant.
+
+## Archive PC et Android
+
+Depuis un clone propre du candidat, utiliser Python 3.11 et
+`python backend/scripts/package_recipe.py Chappie.zip`. Le fichier de destination
+doit être nouveau. Les lanceurs et les modules proviennent du même commit HEAD.
+Le dossier de travail, les profils et les bases locales ne sont pas inclus.
+Le contrôle CI démarre deux processus successifs à partir de cette archive
+et vérifie sur boucle locale le SHA, les 50 objectifs, les 22 fiches, la leçon
+et la reprise du journal. Les lanceurs Windows et le tunnel USB restent à tester
+sur les appareils visés.
+
+La lecture des épisodes de recette appelle `get_shared_episodes` dans
+`cognition.shared_brain`. Elle conserve le classement et le filtrage par source de
+l’instantané commun. Le fournisseur en mode voix pilotée ne reçoit aucun historique
+initial. La décision provisoire et la décision finale consultent chacune la base.
+Une session ouverte ne recharge plus le contexte d’ouverture inutilisé.

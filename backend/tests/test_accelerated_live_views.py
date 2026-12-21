@@ -286,3 +286,42 @@ def test_recent_explicit_teaching_grounding_expires_after_one_turn(tmp_path):
     resemblance = brain.decide_live(ws, "r", "Que vois-tu ?", True, frame, True)
     assert "monelle" in resemblance["reply"]
     assert not brain.converse(ws, "c", "Cet objet est bleu.")["personal_learning"]
+
+
+def test_projected_episodes_keep_ranking_provenance_and_transaction(tmp_path):
+    from cognition.shared_brain import get_shared_brain_snapshot, get_shared_episodes
+
+    ws = tmp_path / "recipe"
+    initialize_workspace(ws)
+    brain.converse(
+        ws, "source", "Le médaillon de Tirvèle est bleu.", teach_message=True
+    )
+    for i in range(14):
+        brain.converse(ws, f"recent{i}", f"Une autre conversation {i}")
+    with brain.database(ws) as db:
+        db.execute("BEGIN")
+        for query in ("", "Tirvele", "médaillon bleu"):
+            expected = get_shared_brain_snapshot(db, "creator", 3, query)[
+                "autobiographical_events"
+            ]
+            assert len(expected) == 3
+            seen = []
+            db.set_trace_callback(seen.append)
+            actual = get_shared_episodes(db, "creator", limit=3, query=query)
+            db.set_trace_callback(None)
+            assert actual == expected and db.in_transaction
+            assert not any(
+                "sensory_observations" in sql or "personal_vocabulary" in sql
+                for sql in seen
+            )
+        assert any("médaillon" in row["content"] for row in actual)
+        # The assistant quotes the taught phrase verbatim. Reassign the
+        # complete pair and verify that neither actor leaks into retrieval.
+        db.execute("UPDATE conversations SET user_id='other' WHERE id IN (1,2)")
+        assert not any(
+            "médaillon" in row["content"]
+            for row in get_shared_episodes(db, "creator", limit=3, query="médaillon")
+        )
+        db.rollback()
+        assert get_shared_episodes(db, "other") == []
+        assert not db.in_transaction

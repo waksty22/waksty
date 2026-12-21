@@ -71,6 +71,8 @@ def connect_gemini(key, model):
         ):
             yield session
 
+    # This adapter only receives the final grounded script through the tool.
+    connect.requires_context = False
     connect.brain_directed = True
     return connect
 
@@ -282,6 +284,11 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
     camera_active_at_turn = False
     brain_directed = getattr(connect, "brain_directed", False) is True
     async with AsyncExitStack() as stack:
+        async def opening_context(metrics):
+            if getattr(connect, "requires_context", True) is False:
+                return {}
+            return provider_context(await asyncio.to_thread(measure, metrics, "context_", context, workspace))
+
         async def open_session(memory):
             nonlocal session, previous
             await stack.aclose()
@@ -330,7 +337,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
             latest_anchor = anchor
             if session is None:
                 async with asyncio.timeout(12):
-                    await open_session(provider_context(await asyncio.to_thread(context, workspace)))
+                    await open_session(await opening_context({}))
             await session.send_realtime_input(video=types.Blob(data=photo, mime_type="image/jpeg"))
             return True
 
@@ -369,8 +376,17 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                         except UnusableSilhouette:
                             pass
                 started = perf_counter()
-                metrics = {}
-                memory = provider_context(await asyncio.to_thread(measure, metrics, "context_", context, workspace))
+                # Keep the timing schema stable for consumers when the opening
+                # prompt is skipped. No SQLite operation ran in that phase.
+                metrics = {f"context_{stage}_ms": 0.0 for stage in
+                           ("read", "write", "transaction", "non_sql")}
+                # A retained voice socket consumes no new opening prompt. Both
+                # cognitive decisions still read the current database for each turn.
+                reuse = session is not None and (eyes_on or (brain_directed and previous is not None))
+                if reuse:
+                    memory = previous
+                else:
+                    memory = await opening_context(metrics)
                 metrics.update({
                     "context_ms": round((perf_counter() - started) * 1000, 1),
                     "connect_ms": 0,

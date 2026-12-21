@@ -22,7 +22,7 @@ from accelerated_recipe_environment import build_environment
 
 from cognition import affect, development
 from learning import causal_learning
-from cognition.shared_brain import get_shared_brain_snapshot
+from cognition.shared_brain import get_shared_episodes
 from learning.language import (
     correct_word_definition,
     init_language_tables,
@@ -50,9 +50,14 @@ def database(workspace):
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA trusted_schema=OFF")
-        if not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recipe_turns'"
-        ).fetchone():
+        # No global cache. Observe the actual workspace once on each connection.
+        schema = {row[0] for row in db.execute(
+            """SELECT name FROM sqlite_master WHERE type IN ('table','index')
+               AND name IN ('recipe_turns','object_property_history','recipe_first',
+               'recipe_last','recipe_visual_receipts','recipe_conversational_names',
+               'memories_v19','affective_history','causal_experiments','recipe_associations')"""
+        )}
+        if "recipe_turns" not in schema:
             init_language_tables(db)
             init_sensory_tables(db)
             init_world_tables(db)
@@ -66,14 +71,10 @@ def database(workspace):
                 last_id INTEGER NOT NULL REFERENCES conversations(id),
                 learned INTEGER NOT NULL)""")
             db.commit()
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='object_property_history'").fetchone():
+        if "object_property_history" not in schema:
             init_object_learning_tables(db)
         # Upgrade local workspaces from #639 without touching their lessons.
-        if (
-            db.execute("""SELECT count(*) FROM sqlite_master WHERE type='index'
-                          AND name IN ('recipe_first', 'recipe_last')""").fetchone()[0]
-            != 2
-        ):
+        if not {"recipe_first", "recipe_last"} <= schema:
             with db:
                 db.execute(
                     "CREATE INDEX IF NOT EXISTS recipe_first ON recipe_turns(first_id)"
@@ -81,22 +82,25 @@ def database(workspace):
                 db.execute(
                     "CREATE INDEX IF NOT EXISTS recipe_last ON recipe_turns(last_id)"
                 )
-        db.execute("""CREATE TABLE IF NOT EXISTS recipe_visual_receipts (
-            request_id TEXT PRIMARY KEY REFERENCES recipe_turns(request_id) ON DELETE CASCADE,
-            diagnostic TEXT NOT NULL)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS recipe_conversational_names (
-            role TEXT PRIMARY KEY CHECK(role IN ('assistant','user')),
-            name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
-            source_key TEXT NOT NULL REFERENCES recipe_turns(request_id)
-                DEFERRABLE INITIALLY DEFERRED)""")
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'memories_v19'").fetchone():
+        if "recipe_visual_receipts" not in schema:
+            db.execute("""CREATE TABLE IF NOT EXISTS recipe_visual_receipts (
+                request_id TEXT PRIMARY KEY REFERENCES recipe_turns(request_id) ON DELETE CASCADE,
+                diagnostic TEXT NOT NULL)""")
+        if "recipe_conversational_names" not in schema:
+            db.execute("""CREATE TABLE IF NOT EXISTS recipe_conversational_names (
+                role TEXT PRIMARY KEY CHECK(role IN ('assistant','user')),
+                name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
+                source_key TEXT NOT NULL REFERENCES recipe_turns(request_id)
+                    DEFERRABLE INITIALLY DEFERRED)""")
+        if "memories_v19" not in schema:
             initialize_teaching_memory(db)
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='affective_history'").fetchone():
+        if "affective_history" not in schema:
             development.init_development_tables(db)
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='causal_experiments'").fetchone():
+        if "causal_experiments" not in schema:
             causal_learning.init_causal_learning_tables(db)
         with db:
-            associations.init_associations(db)
+            if "recipe_associations" not in schema:
+                associations.init_associations(db)
             yield db
 
 
@@ -124,7 +128,7 @@ def _reverse_question(message):
 
 
 def _context(db, query):
-    snapshot = get_shared_brain_snapshot(db, OWNER, limit=12, query=query[:200])
+    episodes = get_shared_episodes(db, OWNER, limit=12, query=query[:200])
     # Include exact matches even when the owner has taught hundreds of words.
     tokens = list(dict.fromkeys(re.findall(r"[\w-]+", query.casefold())))[:64]
     placeholders = ",".join("?" for _ in tokens) or "NULL"
@@ -163,7 +167,7 @@ def _context(db, query):
         "personal_definitions": [dict(row) for row in definitions],
         "personal_visual_labels": [row[0] for row in visual],
         "recent": _history(db, limit=12),
-        "episodes": snapshot["autobiographical_events"],
+        "episodes": episodes,
     }
 
 
@@ -767,8 +771,8 @@ def converse(
             meaning = _personal_meaning(db, message)
             if meaning:
                 return _store(db, key, digest, message, meaning, channel, False)
-            ctx = _context(db, message)
             if assistant:
+                ctx = _context(db, message)
                 # Never wait for a provider under a SQLite write lock.
                 db.rollback()
                 reply = assistant(message, provider_context(ctx))
@@ -812,7 +816,7 @@ def converse(
                 if matches:
                     reply = "Tu m’as appris : " + " ; ".join(f"« {item['content']} »" for item in matches[:2])
                 else:
-                    reply = _local_reply(message, ctx)
+                    reply = _local_reply(message, _context(db, message))
         result = _store(db, key, digest, message, reply, channel, bool(lesson or teach_message))
         if vision is not None:
             db.execute("INSERT INTO recipe_visual_receipts VALUES (?,?)", (key, json.dumps(vision)))

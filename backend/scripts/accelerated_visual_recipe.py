@@ -51,6 +51,8 @@ def distinct_views(views):
     unique = []
     descriptors = []
     for mask, surface in views:
+        if not _surface_valid(surface) or len(surface) < 16:
+            raise UnusableSilhouette("invalid_surface")
         if unique:
             reference = unique[0][1]
             if (max(abs(a-b) for a,b in zip(reference[:3], surface[:3])) > 65

@@ -5,7 +5,10 @@ import secrets
 
 def build_environment(workspace: Path, inherited: dict[str, str]) -> dict[str, str]:
     workspace = workspace.resolve(strict=True)
-    manifest = json.loads((workspace / "recipe.json").read_text(encoding="utf-8"))
+    manifest_path = workspace / "recipe.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file() or manifest_path.stat().st_nlink != 1:
+        raise ValueError("Recipe manifest must be an independent regular file")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if manifest.get("purpose") != "accelerated_validation" or manifest.get("database") != "recipe.sqlite3":
         raise ValueError("Invalid recipe workspace")
     database = workspace / "recipe.sqlite3"

@@ -177,7 +177,7 @@ def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
             try:
                 return _dominant_mask(gradient,width,height,original_reason)
             except UnusableSilhouette as exc:
-                if exc.reason == "multiple_shapes":
+                if exc.reason in {"multiple_shapes", "object_clipped"}:
                     raise
     margin = max(2, min(width, height) // 24)
     labels = np.zeros((height, width), dtype=np.uint8)

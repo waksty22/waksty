@@ -93,18 +93,20 @@
 <p><button id="teach" class="primary">Enregistrer</button> <button id="discard">Annuler</button></p>
 </details>
 <details id="vision"><summary>Caméra</summary>
-<p>Ces outils ne transmettent pas les images à Gemini. Chappie conserve le contour, la couleur relative et le contraste des objets enseignés, sans photo brute.</p>
+<p>Ces outils ne transmettent pas les images à Gemini. Chappie conserve le contour, les proportions, la couleur relative et les caractéristiques de texture des objets enseignés, sans photo brute.</p>
 <label>Objectif <select id="facing"><option value="environment">Arrière</option><option value="user">Avant</option></select></label>
 
 <p><button id="camera-send" type="button" disabled>Tester le cadrage</button></p>
 <fieldset>
 <legend>Apprendre une silhouette</legend>
-<p>Cadre un seul objet contrasté sur un fond uni, sans toucher les bords.</p>
+<p>Cadre un seul objet, sans toucher les bords. Si le fond est complexe, rapproche-toi ou choisis un endroit plus dégagé.</p>
 <p><label>Nom de l’objet <input id="visual-word" maxlength="80"></label></p>
 <p>Le bouton « Enseigner cet objet » enregistre le nom que tu donnes à l’objet cadré.</p>
 <p><button id="camera-teach" type="button" disabled>Enseigner cet objet</button>
+<button id="camera-teach-views" type="button" disabled>Enseigner sous 3 angles</button>
 <button id="camera-recall" type="button" disabled>Retrouver l’objet</button></p>
 </fieldset>
+<p>Pour les trois angles, saisis un seul nom puis tourne le même objet entre les prises (environ 4 secondes). Aucune photo brute n’est conservée.</p>
 <p id="camera-result" role="status" aria-live="polite"></p>
 <p><button id="camera-read" type="button" disabled>Lire le résultat à voix haute</button></p>
 <p id="camera-voice-status" role="status"></p>

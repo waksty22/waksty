@@ -798,6 +798,7 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     views = []
     frame_status = "inactive"
     frame_reason = None
+    recognition = "not_requested"
     if camera_active and (label or visual_question):
         frame_status = "missing" if frame is None else "unusable"
         if frame is not None and len(frame) >= 2:
@@ -840,6 +841,7 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
             reply = "Je n’ai pas d’image récente. Montre-moi l’objet face à la caméra."
         elif views:
             candidates = [recall_visual(workspace, mask, features)["candidate"] for mask, features in views]
+            recognition = "multiple_views"
             reply = "De gauche à droite, je distingue des formes — " + ", ".join(
                 f"ressemblance avec « {word} »" if word else "forme inconnue" for word in candidates
             ) + ". Je ne connais pas leur identité exacte."
@@ -848,6 +850,7 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
         else:
             match = recall_visual(workspace, outline, surface)
             candidate = match.get("candidate")
+            recognition = "matched" if candidate else "ambiguous" if match["conflict"] else "unknown"
             reply = (
                 f"Ça ressemble à ce que tu m’as appris à appeler {candidate}." if candidate else
                 "Je vois, mais j’hésite entre plusieurs choses que tu m’as apprises." if match["conflict"] else
@@ -866,4 +869,12 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
         preview_digest=hashlib.sha256(frame).hexdigest() if written_visual and frame else None,
         live_preview=live_preview, immediate=immediate,
     )
+    if camera_active and (label or visual_question):
+        logging.getLogger("uvicorn.error").info(
+            "Recipe vision result: phase=%s status=%s recognition=%s lesson=%s",
+            "preview" if live_preview else "final", frame_status, recognition,
+            "proposed" if visual_lesson and live_preview else
+            "committed" if visual_lesson and stored.get("personal_learning") else
+            "not_confirmed" if label else "none",
+        )
     return {**stored, "visual_learned": not live_preview and visual_lesson is not None}

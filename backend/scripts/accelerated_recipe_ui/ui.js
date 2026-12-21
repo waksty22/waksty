@@ -269,6 +269,7 @@ const cameraStart = field("camera-start");
 const cameraStop = field("camera-stop");
 const cameraSend = field("camera-send");
 const cameraTeach = field("camera-teach");
+const cameraTeachViews = field("camera-teach-views");
 const cameraRecall = field("camera-recall");
 const voiceButton = field("camera-read");
 const voiceStatus = field("camera-voice-status");
@@ -280,6 +281,8 @@ const silhouetteHints = new Map([
   ["multiple_shapes", "Je vois plusieurs formes séparées. Montre un seul objet."],
   ["object_too_large", "L’objet occupe presque tout le cadre. Recule un peu."],
   ["object_too_small", "L’objet est trop petit ou trop fin. Rapproche-le."],
+  ["object_clipped", "L’objet touche le bord. Recule un peu."],
+  ["same_view", "Je n’ai pas obtenu deux angles différents. Fais tourner le même objet."],
   ["invalid_frame", "L’image est trop petite ou incomplète."],
 ]);
 
@@ -326,7 +329,7 @@ function readAloud(message,feedback) {
   synth.speak(reading);
 }
 function allowCameraActions(enabled) {
-  [cameraSend, cameraTeach, cameraRecall].forEach((button) => { button.disabled = !enabled; });
+  [cameraSend, cameraTeach, cameraTeachViews, cameraRecall].forEach((button) => { button.disabled = !enabled; });
 }
 let stream = null;
 let generation = 0;
@@ -395,7 +398,9 @@ async function sendFrame(mode) {
     return;
   }
   const headers = {"Content-Type": "application/octet-stream", "Authorization": "Bearer " + token};
-  if (mode === "teach") {
+  const multi = mode === "teach-views";
+  const teaching = mode === "teach" || multi;
+  if (teaching) {
     const word = field("visual-word").value.trim();
     if (!word) {
       cameraResult.textContent = "Indique le nom de l’objet montré.";
@@ -416,11 +421,23 @@ async function sendFrame(mode) {
     canvas.width = Math.max(1, Math.round(camera.videoWidth * scale));
     canvas.height = Math.max(1, Math.round(camera.videoHeight * scale));
     const context = canvas.getContext("2d");
-    context.drawImage(camera, 0, 0, canvas.width, canvas.height);
-    const frame = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const captures = multi ? 3 : 1;
+    const frame = new Uint8Array(canvas.width * canvas.height * 4 * captures);
+    for (let i=0; i<captures; i++) {
+      if (i > 0) {
+        cameraResult.textContent = "Tourne le même objet · vue " + (i+1) + "/" + captures;
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+      if (active !== generation || controller.signal.aborted || !stream ||
+          !camera.videoWidth || !camera.videoHeight) return;
+      context.drawImage(camera, 0, 0, canvas.width, canvas.height);
+      frame.set(context.getImageData(0, 0, canvas.width, canvas.height).data,
+                i * canvas.width * canvas.height * 4);
+    }
+    cameraResult.textContent = "Analyse de la leçon…";
     const query = "?width=" + canvas.width + "&height=" + canvas.height +
-                  (mode === "teach" ? "&confirmed=true" : "");
-    const response = await fetch("/recipe/camera/" + mode + query, {
+                  (teaching ? "&confirmed=true" : "") + (multi ? "&views=3" : "");
+    const response = await fetch("/recipe/camera/" + (multi ? "teach" : mode) + query, {
       method: "POST", credentials: "omit", cache: "no-store", headers,
       body: frame, signal: controller.signal,
     });
@@ -434,14 +451,15 @@ async function sendFrame(mode) {
       if (active !== generation) return;
       visualResult(mode === "check" ? "Réception de l’image non confirmée."
         : silhouetteHints.get(error?.detail?.silhouette_reason) ??
-          (mode === "teach" && response.status === 422 ? "Indique un seul nom valide pour l’objet."
+          (teaching && response.status === 422 ? "Indique un seul nom valide pour l’objet."
             : "Silhouette non exploitable. Vérifie le cadrage."));
       return;
     }
     const result = await response.json();
     if (active !== generation) return;
-    if (mode === "teach") {
-      visualResult(result.learned ? "Silhouette enseignée : " + result.word + "." : "Enseignement non confirmé.");
+    if (teaching) {
+      visualResult(result.learned ? (multi ? "Objet enseigné : " + result.word +
+        " · " + result.views_learned + " vues mémorisées." : "Silhouette enseignée : " + result.word + ".") : "Enseignement non confirmé.");
       field("refresh").click();
       field("visual-word").value = "";
       return;
@@ -467,6 +485,7 @@ async function sendFrame(mode) {
 }
 cameraSend.addEventListener("click", () => sendFrame("check"));
 cameraTeach.addEventListener("click", () => sendFrame("teach"));
+cameraTeachViews.addEventListener("click", () => sendFrame("teach-views"));
 cameraRecall.addEventListener("click", () => sendFrame("recall"));
 
 const Dictation = window.SpeechRecognition ?? window.webkitSpeechRecognition;

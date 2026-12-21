@@ -93,3 +93,18 @@ def test_unknown_second_object_does_not_replace_first_lesson(tmp_path):
     teach_visual(ws, "talvire", mask, confirmed=True, surface=surface)
     assert recall_visual(ws, mask, surface)["candidate"] == "talvire"
     assert infer(ws) == "norvile"
+
+
+def test_separated_dim_objects_on_uniform_background():
+    from learning.visual_perception import separated_views
+
+    image = np.full((128, 128, 3), 150, np.uint8)
+    cv2.rectangle(image, (14, 35), (43, 82), (108, 108, 108), -1)
+    cv2.circle(image, (94, 64), 17, (108, 108, 108), -1)
+    frame = cv2.cvtColor(image, cv2.COLOR_RGB2RGBA).tobytes()
+    views = separated_views(frame, 128, 128)
+    assert len(views) == 2
+    assert views[0][0][60][25] == "1"
+    assert views[0][0][64][94] == "0"
+    assert views[1][0][64][94] == "1"
+    assert views[1][0][60][25] == "0"

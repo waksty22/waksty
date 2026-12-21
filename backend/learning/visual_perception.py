@@ -66,7 +66,7 @@ def separated_views(rgba, width, height):
     try:
         binary = _matte(rgba, width, height)
     except UnusableSilhouette as exc:
-        if exc.reason != "busy_border":
+        if exc.reason not in {"busy_border", "low_contrast"}:
             return []
         image = np.frombuffer(rgba, np.uint8).reshape(height, width, 4)
         gradient = _gradient_background(image[:, :, :3], width, height)

@@ -92,3 +92,39 @@ def test_no_volunteer_table_in_snapshot(tmp_path):
         db.execute("CREATE TABLE volunteers(slot TEXT PRIMARY KEY, envelope BLOB)")
     with pytest.raises(ValueError):
         export_memory(workspace,PASSWORD)
+
+
+def test_other_owner_outside_conversation_rejected(tmp_path):
+    from accelerated_archive import export_memory
+    from accelerated_brain import database
+    from learning.language import record_heard_word
+
+    workspace = tmp_path / "synthetic"
+    initialize_workspace(workspace)
+    with database(workspace) as db:
+        record_heard_word(db, "second", "parivo")
+        db.commit()
+    with pytest.raises(ValueError, match="Unexpected workspace"):
+        export_memory(workspace, PASSWORD)
+
+
+def test_portable_restore_without_hardlinks(tmp_path, monkeypatch):
+    from accelerated_archive import export_memory
+    from accelerated_brain import converse
+    import os
+
+    workspace = tmp_path / "lesson"
+    initialize_workspace(workspace)
+    assert converse(workspace, "n", "Rivone désigne un objet nacré.", immediate=True)["personal_learning"]
+    path = tmp_path / "save.ceui"
+    path.write_bytes(export_memory(workspace, PASSWORD))
+
+    def unsupported(*args):
+        raise OSError("Hard links unavailable")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    target = tmp_path / "usb"
+    restore_fresh(path, PASSWORD, target)
+    assert "nacré" in converse(target, "r", "Que signifie rivone ?")["reply"]
+    with pytest.raises(FileExistsError):
+        restore_fresh(path, PASSWORD, target)

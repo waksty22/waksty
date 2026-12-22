@@ -9,13 +9,13 @@ from contextlib import closing, contextmanager
 
 from accelerated_timing import connection_factory
 import accelerated_associations as associations
-from accelerated_object_dialogue import object_turn
+from accelerated_object_dialogue import CURRENT_OBJECT, PREVIOUS_OBJECT, REFERENCE, object_turn
 from accelerated_tones import recall_names, event_link
 from learning.object_learning import init_object_learning_tables
 
 from accelerated_teaching_memory import initialize_teaching_memory, learn_once, recall_taught, recent_taught
 from accelerated_visual_recipe import (
-    COLOURS, visual_references, UnusableSilhouette, recall_visual, recall_views, separated_views, perceive, distinct_views, spoken_object_label, teach_visual_in_transaction,
+    visual_references, UnusableSilhouette, recall_visual, recall_views, separated_views, perceive, distinct_views, spoken_object_label, teach_visual_in_transaction,
 )
 from accelerated_confirmed_teaching import teach_in_transaction
 from accelerated_recipe_environment import build_environment
@@ -411,6 +411,43 @@ def _event_dialogue(db, message, teach):
     return f"J’ai retenu ton observation. Quand {event}, {lesson[2]}.",True
 
 
+def _recent_object(db, reference, visual_reference):
+    """Stop at a topic change. Only naming receipts and their committed properties count."""
+    previous = bool(re.fullmatch(PREVIOUS_OBJECT, reference, re.I))
+    pending = []
+    current = None
+    for row in db.execute("""
+        SELECT c.content, v.diagnostic, t.learned, c.user_id,
+               (julianday('now')-julianday(c.created_at))*86400 AS age
+        FROM recipe_turns t JOIN conversations c ON c.id=t.first_id
+        LEFT JOIN recipe_visual_receipts v ON v.request_id=t.request_id
+        ORDER BY t.last_id DESC LIMIT 6
+    """):
+        if (row["user_id"] != OWNER or not row["learned"] or row["age"] is None
+                or not -1 <= row["age"] <= 120):
+            break
+        text = row["content"]
+        if not json.loads(row["diagnostic"] or "{}").get("views_learned"):
+            if not visual_reference or current or not re.search(rf"\b{CURRENT_OBJECT}\b", text, re.I):
+                break
+            pending.append(text)
+            continue
+        label = spoken_object_label(re.sub(r"^ce que tu vois[\s,:]+", "", text, flags=re.I))
+        if not label:
+            break
+        if current:
+            return label if label != current else None
+        if any(not db.execute("""
+            SELECT 1 FROM object_properties WHERE user_id=? AND object_id=?
+            AND source_type IN ('taught','confirmed') AND evidence=?
+        """, (OWNER, "object:" + label, claim)).fetchone() for claim in pending):
+            break
+        if not previous:
+            return label
+        current = label
+    return None
+
+
 def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_reference=None):
     event = _event_dialogue(db, message, immediate and can_teach)
     if event:
@@ -421,22 +458,12 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
     sounds = recall_names(db, OWNER, message)
     if sounds:
         return sounds, False
-    referent = None
-    if re.search(r"\b(?:cet objet|ce dernier|cette dernière|ceci)\b", message, re.I):
-        # Only the immediately preceding explicit, committed naming turn can
-        # supply a referent. A mere resemblance, a preview or a stale turn cannot.
-        row = db.execute("""
-            SELECT c.content, v.diagnostic FROM recipe_turns t
-            JOIN conversations c ON c.id=t.first_id
-            JOIN recipe_visual_receipts v ON v.request_id=t.request_id
-            WHERE t.last_id=(SELECT MAX(last_id) FROM recipe_turns)
-              AND t.learned=1 AND c.user_id=?
-              AND (julianday('now')-julianday(c.created_at))*86400 BETWEEN -1 AND 120
-        """, (OWNER,)).fetchone()
-        if row and json.loads(row["diagnostic"]).get("views_learned"):
-            referent = spoken_object_label(re.sub(r"^ce que tu vois[\s,:]+", "", row["content"], flags=re.I))
-    if visual_reference is not None and visual_reference != referent:
-        return "Je ne peux pas relier cette couleur à la dernière vue. Précise le nom de l’objet.", False
+    refs = REFERENCE.findall(message.replace("’", "'"))
+    if len(refs) > 1:
+        return "Précise les noms des objets pour que je puisse les distinguer.", False
+    referent = _recent_object(db, refs[0], visual_reference) if refs else None
+    if visual_reference is not None and (not referent or visual_reference != referent):
+        return "Je ne peux pas relier cette vue à la leçon. Montre le même objet sous un autre angle ou précise son nom.", False
     grounded = object_turn(db, message, can_teach=can_teach, referent=referent)
     if grounded is not None:
         return grounded
@@ -898,10 +925,18 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     message = message.strip()
     label_source = re.sub(r"^ce que tu vois[\s,:]+", "", message, flags=re.IGNORECASE)
     label = (spoken_object_label(message) or spoken_object_label(label_source)) if camera_active else None
-    colour_claim = camera_active and re.fullmatch(
-        rf"ceci est (?:{COLOURS})[.!]?", message, re.I)
+    # Keep pure recognition questions on the visual pathway. A property
+    # claim, including one ending in a noun like "montre", needs a fresh match.
+    visual_claim = (
+        camera_active and not label
+        and re.search(rf"\b{CURRENT_OBJECT}\b", message, re.I)
+        and not re.fullmatch(
+            rf"(?:(?:tu vois|vois-tu|tu reconnais|reconnais-tu|regarde|observe|comment s.appelle) )?{CURRENT_OBJECT}[ ?!.]*",
+            message, re.I,
+        )
+    )
     side = re.search(r"\b(?:celui|celle) de (gauche|droite)\b",message.casefold()) if camera_active and "?" in message else None
-    if side or colour_claim:
+    if side or visual_claim:
         visual_question = True
     relation = associations.interpret(message) if not label else None
     outline = surface = None
@@ -944,10 +979,11 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     visual_lesson = (label, outline, surface) if label and outline else None
 
     visual_reference = None
-    if colour_claim:
+    if visual_claim:
         visual_reference = (recall_visual(workspace, outline, surface)["candidate"] if outline else None) or ""
         recognition = "matched" if visual_reference else "unknown"
-        reply = "De quel objet parles-tu ? Donne-moi son nom pour associer cette couleur."
+        reply = "De quel objet parles-tu ? Donne-moi son nom pour éviter une confusion."
+        explicit = False
     elif relation:
         reply = associations.acknowledgement(relation)
     elif label:
@@ -987,8 +1023,8 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
             recognition = "matched" if candidate else "ambiguous" if match["conflict"] else "unknown"
             reply = (
                 f"Ça ressemble à ce que tu m’as appris à appeler {candidate}." if candidate else
-                "Je vois, mais j’hésite entre plusieurs choses que tu m’as apprises." if match["conflict"] else
-                "Je vois quelque chose, mais je ne sais pas comment ça s’appelle."
+                "Je vois, mais j’hésite entre plusieurs choses que tu m’as apprises. Montre-moi un autre angle." if match["conflict"] else
+                "Je vois quelque chose, mais je ne sais pas comment ça s’appelle. Peux-tu me montrer un autre angle ?"
             )
     else:
         reply = None
@@ -1001,7 +1037,7 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                   "recognition": recognition, "views_learned": 1 + len(other_views) if visual_lesson else 0}
     stored = converse(
         workspace, key, message, vision=vision, live_reply=reply, live_query=query,
-        live_identity=bool(colour_claim) or not (written_visual or teaching or label or relation or side),
+        live_identity=bool(visual_claim) or not (written_visual or teaching or label or relation or side),
         teach_message=explicit and (not label or visual_lesson is not None),
         visual_lesson=visual_lesson, other_views=other_views, written_visual=written_visual,
         visual_reference=visual_reference,

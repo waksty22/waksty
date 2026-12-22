@@ -132,7 +132,7 @@ def spoken_object_label(transcript):
     if re.search(r"[?…]|\.\.|\b(?:non|erreur|peut-être|probablement|incertain|pas|plutôt|ou)\b", phrase):
         return None
     pattern = (
-        r"(?:[çc]a(?:(?:,\s*|\s+)(?:c'est|ce sont|[çc]a\s+s'appelle)|\s+s'appelle)|ceci (?:est|s'appelle)|ce sont|c'est)"
+        r"(?:[çc]a(?:(?:,\s*|\s+)(?:c'est|ce sont|[çc]a\s+s'appelle)|\s+s'appelle)|(?:ceci|cela|cet objet) (?:est|s'appelle)|ce sont|c'est)"
         rf"\s+(?:(?:une?|des|les|le|la)\s+)?({_COMPOUND}|{_NOUN})"
         r"(?=[.!]|$)"
     )
@@ -140,6 +140,10 @@ def spoken_object_label(transcript):
     if len(candidates) != 1:
         return None
     label = candidates[0][1]
+    if re.match(r"^(?:cet objet|cela) est ", phrase) and not re.match(
+        r"^(?:cet objet|cela) est (?:un|une|le|la) ", phrase
+    ):
+        return None
     if re.fullmatch(COLOURS,label) and not re.search(
             r"(?:s'appelle|une?|des|les|le|la)\s+"+re.escape(label)+r"[.!]?$",phrase):
         # Bare colour predicates describe properties, not visual names.

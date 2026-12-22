@@ -12,6 +12,9 @@ from world.world_model import add_world_relation, get_entity_relations
 OWNER = "creator"
 _WORD = r"[^\W\d_]+(?:-[^\W\d_]+)*"
 _OBJECT = rf"(?:(?:le|la|les|mon|ma|ce|cette) |l')?({_WORD})"
+CURRENT_OBJECT = r"(?:cet objet|ce dernier|cette dernière|ceci|cela)"
+PREVIOUS_OBJECT = r"(?:le précédent|la précédente|l'objet précédent)"
+REFERENCE = re.compile(rf"\b(?:{PREVIOUS_OBJECT}|{CURRENT_OBJECT})\b", re.I)
 _KEYS = "couleur|texture|taille|forme|fonction|usage|matière|catégorie"
 _VALUE = rf"{_WORD}(?: {_WORD}){{0,6}}"
 
@@ -86,10 +89,10 @@ def object_turn(db, message, *, can_teach, referent=None):
             return "De quels objets parles-tu ? Précise leurs positions ou utilise leurs noms.",False
         text=text[:side.start()]+item+text[side.end():]
     unknown = "Je ne reconnais pas encore cet objet. Montre-le-moi en me donnant son nom."
-    if re.search(r"\b(?:cet objet|ce dernier|cette dernière|ceci)\b", text):
+    if REFERENCE.search(text):
         if not referent:
             return "De quel objet parles-tu ? Donne-moi son nom pour éviter une confusion.", False
-        text = re.sub(r"\b(?:cet objet|ce dernier|cette dernière|ceci)\b", referent, text, count=1)
+        text = REFERENCE.sub(referent, text, count=1)
     describe = re.fullmatch(rf"(?:que sais-tu (?:de|sur)|parle-moi de|décris(?:-moi)?|que connais-tu de) {_OBJECT}",text)
     if describe:
         word=describe[1]
@@ -104,20 +107,27 @@ def object_turn(db, message, *, can_teach, referent=None):
             return f"Tu m’as montré « {word} ». " + ". ".join(
                 f"{key.capitalize()} — {value}" for key,value in facts) + ".",False
         return f"Tu m’as montré « {word} ». Quelle est sa particularité ?",False
-    lookup = re.fullmatch(rf"(?:à quoi sert|quel est l'usage de) {_OBJECT}", text)
+    lookup = re.fullmatch(rf"(?:à quoi sert|à quoi sert-il|quelle est la fonction de) {_OBJECT}", text)
+    if not lookup:
+        lookup = re.fullmatch(rf"{_OBJECT} sert à quoi", text)
     key = "fonction"
+    if not lookup:
+        lookup = re.fullmatch(rf"quel est l'usage de {_OBJECT}", text)
+        key = "usage"
     if not lookup:
         lookup = re.fullmatch(rf"quelle est la ({_KEYS}) de {_OBJECT}", text)
         if lookup:
             key = lookup[1].replace("è", "e").replace("é", "e")
     if not lookup:
-        lookup = re.fullmatch(rf"de quelle couleur est {_OBJECT}", text)
+        lookup = re.fullmatch(rf"(?:de quelle couleur est {_OBJECT})", text) or re.fullmatch(rf"{_OBJECT} est de quelle couleur", text)
         key = "couleur"
     if lookup:
         word = lookup.groups()[-1]
         if not _known(db, word):
             return unknown, False
         values = _properties(db, word, key)
+        if not values and key in ("usage", "fonction"):
+            values = _properties(db, word, "fonction" if key == "usage" else "usage")
         if len(values) != 1:
             return f"Je ne suis pas sûr de sa {key}. Peux-tu préciser ?", False
         return f"Tu m’as appris ceci pour « {word} » ({key}) — {values[0]}.", False
@@ -208,7 +218,7 @@ def object_turn(db, message, *, can_teach, referent=None):
     colour = re.fullmatch(rf"{_OBJECT} est ({COLOURS})", text)
     if colour:
         text = f"la couleur de {colour[1]} est {colour[2]}"
-    usage = re.fullmatch(rf"{_OBJECT} (?:sert à|permet de) ({_VALUE})", text)
+    usage = re.fullmatch(rf"{_OBJECT} (?:sert à|permet de|est utilisé[e]? pour) ({_VALUE}?)(?: au lieu de ({_VALUE}))?", text)
     old = None
     noise = re.fullmatch(rf"(?:le (?:son|bruit) de {_OBJECT} est|{_OBJECT} (?:fait|produit) le (?:son|bruit)) ({_VALUE}?)(?: au lieu de ({_VALUE}))?", text)
     if noise:
@@ -224,7 +234,7 @@ def object_turn(db, message, *, can_teach, referent=None):
         word, value = category.groups()
         key = "categorie"
     elif usage:
-        word, value = usage.groups()
+        word, value, old = usage.groups()
         key = "fonction"
     else:
         fact = re.fullmatch(
@@ -235,6 +245,8 @@ def object_turn(db, message, *, can_teach, referent=None):
         key = key.replace("è", "e").replace("é", "e")
     if not _known(db, word):
         return unknown, False
+    if re.search(r"\b(?:et|de|du|des|pour|à|au|la|le|les|une?|que|est|lieu|en|sur|avec|quoi)$", value):
+        return "La description semble incomplète. Peux-tu la terminer ?", False
     prior = _properties(db, word, key)
     if prior == [value]:
         return f"J’ai déjà retenu « {value} » pour « {word} ».", False

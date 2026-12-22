@@ -238,6 +238,8 @@ def exercise(browser, url, token, mobile):
         assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
         say_by_text("Ça, ce sont des zibou.", "s’appelle zibou")
         assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
+        say_by_text("Cet objet sert à tracer.", "tracer")
+        assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
         page.evaluate('window.recipeTriangle = true')
         page.wait_for_function("""() => {
             const c = document.createElement('canvas'); c.width=c.height=240;

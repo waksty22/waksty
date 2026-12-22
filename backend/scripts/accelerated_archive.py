@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -56,10 +57,20 @@ def _check(db):
     ).fetchone():
         raise ValueError("Unexpected schema")
     db.execute("SELECT request_id,first_id,last_id,learned FROM recipe_turns LIMIT 0")
-    if db.execute(
-        "SELECT 1 FROM conversations WHERE user_id IS NOT 'creator' LIMIT 1"
-    ).fetchone():
-        raise ValueError("Unexpected workspace")
+    # The conversation owner alone does not establish ownership of a
+    # descriptor, an episode or a word. Reject a mixed workspace as a whole.
+    db.execute("SELECT user_id FROM conversations LIMIT 0")
+    for (table,) in db.execute("""
+        SELECT m.name FROM sqlite_master m
+        WHERE m.type='table' AND EXISTS (
+            SELECT 1 FROM pragma_table_info(m.name) WHERE lower(name)='user_id'
+        )
+    """):
+        identifier = table.replace('"', '""')
+        if db.execute(
+            f'SELECT 1 FROM "{identifier}" WHERE user_id IS NOT ? LIMIT 1', ("creator",)
+        ).fetchone():
+            raise ValueError("Unexpected workspace")
 
 
 def export_memory(workspace, password):
@@ -112,8 +123,19 @@ def restore_fresh(archive, password, destination):
         # the manifest last. An interruption leaves no runnable partial workspace.
         destination.mkdir(mode=0o700, exist_ok=False)
         for name in ("recipe.sqlite3", "recipe.json"):
-            os.link(staged / name, destination / name)
-            (staged / name).unlink()
+            source, target = staged / name, destination / name
+            try:
+                os.link(source, target)
+            except FileExistsError:
+                raise
+            except OSError:
+                # A private Windows removable drive may not support hard links.
+                # Never overwrite an existing entry, even on a concurrent retry.
+                with source.open("rb") as src, target.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+                    dst.flush()
+                    os.fsync(dst.fileno())
+            source.unlink()
     return destination
 
 

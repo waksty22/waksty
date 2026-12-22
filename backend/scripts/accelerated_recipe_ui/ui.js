@@ -288,7 +288,8 @@ async function sendTurn(teaching, teachMessage = false) {
 let writtenVisualContext = false;
 function wantsVisualTurn(message, aboutPreview) {
   const text = message.toLocaleLowerCase("fr").replaceAll("’", "'").trim();
-  return (/\b(?:celui|celle) de (?:gauche|droite)\b/u.test(text) && text.includes("?")) ||
+  return /\b(?:cet objet|ceci|cela|ce dernier|cette dernière)(?=[\s.,!?]|$)/u.test(text) ||
+    (/\b(?:celui|celle) de (?:gauche|droite)\b/u.test(text) && text.includes("?")) ||
     /(?:^|[\s,])(?:tu vois|vois-tu|tu reconnais|reconnais-tu|ce que tu vois|je te montre|sur l'image|devant toi)\b/u.test(text) ||
     /^(?:(?:et +)?(?:ça|ceci)\s*[,!?]?$|(?:ça s'appelle|ceci est|qu'est-ce que c'est|comment ça s'appelle)\b)/u.test(text) ||
     /^(?:[çc]a(?:,\s*|\s+)(?:c'est|ce sont|[çc]a s'appelle)|ceci s'appelle)\s+/u.test(text) ||

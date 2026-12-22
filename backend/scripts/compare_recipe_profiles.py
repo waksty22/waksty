@@ -113,6 +113,7 @@ def exercise(profile, sha):
     from learning.causal_learning import (
         init_causal_learning_tables,
         record_observation as evidence,
+        list_causal_learning, propose_hypothesis, plan_experiment, evaluate_experiment,
     )
     from cognition.development import (
         init_development_tables,
@@ -232,10 +233,48 @@ def exercise(profile, sha):
             assert score=="similar"
             extra={"event_after_restart":event["candidate"],"taught_order":order,
                    "synthetic_audio_features":score}
+    # Work in the same reopened comparison database and under both owner IDs.
+    # Do this after observing the spontaneous question so the new experiment
+    # cannot serve as a prompt for the earlier initiative.
+    with sqlite3.connect("file:comparison.db?mode=rw", uri=True) as db:
+        db.row_factory = sqlite3.Row
+        before = list_causal_learning(db, owner)
+        assert not before["hypotheses"] and not before["experiments"]
+        obs, = before["observations"]
+        assert obs["source_type"] == "taught" and obs["outcome"] == "Trait déplacé"
+        hypothesis = propose_hypothesis(
+            db, owner, obs["id"], "La rotation déplace le trait", obs["outcome"]
+        )
+        def plan(user, approved):
+            return plan_experiment(
+                db, user, hypothesis["id"], "simulation",
+                "Simuler une rotation", obs["outcome"], supervisor_approved=approved,
+            )
+
+        for user, approved in ((owner, False), ("other", True)):
+            try:
+                plan(user, approved)
+            except ValueError:
+                continue
+            raise AssertionError("Une permission ou un propriétaire a été ignoré")
+        for evaluation, result in (("supported", "Trait déplacé"), ("contradicted", "Trait fixe")):
+            trial = plan(owner, True)
+            evaluate_experiment(db, owner, trial["id"], result, evaluation)
+    with sqlite3.connect("file:comparison.db?mode=ro", uri=True) as db:
+        db.row_factory = sqlite3.Row
+        assert not any(list_causal_learning(db, "other").values())
+        after = list_causal_learning(db, owner)
+        assert after["observations"] == before["observations"]
+        assert len(after["experiments"]) == 2
+        updated, = after["hypotheses"]
+        assert updated["status"] == "uncertain" and updated["evidence_count"] == 2
+        causal = {"source": obs["source_type"], "mixed_results": updated["status"],
+                  "trials": len(after["experiments"]), "private": True}
     print(
         json.dumps(
             {
                 "profile": profile,
+                "causality": causal,
                 "extended": extra,
                 "sha": sha,
                 "word": word,
@@ -254,16 +293,23 @@ def exercise(profile, sha):
     )
 
 
-def compare(normal=NORMAL):
+def compare(normal=NORMAL, *, bundle=None, candidate=None):
     results = []
-    candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if bundle is None:
+        candidate = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     for profile, sha in [("normal", normal), ("recette", candidate)]:
         with tempfile.TemporaryDirectory() as root:
-            archive = Path(root) / "code.zip"
-            subprocess.run(
-                ["git", "archive", "--format=zip", "-o", str(archive), sha, "backend"],
-                check=True,
-            )
+            if bundle is not None:
+                import re
+                if not re.fullmatch("[0-9a-f]{40}", sha):
+                    raise ValueError("Invalid bundle revision")
+                archive = bundle / (sha + ".zip")
+            else:
+                archive = Path(root) / "code.zip"
+                subprocess.run(
+                    ["git", "archive", "--format=zip", "-o", str(archive), sha, "backend"],
+                    check=True,
+                )
             with zipfile.ZipFile(archive) as source:
                 source.extractall(root)
             environment = {
@@ -295,6 +341,7 @@ def compare(normal=NORMAL):
     assert first["word"]["meaning"] == second["word"]["meaning"] == "un étui tissé"
     assert first["word"]["state"] != "usable" and second["word"]["state"] == "usable"
     for key in [
+        "causality",
         "outline",
         "tone",
         "properties_and_direction",
@@ -305,8 +352,7 @@ def compare(normal=NORMAL):
     ]:
         assert first[key] == second[key]
     if normal != NORMAL:
-        if first["extended"] is not None:
-            assert first["extended"] == second["extended"]
+        assert first["extended"] is not None and first["extended"] == second["extended"]
         assert first["rotated_half_turn"] == second["rotated_half_turn"] == "veloro"
     print(json.dumps(results, ensure_ascii=False, indent=2))
 

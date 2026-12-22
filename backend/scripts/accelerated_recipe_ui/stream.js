@@ -384,11 +384,14 @@ function selectProfile() {
 const notice = field("identity-status");
 const mode = field("modality");
 const participant = field("participant"), supervisor = field("supervisor");
-function cancelCapture() {
+function cancelCapture(finished = false) {
   const owner = capture;
   if (!owner) return;
   capture = null;
   if(owner.privateTrial) {
+    if (!finished) notice.textContent = owner.submitted ?
+      "Capture interrompue après envoi. Vérifie le profil et révoque-le si nécessaire." :
+      "Capture annulée. Aucune prise transmise.";
     clearPrivate();
     participant.checked = supervisor.checked = false;
   }
@@ -494,6 +497,7 @@ async function privateTrial(action) {
     cancelCapture(); notice.textContent = "Délai dépassé. Vérifie le profil avant de recommencer.";
   }},20000);
   try {
+    notice.textContent = "Préparation de la capture privée…";
     const {ticket} = await privateRequest(kind,"reserve",owner);
     if (capture!==owner) return;
     const frames = [];
@@ -515,11 +519,17 @@ async function privateTrial(action) {
       let binary = "";
       for(let j=0;j<bytes.length;j+=4096) binary += String.fromCharCode(...bytes.subarray(j,j+4096));
       bytes.fill(0);
-      frames.push(btoa(binary));
+      const encoded = btoa(binary);
+      if (owner.batch && frames.includes(encoded)) {
+        notice.textContent = "Deux vues identiques. Rien envoyé au coffre. Vérifie que l’image bouge et change de pose à chaque indication.";
+        return;
+      }
+      frames.push(encoded);
     }
     const body = JSON.stringify({phrase:pass.value,alias:name,sample:frames[0],
       ...(owner.batch ? {extra:frames.slice(1)} : {})});
     pass.value = "";
+    owner.submitted = true;
     const data = await privateRequest(kind,action,owner,ticket,body);
     if (capture!==owner) return;
     notice.textContent = {enrolled:owner.batch?"Trois vues chiffrées sur ce PC.":"Profil chiffré sur ce PC.",added:"Nouvel exemple ajouté au profil.",
@@ -527,7 +537,7 @@ async function privateTrial(action) {
       unknown:"Aucune correspondance fiable.",uncertain:"Résultat ambigu. Aucune identité attribuée."}[data.result];
   } catch {
     if(capture===owner) notice.textContent = "Essai non confirmé. Vérifie la capture, la phrase et le numéro. Un profil existant ne peut pas être écrasé.";
-  } finally { if(capture===owner) cancelCapture(); }
+  } finally { if(capture===owner) cancelCapture(true); }
 }
 for(const [id,action] of Object.entries({save:"enroll",append:"append",check:"verify",delete:"revoke"})) {
   field(id+"-profile").onclick = ()=>privateTrial(action);

@@ -365,34 +365,69 @@ def exercise(browser, url, token, mobile):
         page.click("#delete-profile")
         expect(page.locator("#identity-status")).to_contain_text("révoqué")
         # Exercise the actual camera, Haar detection, cancellation and three-view POST.
-        from base64 import b64encode
+        from base64 import b64decode, b64encode
         from tests.test_accelerated_volunteers import draw
 
-        def pose(offset):
-            page.evaluate("raw => {window.volunteer=raw}", b64encode(draw(offset)).decode())
-            page.wait_for_timeout(350)
+        # React to the actual prompt in the page, independently of Playwright
+        # polling delays. Neither the camera nor the capture path is mocked out.
+        poses = [b64encode(draw(offset)).decode() for offset in (0, 2, -2)]
+        uploads = []
+        page.on("request", lambda r: uploads.append(r.post_data_json)
+                if "/volunteers/face/" in r.url and r.url.endswith("/enroll") else None)
+        page.evaluate("""poses => {
+            window.volunteer = poses[0];
+            window.prompts = [];
+            const status = document.getElementById("identity-status");
+            window.turnHead = new MutationObserver(() => {
+                if (!window.moves) return;
+                const text = status.textContent;
+                const next = text.startsWith("Première vue") ? 1 :
+                             text.startsWith("Deuxième vue") ? 2 : 0;
+                if (next) {
+                    window.prompts.push(next);
+                    window.volunteer = poses[next];
+                }
+            });
+            turnHead.observe(status, {childList:true});
+        }""", poses)
 
         page.select_option("#modality","face")
         page.click('[data-open="vision"]')
         page.click("#camera-start")
         expect(page.locator("video")).to_have_js_property("videoWidth", 240)
-        pose(0)
+        page.wait_for_function("""() => {
+            const c = document.createElement('canvas'); c.width=c.height=240;
+            const g = c.getContext('2d'); g.drawImage(document.querySelector('video'),0,0);
+            const bytes = g.getImageData(0,0,240,240).data;
+            const expected = atob(window.volunteer);
+            return Array.from(expected).every((v,i)=>Math.abs(bytes[i*4]-v.charCodeAt(0))<=3);
+        }""")
         page.fill("#alias","Zilane")
-        for cancel in (True,False):
+        for trial in ("cancel", "still", "moving"):
+            page.evaluate("moves => {window.moves = moves}", trial == "moving")
             page.fill("#profile-pass","essai fictif local 483")
             for box in ("supervisor","participant","retention","three-face"):
                 page.check("#"+box)
             page.click("#save-profile")
             expect(page.locator("#identity-status")).to_contain_text("Première vue")
-            if cancel:
+            if trial == "cancel":
                 page.uncheck("#participant")
+                expect(page.locator("#identity-status")).to_contain_text("Capture annulée")
                 expect(page.locator("#profile-pass")).to_have_value("")
                 expect(page.locator("#three-face")).not_to_be_checked()
                 continue
-            pose(2)
-            expect(page.locator("#identity-status")).to_contain_text("Deuxième vue")
-            pose(-2)
-            expect(page.locator("#identity-status")).to_contain_text("Trois vues chiffrées")
+            if trial == "still":
+                expect(page.locator("#identity-status")).to_contain_text("Deux vues identiques")
+                expect(page.locator("#profile-pass")).to_have_value("")
+                expect(page.locator("#participant")).not_to_be_checked()
+                assert not uploads
+                continue
+            expect(page.locator("#identity-status")).to_contain_text("Trois vues chiffrées", timeout=8000)
+        assert page.evaluate("turnHead.disconnect(); window.prompts") == [1, 2]
+        assert len(uploads) == 1
+        for expected, received in zip(poses, [uploads[0]["sample"], *uploads[0]["extra"]], strict=True):
+            assert all(abs(a - b) <= 3 for a, b in zip(b64decode(expected), b64decode(received), strict=True))
+        uploads.clear()
         page.once("dialog",lambda dialog:dialog.accept())
         page.click("#delete-profile")
         expect(page.locator("#identity-status")).to_contain_text("révoqué")

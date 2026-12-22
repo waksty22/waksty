@@ -366,7 +366,11 @@ function forgetLocal(kind) {
     alias.disabled = false;
   }
 }
+const threeFace = field("three-face");
+threeFace.onchange = ()=>{ if(capture?.privateTrial) cancelCapture(); };
 function clearPrivate() {
+  threeFace.checked = false;
+  field("three-face-choice").hidden = mode.value !== "face";
   field("profile-pass").value = "";
   field("retention").checked = false;
 }
@@ -454,7 +458,7 @@ async function revoke(kind) {
 async function privateRequest(kind,action,owner,ticket,body) {
   const response = await fetch("/recipe/volunteers/"+kind.replace(":","/")+"/"+action,{
     method:"POST", credentials:"omit", cache:"no-store", body, signal:owner?.controller.signal,
-    headers:{...auth(),"X-Ticket":ticket||"","X-Retention":field("retention").checked?"yes":"no",
+    headers:{...auth(),"X-Three-Views":owner?.batch?"yes":"no","X-Ticket":ticket||"","X-Retention":field("retention").checked?"yes":"no",
       "X-Participant":participant.checked?"yes":"no","X-Supervisor":supervisor.checked?"yes":"no"}
   });
   if (!response.ok) throw new Error();
@@ -483,7 +487,8 @@ async function privateTrial(action) {
     notice.textContent = "Termine les autres captures avant cet essai.";
     return;
   }
-  const owner = capture = {controller:new AbortController(),privateTrial:true};
+  const owner = capture = {controller:new AbortController(),privateTrial:true,
+    batch:action==="enroll" && kind.startsWith("face:") && threeFace.checked};
   profileSlot.disabled = mode.disabled = alias.disabled = true;
   owner.deadline = setTimeout(()=>{if(capture===owner) {
     cancelCapture(); notice.textContent = "Délai dépassé. Vérifie le profil avant de recommencer.";
@@ -491,18 +496,33 @@ async function privateTrial(action) {
   try {
     const {ticket} = await privateRequest(kind,"reserve",owner);
     if (capture!==owner) return;
-    const sample = kind.startsWith("face:") ? faceFrame() : await voiceFrame(owner);
-    if (capture!==owner) return;
-    owner.mic?.getTracks().forEach(track=>track.stop());
-    const bytes = new Uint8Array(sample.buffer || sample, sample.byteOffset || 0, sample.byteLength);
-    let binary = "";
-    for(let i=0;i<bytes.length;i+=4096) binary += String.fromCharCode(...bytes.subarray(i,i+4096));
-    bytes.fill(0);
-    const body = JSON.stringify({phrase:pass.value,alias:name,sample:btoa(binary)});
+    const frames = [];
+    for (let i=0;i<(owner.batch?3:1);i++) {
+      if (i) {
+        notice.textContent = i===1 ? "Première vue prise. Tourne légèrement à gauche (2 s)." :
+          "Deuxième vue prise. Tourne légèrement à droite (2 s).";
+        await new Promise((resolve,reject)=>{
+          owner.reject=reject;
+          owner.timer=setTimeout(resolve,2000);
+        });
+      }
+      if (capture!==owner || !participant.checked || !supervisor.checked ||
+          !field("retention").checked || (owner.batch && !threeFace.checked)) return;
+      const sample = kind.startsWith("face:") ? faceFrame() : await voiceFrame(owner);
+      if (capture!==owner) return;
+      owner.mic?.getTracks().forEach(track=>track.stop());
+      const bytes = new Uint8Array(sample.buffer || sample, sample.byteOffset || 0, sample.byteLength);
+      let binary = "";
+      for(let j=0;j<bytes.length;j+=4096) binary += String.fromCharCode(...bytes.subarray(j,j+4096));
+      bytes.fill(0);
+      frames.push(btoa(binary));
+    }
+    const body = JSON.stringify({phrase:pass.value,alias:name,sample:frames[0],
+      ...(owner.batch ? {extra:frames.slice(1)} : {})});
     pass.value = "";
     const data = await privateRequest(kind,action,owner,ticket,body);
     if (capture!==owner) return;
-    notice.textContent = {enrolled:"Profil chiffré sur ce PC.",added:"Nouvel exemple ajouté au profil.",
+    notice.textContent = {enrolled:owner.batch?"Trois vues chiffrées sur ce PC.":"Profil chiffré sur ce PC.",added:"Nouvel exemple ajouté au profil.",
       similar:"Ressemblance possible avec "+data.alias+". Identité non prouvée.",
       unknown:"Aucune correspondance fiable.",uncertain:"Résultat ambigu. Aucune identité attribuée."}[data.result];
   } catch {

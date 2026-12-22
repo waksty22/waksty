@@ -229,3 +229,33 @@ def test_final_marker_not_reused_for_later_input_or_partial_output(late):
         assert receipt is None
     else:
         assert receipt["audio_reason"]=="provider_partial_output"
+
+
+def test_output_seal_cannot_cover_a_later_unfinished_clause():
+    calls = []
+
+    class Session:
+        async def send_tool_response(self, *, function_responses):
+            assert function_responses.response["texte"] == "Je retiens ce mot."
+
+        async def receive(self):
+            yield NS(data=None, tool_call=NS(function_calls=[
+                NS(id="q", name="reponse_de_chappie", args={"vision": False})]),
+                server_content=NS(interrupted=False,turn_complete=False,
+                    input_transcription=NS(text="Une question",finished=True),
+                    output_transcription=None))
+            for part,final in [("Je retiens", True), (" ce mot.", None)]:
+                yield NS(data=bytes(240),tool_call=None,server_content=NS(
+                    interrupted=False,turn_complete=final is None,input_transcription=None,
+                    output_transcription=NS(text=part,finished=final)))
+
+    async def decide(text, visual, reformulation=None, *, preview=False):
+        calls.append(preview)
+        return {"reply":"Je retiens ce mot."}
+
+    async def send(data):
+        pytest.fail("Unsealed audio must not play")
+
+    receipt, played = asyncio.run(brain_directed_answer(NS(send_bytes=send), Session(), {}, decide))
+    assert calls == [True, False]
+    assert not played and receipt["audio_reason"] == "provider_partial_output"

@@ -8,7 +8,7 @@ from accelerated_timing import connection_factory
 from accelerated_recipe_environment import build_environment
 from learning.language import init_language_tables, normalize_word
 from learning.sensory import init_sensory_tables
-from learning.shape_memory import describe_mask, describe_surface, recognize_shape, teach_view, _surface_valid
+from learning.shape_memory import SOURCE, validate_mask, describe_mask, describe_surface, recognize_shape, teach_view, _surface_valid
 from world.world_model import init_world_tables
 
 OWNER = "creator"
@@ -29,11 +29,24 @@ def _database(workspace: Path) -> Path:
 from accelerated_teaching_memory import initialize_teaching_memory, learn_once
 
 
+# Keep the single-token vocabulary contract with an explicit compound noun.
+COLOURS = ("rouge|bleu|bleue|vert|verte|jaune|orange|violet|violette|rose|"
+           "blanc|blanche|noir|noire|gris|grise|brun|brune|marron|beige|turquoise")
+_NOUN = r"[^\W\d_]+(?:-[^\W\d_]+)*"
+_COMPOUND = rf"{_NOUN} (?:de|à|en) {_NOUN}"
+
+
+def object_label(label):
+    if isinstance(label, str) and re.fullmatch(_COMPOUND, label.strip(), re.I):
+        label = label.strip().replace(" ", "-")
+    return normalize_word(label)
+
+
 def teach_visual(workspace: Path, label: str, mask: list[str], *, confirmed: bool, surface=None):
     if confirmed is not True:
         raise ValueError("Explicit visual confirmation required.")
-    word = normalize_word(label)
-    describe_mask(mask)
+    word = object_label(label)
+    validate_mask(mask)
     with closing(sqlite3.connect(_database(workspace))) as db:
         db.row_factory = sqlite3.Row
         init_language_tables(db)
@@ -76,7 +89,7 @@ def teach_visual_views(workspace: Path, label: str, frames, width, height, *, co
     """
     if confirmed is not True or not 2 <= len(frames) <= 4:
         raise ValueError("Explicit multi-view confirmation required.")
-    word = normalize_word(label)
+    word = object_label(label)
     views = [perceive(frame,width,height) for frame in frames]
     unique = distinct_views(views)
     if len(unique) < 2:
@@ -120,17 +133,23 @@ def spoken_object_label(transcript):
         return None
     pattern = (
         r"(?:[çc]a(?:(?:,\s*|\s+)(?:c'est|ce sont|[çc]a\s+s'appelle)|\s+s'appelle)|ceci (?:est|s'appelle)|ce sont|c'est)"
-        r"\s+(?:(?:une?|des|les|le|la)\s+)?([^\W\d_]+(?:-[^\W\d_]+)*)"
+        rf"\s+(?:(?:une?|des|les|le|la)\s+)?({_COMPOUND}|{_NOUN})"
         r"(?=[.!]|$)"
     )
     candidates = list(re.finditer(rf"(?:^|[.!]\s*){pattern}", phrase))
     if len(candidates) != 1:
         return None
     label = candidates[0][1]
+    if re.fullmatch(COLOURS,label) and not re.search(
+            r"(?:s'appelle|une?|des|les|le|la)\s+"+re.escape(label)+r"[.!]?$",phrase):
+        # Bare colour predicates describe properties, not visual names.
+        return None
     if label in {"un", "une", "le", "la", "des", "les", "de", "du", "mon", "ma", "mes",
                  "ce", "cette", "peut-être", "probablement", "oui", "bien", "vrai", "faux", "pas", "non", "rien", "personne", "ça", "ceci"} or len(label) > 80:
         return None
-    return normalize_word(label)
+    if any(token in {"un","une","du","le","la","de","à","en","et","des","les","mon","ma","mes","ce","cette"} for token in (label.split()[0],label.split()[-1])):
+        return None
+    return object_label(label)
 
 
 
@@ -142,7 +161,7 @@ def recall_views(workspace, views):
     """Use one read-only snapshot for every region of the same scene."""
     views = list(views)
     for mask, surface in views:
-        describe_mask(mask)
+        validate_mask(mask)
         if surface is not None and not _surface_valid(surface):
             raise ValueError("Invalid visual surface descriptor.")
     with closing(sqlite3.connect(_database(workspace).as_uri() + "?mode=ro", uri=True, factory=connection_factory())) as db:
@@ -152,3 +171,36 @@ def recall_views(workspace, views):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='word_visual_associations'").fetchone():
             return [dict(UNKNOWN) for _ in views]
         return [recognize_shape(db, OWNER, mask, surface=surface) for mask, surface in views]
+
+
+_REFERENCE_LINK = """
+        FROM sensory_observations s
+        JOIN word_visual_associations a ON a.user_id=s.user_id AND a.word=s.content
+        AND a.observation_id=CASE WHEN json_valid(s.metadata_json)
+            THEN json_extract(s.metadata_json,'$.visual_id') END
+        JOIN sensory_observations v ON v.user_id=a.user_id AND v.observation_id=a.observation_id
+        WHERE s.user_id=? AND s.modality='vision' AND s.source=?
+          AND v.source='recipe_supervised_visual_annotation' AND v.modality='vision'
+"""
+
+
+def visual_references(db, query):
+    """Offer individual active views for withdrawal, without returning features."""
+    return [dict(row) for row in db.execute("""
+        SELECT s.observation_id AS id, a.word, s.created_at
+        """ + _REFERENCE_LINK + """
+        ORDER BY s.content=? DESC,s.created_at DESC,s.observation_id DESC LIMIT 100
+    """,(OWNER,SOURCE,query.strip().replace(" ","-").casefold()))]
+
+
+def forget_view(db, reference):
+    """Remove only a matched descriptor and its own recipe annotation."""
+    db.execute("PRAGMA secure_delete=ON")
+    db.execute("BEGIN IMMEDIATE")
+    pair = db.execute("SELECT v.observation_id " + _REFERENCE_LINK + " AND s.observation_id=?",
+                      (OWNER, SOURCE, reference)).fetchone()
+    if not pair:
+        return False
+    db.execute("DELETE FROM sensory_observations WHERE user_id=? AND observation_id IN (?,?)",
+               (OWNER,reference,pair[0]))
+    return True

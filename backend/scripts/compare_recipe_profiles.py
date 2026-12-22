@@ -171,6 +171,22 @@ def exercise(profile, sha):
     evidence(db, owner, "Rotation fictive", "Trait déplacé", source_type="taught")
     for n in range(3):
         record_affective_snapshot(db, owner, {"curiosity": 60 + n, "fear": 10})
+    extended = Path("backend/learning/spatial_order.py").exists()
+    if extended:
+        from learning.sound_events import sound_event
+        from learning.spatial_order import relative_position
+        from learning.volunteer_features import descriptor, resemblance
+        from tests.test_sound_events import transient
+        import numpy as np
+
+        sound_event(db,owner,transient(),16000,label="murovi",evidence="synthetic",approved=True)
+        label = "deliro"
+        record_heard_word(db,owner,label)
+        advance_word(db,owner,label,"imitated")
+        sample=record_observation(db,owner,"vision",label,"supervised_object")
+        associate_word_with_observation(db,owner,label,sample["observation_id"],"Validation synthétique")
+        upsert_world_entity(db,owner,"object:"+label,"object",{"label":label},"confirmed")
+        add_world_relation(db,owner,"object:deliro","object:mopire",relation_type="derrière",source_type="taught")
     db.commit()
     db.close()
     with sqlite3.connect("file:comparison.db?mode=rw", uri=True) as db:
@@ -200,10 +216,27 @@ def exercise(profile, sha):
             and proposal["read_only"]
         )
         assert not suggested_initiative(db, "other")["question"]
+        extra = None
+        if extended:
+            event=sound_event(db,owner,transient(.72,160,seed=95),16000,approved=True)
+            assert event["candidate"]=="murovi" and not event["learned"]
+            assert not sound_event(db,"other",transient(),16000,approved=True)["candidate"]
+            order=relative_position(db,owner,"veloro","deliro","devant")
+            assert order == {"relation":"devant","steps":2,"uncertain":False}
+            # Exercise feature extraction only, without enrolling a person.
+            def sound(frequency,gain):
+                t=np.arange(32000)/16000
+                signal=sum(np.sin(math.tau*frequency*k*t) for k in (1,3,4,10,13,18))
+                return descriptor("voice",(gain*signal).astype("<i2").tobytes())
+            score=resemblance("voice",[sound(125,1800)],sound(125,1100))
+            assert score=="similar"
+            extra={"event_after_restart":event["candidate"],"taught_order":order,
+                   "synthetic_audio_features":score}
     print(
         json.dumps(
             {
                 "profile": profile,
+                "extended": extra,
                 "sha": sha,
                 "word": word,
                 "tone": matches,
@@ -272,6 +305,8 @@ def compare(normal=NORMAL):
     ]:
         assert first[key] == second[key]
     if normal != NORMAL:
+        if first["extended"] is not None:
+            assert first["extended"] == second["extended"]
         assert first["rotated_half_turn"] == second["rotated_half_turn"] == "veloro"
     print(json.dumps(results, ensure_ascii=False, indent=2))
 

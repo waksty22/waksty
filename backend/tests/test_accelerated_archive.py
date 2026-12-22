@@ -80,3 +80,15 @@ def test_export_and_reopen(tmp_path):
         assert "Sylvane" in chat(client, "Quel est mon prénom ?")
         assert observation["attempt"] in client.get("/recipe/validation").text
         assert "Fregona" not in client.get("/recipe/history").text
+
+
+def test_no_volunteer_table_in_snapshot(tmp_path):
+    from accelerated_archive import export_memory
+    from accelerated_brain import database
+
+    workspace=tmp_path/"private"
+    initialize_workspace(workspace)
+    with database(workspace) as db:
+        db.execute("CREATE TABLE volunteers(slot TEXT PRIMARY KEY, envelope BLOB)")
+    with pytest.raises(ValueError):
+        export_memory(workspace,PASSWORD)

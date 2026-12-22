@@ -156,6 +156,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
     early_audio = False
     input_pending = False
     output_pending = False
+    output_sealed = False
     sealed = False
     async for msg in session.receive():
         content = msg.server_content
@@ -174,7 +175,13 @@ async def brain_directed_answer(ws, session, metrics, decide):
                 input_pending = True
             rendered = getattr(content.output_transcription, "finished", None)
             if rendered is not None:
-                output_pending = not rendered
+                output_sealed = rendered is True
+                output_pending = not output_sealed
+            elif output_sealed and getattr(content.output_transcription, "text", ""):
+                # A trailing segment needs its own seal, even if the concatenated
+                # words happen to match what the brain requested.
+                output_sealed = False
+                output_pending = True
             if getattr(content.input_transcription, "text", "") or finished is True:
                 metrics["transcription_ms"] = round((perf_counter() - ended) * 1000, 1)
             heard += getattr(content.input_transcription, "text", "") or ""

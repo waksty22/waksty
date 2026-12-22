@@ -30,6 +30,16 @@ navigator.mediaDevices.getUserMedia = async constraints => {
         c.width = c.height = 240;
         const g = c.getContext('2d');
         function draw() {
+            if (window.volunteer) {
+                const picture = g.createImageData(240,240);
+                const gray = atob(window.volunteer);
+                for (let i=0;i<gray.length;i++) {
+                    picture.data.fill(gray.charCodeAt(i),4*i,4*i+3);
+                    picture.data[4*i+3]=255;
+                }
+                g.putImageData(picture,0,0);
+                return;
+            }
             g.fillStyle='white'; g.fillRect(0,0,240,240);
             g.fillStyle='black';
             if (window.recipeAngle) {
@@ -48,6 +58,16 @@ navigator.mediaDevices.getUserMedia = async constraints => {
             await ctx.resume();
             const wave=ctx.createOscillator();
             wave.connect(out); wave.start(); wave.stop(ctx.currentTime+ms/1000);
+        };
+        window.vowel = async () => {
+            await ctx.resume();
+            for(const frequency of [125,375,500,1250,1625,2250]) {
+                const wave=ctx.createOscillator(), gain=ctx.createGain();
+                gain.gain.value=.09;
+                wave.frequency.value=frequency;
+                wave.connect(gain); gain.connect(out); wave.start();
+                wave.stop(ctx.currentTime+1.8);
+            }
         };
         media=out.stream;
     }
@@ -323,23 +343,66 @@ def exercise(browser, url, token, mobile):
         expect(page.locator("#alias")).to_have_value("")
         page.click("#saved-profiles summary")
         page.fill("#alias","Nivola")
-        for action,result in [("save","chiffré"),("check","Nivola")]:
+        for action,result in [("save","non confirmé"),("save","chiffré"),("check","Nivola")]:
+            # The persistent speaker vault must refuse the pure tone used in
+            # the transient experiment. Then exercise the multi-band sample.
             page.fill("#profile-pass","essai fictif local 483")
             for box in ("supervisor","participant","retention"):
                 page.check("#"+box)
             page.click("#"+action+"-profile")
             expect(page.locator("#identity-status")).to_contain_text("maintenant")
-            page.evaluate("pulse(1800)")
+            page.evaluate("pulse(1800)" if result=="non confirmé" else "vowel()")
             expect(page.locator("#identity-status")).to_contain_text(result)
             expect(page.locator("#profile-pass")).to_have_value("")
             expect(page.locator("#retention")).not_to_be_checked()
         page.once("dialog",lambda dialog:dialog.accept())
         page.click("#delete-profile")
         expect(page.locator("#identity-status")).to_contain_text("révoqué")
+        # Exercise the actual camera, Haar detection, cancellation and three-view POST.
+        from base64 import b64encode
+        from tests.test_accelerated_volunteers import draw
+
+        def pose(offset):
+            page.evaluate("raw => {window.volunteer=raw}", b64encode(draw(offset)).decode())
+            page.wait_for_timeout(350)
+
+        page.select_option("#modality","face")
+        page.click('[data-open="vision"]')
+        page.click("#camera-start")
+        expect(page.locator("video")).to_have_js_property("videoWidth", 240)
+        pose(0)
+        page.fill("#alias","Zilane")
+        for cancel in (True,False):
+            page.fill("#profile-pass","essai fictif local 483")
+            for box in ("supervisor","participant","retention","three-face"):
+                page.check("#"+box)
+            page.click("#save-profile")
+            expect(page.locator("#identity-status")).to_contain_text("Première vue")
+            if cancel:
+                page.uncheck("#participant")
+                expect(page.locator("#profile-pass")).to_have_value("")
+                expect(page.locator("#three-face")).not_to_be_checked()
+                continue
+            pose(2)
+            expect(page.locator("#identity-status")).to_contain_text("Deuxième vue")
+            pose(-2)
+            expect(page.locator("#identity-status")).to_contain_text("Trois vues chiffrées")
+        page.once("dialog",lambda dialog:dialog.accept())
+        page.click("#delete-profile")
+        expect(page.locator("#identity-status")).to_contain_text("révoqué")
+        page.click("#camera-stop")
         page.click('[data-open="memory"]')
         page.once("dialog",lambda dialog:dialog.accept())
         page.get_by_role("button", name="Oublier ce son · tavrin").click()
         expect(page.locator("#knowledge")).to_contain_text("Référence retirée")
+        page.get_by_text("Gérer les vues apprises",exact=False).first.click()
+        buttons = page.get_by_role("button", name="Retirer cette vue · meldori")
+        expect(buttons).to_have_count(3)
+        page.once("dialog",lambda dialog:dialog.accept())
+        buttons.first.click()
+        expect(page.locator("#knowledge details")).not_to_have_attribute("open","")
+        page.locator("#knowledge details summary").click()
+        expect(buttons).to_have_count(2)
         page.click("#private-backup summary")
         for name in ("key","again"):
             page.fill("#backup-"+name,"test archive synthétique 99")

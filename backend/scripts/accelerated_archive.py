@@ -52,7 +52,7 @@ def _check(db):
     if db.execute("PRAGMA foreign_key_check").fetchone():
         raise ValueError("Invalid references")
     if db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view')"
+        "SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view') OR lower(name)='volunteers'"
     ).fetchone():
         raise ValueError("Unexpected schema")
     db.execute("SELECT request_id,first_id,last_id,learned FROM recipe_turns LIMIT 0")

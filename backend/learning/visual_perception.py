@@ -2,7 +2,7 @@
 
 No label inference, provider call, database mutation or retained frame.
 """
-from .shape_memory import describe_mask, describe_surface
+from .shape_memory import validate_mask, describe_surface
 
 class UnusableSilhouette(ValueError):
     def __init__(self, reason: str):
@@ -119,7 +119,7 @@ def _dominant_mask(foreground, width, height, reason):
         raise UnusableSilhouette(reason)
     mask = [bytes(row).decode("ascii") for row in selected.astype(np.uint8)+48]
     try:
-        describe_mask(mask)
+        validate_mask(mask)
     except ValueError:
         raise UnusableSilhouette(reason) from None
     return mask

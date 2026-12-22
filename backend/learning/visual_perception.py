@@ -75,6 +75,16 @@ def separated_views(rgba, width, height):
         binary = gradient.astype(np.uint8)
     count, labels, stats, centers = cv2.connectedComponentsWithStats(binary)
     indices = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] >= max(24, width*height*.02)]
+    # A strong object can hide a second, dimmer object from the fixed matte.
+    # Retry only a single-region scene with a reliable border model.
+    if len(indices) == 1:
+        image = np.frombuffer(rgba, np.uint8).reshape(height, width, 4)
+        gradient = _gradient_background(image[:, :, :3], width, height)
+        if gradient is not None:
+            count, labels, stats, centers = cv2.connectedComponentsWithStats(
+                gradient.astype(np.uint8))
+            indices = [i for i in range(1, count)
+                       if stats[i, cv2.CC_STAT_AREA] >= max(24, width*height*.02)]
     if not 2 <= len(indices) <= 4:
         return []
     views = []

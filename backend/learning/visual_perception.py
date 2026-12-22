@@ -2,7 +2,7 @@
 
 No label inference, provider call, database mutation or retained frame.
 """
-from .shape_memory import describe_mask, describe_surface
+from .shape_memory import validate_mask, describe_surface
 
 class UnusableSilhouette(ValueError):
     def __init__(self, reason: str):
@@ -66,7 +66,7 @@ def separated_views(rgba, width, height):
     try:
         binary = _matte(rgba, width, height)
     except UnusableSilhouette as exc:
-        if exc.reason != "busy_border":
+        if exc.reason not in {"busy_border", "low_contrast"}:
             return []
         image = np.frombuffer(rgba, np.uint8).reshape(height, width, 4)
         gradient = _gradient_background(image[:, :, :3], width, height)
@@ -75,6 +75,16 @@ def separated_views(rgba, width, height):
         binary = gradient.astype(np.uint8)
     count, labels, stats, centers = cv2.connectedComponentsWithStats(binary)
     indices = [i for i in range(1, count) if stats[i, cv2.CC_STAT_AREA] >= max(24, width*height*.02)]
+    # A strong object can hide a second, dimmer object from the fixed matte.
+    # Retry only a single-region scene with a reliable border model.
+    if len(indices) == 1:
+        image = np.frombuffer(rgba, np.uint8).reshape(height, width, 4)
+        gradient = _gradient_background(image[:, :, :3], width, height)
+        if gradient is not None:
+            count, labels, stats, centers = cv2.connectedComponentsWithStats(
+                gradient.astype(np.uint8))
+            indices = [i for i in range(1, count)
+                       if stats[i, cv2.CC_STAT_AREA] >= max(24, width*height*.02)]
     if not 2 <= len(indices) <= 4:
         return []
     views = []
@@ -109,7 +119,7 @@ def _dominant_mask(foreground, width, height, reason):
         raise UnusableSilhouette(reason)
     mask = [bytes(row).decode("ascii") for row in selected.astype(np.uint8)+48]
     try:
-        describe_mask(mask)
+        validate_mask(mask)
     except ValueError:
         raise UnusableSilhouette(reason) from None
     return mask

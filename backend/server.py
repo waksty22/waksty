@@ -6667,6 +6667,18 @@ def api_recognize_view(payload: ObjectView, auth=Depends(require_auth)):
     return _supervised_view(payload, auth)
 
 
+@app.get("/api/perception/object-views/position")
+def api_relative_position(first: str, second: str, direction: str, auth=Depends(require_auth)):
+    from learning.spatial_order import relative_position
+
+    owner = _authenticated_user(auth)
+    try:
+        with db_connection() as db:
+            return relative_position(db, owner, first, second, direction)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Axe ou objets non confirmés.") from exc
+
+
 class ToneSample(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sample_rate: StrictInt

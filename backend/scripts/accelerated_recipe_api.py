@@ -260,6 +260,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
                 raise HTTPException(status_code=429, detail="Local Live turn cap reached")
             spend()
             async def answer():
+                if getattr(live_turn, "brain_directed", False):
+                    return wav_bytes(await live_turn(bytes(raw), workspace))
                 context = await run_in_threadpool(personal_context, workspace)
                 return wav_bytes(await live_turn(bytes(raw), context))
 

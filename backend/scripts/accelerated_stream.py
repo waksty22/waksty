@@ -11,7 +11,7 @@ from time import perf_counter
 from urllib.parse import urlsplit
 
 from accelerated_timing import measure
-from accelerated_brain import context, converse, decide_live, provider_context
+from accelerated_brain import context, converse, decide_live, incomplete_utterance, provider_context
 from accelerated_live_turn import MAX_INPUT, MAX_OUTPUT
 from accelerated_visual_recipe import perceive, silhouette, UnusableSilhouette, spoken_object_label
 from fastapi import WebSocket, WebSocketDisconnect
@@ -220,6 +220,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
             # Input transcripts and tool calls are delivered independently.
             # Only commit the transcript assembled for this response; the
             # earlier tool reply is provisional and never writes a lesson.
+            input_pending = input_pending or incomplete_utterance(heard)
             if heard.strip() and not input_pending:
                 if called:
                     receipt = await decide(heard.strip(), args["vision"], args.get("reformulation"))

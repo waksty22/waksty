@@ -70,3 +70,106 @@ def test_camera_replay_preserves_only_first_association(tmp_path):
     with database(ws) as db:
         assert db.execute("SELECT COUNT(*) FROM recipe_turns").fetchone()[0] == 2
         assert db.execute("SELECT COUNT(*) FROM object_properties").fetchone()[0] == 1
+
+
+def test_campaign_with_two_category_members_and_a_third_object(tmp_path):
+    ws = tmp_path / "guide"
+    initialize_workspace(ws)
+
+    def send(text):
+        return converse(ws, str(uuid4()), text, immediate=True)
+
+    for name, colour in zip(("solane", "velune", "navire"),
+                            ((190, 39, 20), (13, 30, 190), (30, 191, 44))):
+        assert decide_live(ws, str(uuid4()), f"Cet objet s’appelle {name}.", True,
+                           shoe(colour), True, written_visual=True)["visual_learned"]
+    for fact in ("Le solane est rouge.", "Le velune est bleu.", "Le solane est un lorive.",
+                 "Le velune est un lorive.", "Le solane est à gauche du velune.",
+                 "Le velune est à gauche du navire."):
+        assert send(fact)["personal_learning"], fact
+    comparison = send("Compare le solane et le velune.")["reply"]
+    assert all(value in comparison for value in ("rouge", "bleu", "lorive"))
+    assert "déduis" in send("Est-ce que le solane est à gauche du navire ?")["reply"]
+    assert "droite" in send("Où est le velune ?")["reply"]
+    assert not send("Le solane est un zerile.")["personal_learning"]
+    answer = send("Quels objets sont dans la catégorie lorive ?")["reply"]
+    assert "solane" in answer and "velune" in answer and "navire" not in answer
+
+
+def test_provider_cannot_swap_an_explicit_recall_target(tmp_path):
+    ws = tmp_path / "offline"
+    initialize_workspace(ws)
+    for word, fact in [("monuvi", "un fil souple"), ("piravi", "un objet fragile")]:
+        assert converse(ws, word, f"{word} désigne {fact}.", immediate=True)["personal_learning"]
+    wrong = "Que signifie piravi ?"
+    for index, phrase in enumerate(["Que signifie monuvi ?", "Que veut dire monuvi ?", "C’est quoi monuvi ?"]):
+        answer = decide_live(ws, str(index), phrase, False, None, False, reformulation=wrong)
+        assert not answer["personal_learning"]
+        assert "souple" in answer["reply"] and "fragile" not in answer["reply"]
+    unknown = decide_live(ws, "unknown", "Que signifie tovito ?", False, None, False, reformulation=wrong)
+    assert "fragile" not in unknown["reply"] and "tovito" in unknown["reply"]
+
+
+@pytest.mark.parametrize("output", ["faithful","invention","early","late","partial"])
+def test_single_voice_turn_also_requires_the_brain(tmp_path, monkeypatch, output):
+    from types import SimpleNamespace as Record
+    from contextlib import asynccontextmanager
+    import accelerated_stream
+    from accelerated_recipe_api import create_recipe_app
+    from accelerated_recipe_environment import build_environment
+    from accelerated_live_turn import make_gemini_live_turn
+    from fastapi.testclient import TestClient
+
+    ws = tmp_path / "solo"
+    initialize_workspace(ws)
+    env = build_environment(ws, {})
+    env["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"
+    converse(ws, "lesson", "Orivane signifie une étoile argentée.", immediate=True)
+    inputs, approved = [], []
+    question = "Que signifie orivane ?"
+
+    class Session:
+        async def send_realtime_input(self, **kw):
+            inputs.extend(kw)
+        async def send_tool_response(self, *, function_responses):
+            approved.append(function_responses.response["texte"])
+        async def receive(self):
+            call = Record(id="a", name="reponse_de_chappie", args={"vision":False})
+            yield Record(server_content=Record(
+                input_transcription=Record(text=question, finished=True), output_transcription=None,
+                interrupted=False, turn_complete=False), tool_call=Record(function_calls=[call]),
+                data=b"aa" if output=="early" else None)
+            assert "argentée" in approved[0]
+            yield Record(server_content=Record(
+                input_transcription=Record(text=" la", finished=False) if output=="late" else None,
+                output_transcription=Record(text="réponse différente" if output=="invention" else approved[0],
+                                            finished=output!="partial"),
+                interrupted=False, turn_complete=True), tool_call=None, data=bytes(2400))
+
+    @asynccontextmanager
+    async def connect(context):
+        assert not context
+        yield Session()
+
+    monkeypatch.setattr(accelerated_stream,"connect_gemini",lambda *args: connect)
+    app = create_recipe_app(env, None, live_turn=make_gemini_live_turn("offline", "synthetic"))
+    headers = {"Authorization":"Bearer "+env["CHAPPIE_API_TOKEN"],
+               "Content-Type":"application/octet-stream", "X-Recipe-Live":"confirmed"}
+    with TestClient(app) as client:
+        response = client.post("/recipe/live/turn", headers=headers, content=bytes(18000))
+        assert response.status_code == (200 if output=="faithful" else 502)
+        assert response.content.startswith(b"RIFF") == (output=="faithful")
+        assert inputs == ["activity_start", "audio", "audio", "activity_end"]
+    with database(ws) as db:
+        assert db.execute("SELECT COUNT(*) FROM recipe_turns").fetchone()[0] == 1
+
+
+def test_explicit_audio_intent_does_not_authorize_truncated_lessons(tmp_path):
+    ws = tmp_path / "clipped"
+    initialize_workspace(ws)
+    for utterance in ("Retiens que mon projet est la…", "Je suis ton ami...",
+                      "Le dovan sert à", "Talire signifie une"):
+        answer = decide_live(ws, str(uuid4()), utterance, False, None, False, teaching=True)
+        assert not answer["personal_learning"] and not answer["saved"]
+    with database(ws) as db:
+        assert not db.execute("SELECT 1 FROM recipe_turns").fetchone()

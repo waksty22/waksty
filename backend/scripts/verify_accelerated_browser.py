@@ -155,6 +155,10 @@ def exercise(browser, url, token, mobile):
         page.click("#validation summary")
         expect(page.locator("#check")).to_be_visible()
         expect(page.locator("#scenario option")).to_have_count(23)
+        for number in range(1, 23):
+            page.select_option("#scenario", str(number))
+            expect(page.locator("#protocol")).to_contain_text("À relever")
+            expect(page.locator("#outcome")).to_have_value("")
         page.select_option("#scenario", "17")
         expect(page.locator("#check")).to_have_value("G1")
         page.click("#pass")

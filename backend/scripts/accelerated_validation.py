@@ -9,7 +9,7 @@ from fastapi import Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from accelerated_brain import database
-from accelerated_protocols import PROTOCOLS, CAMPAIGN, PAIR
+from accelerated_protocols import PROTOCOLS, CAMPAIGN, PAIR, TRIALS
 
 REGISTRY = Path(__file__).resolve().parents[1] / "docs" / "chappie_objectifs.json"
 IN_APP = set("A1 A2 B1 B3 B4 C2 C3 C5 C6 D1 D2 D3 D6 D7 E1 E2 E3 E5 F2 G1 H2 I1 I2".split())
@@ -72,7 +72,9 @@ def checklist(live, identity):
         result.append(dict(
             id=key, title=item["description"], expected=item["acceptance"],
             comparison=PAIR[key[0]], scenarios=[
-                dict(number=n, exercise=step, expected=result)
+                dict(number=n, exercise=step, expected=result, device=TRIALS[n][0],
+                     setup=TRIALS[n][1], instructions=TRIALS[n][2], failure=TRIALS[n][3],
+                     evidence=TRIALS[n][4], minutes=TRIALS[n][5])
                 for n, (target, step, result) in enumerate(CAMPAIGN, 1) if target == key
             ],
             module=module, exercise=exercise, diagnostic=diagnostic, conditions=conditions,

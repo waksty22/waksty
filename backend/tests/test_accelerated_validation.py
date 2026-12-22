@@ -144,3 +144,16 @@ def test_only_structured_timings_follow_a_turn(tmp_path):
         assert client.post(URL,json=data).status_code==200
         assert client.post(URL,json={**data,"timings":None}).status_code==409
         assert client.get(URL).json()["attempts"][0]["timings"] == data["timings"]
+
+
+def test_each_guided_trial_has_actions_limits_and_no_default_verdict(tmp_path):
+    with opened(tmp_path/"ready") as client:
+        report = client.get(URL).json()
+        assert report["attempts"] == []
+        steps = [s for item in report["objectives"] for s in item["scenarios"]]
+        assert sorted(s["number"] for s in steps) == list(range(1,23))
+        for step in steps:
+            assert all(step[key].strip() for key in ("exercise", "setup", "device",
+                       "expected", "instructions", "failure", "evidence"))
+            assert 0 < step["minutes"] <= 30
+            assert "outcome" not in step

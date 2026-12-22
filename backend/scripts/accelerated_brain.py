@@ -920,9 +920,53 @@ def _personal_meaning(db, message):
     return associations.recall_meaning(db, m[1].strip()) if m else None
 
 
+def _recall_query(message, reformulation):
+    """The provider may clarify a vague question, never replace an explicit target."""
+    if not isinstance(reformulation, str) or not 0 < len(reformulation.strip()) <= 4000:
+        return message
+    original = _identity_text(message)
+    if (_reverse_question(message) or re.search(
+            r"\b(?:désigne|signifie|veut dire|définition|souviens|rappelle|enseigné|appris)\b"
+            r"|^(?:c'est quoi|qu'est-ce que|que sais-tu|parle-moi)", original)):
+        return message
+    candidate = reformulation.strip()
+    if not re.match(r"^(?:que |qui |quel|comment |où |pourquoi |qu'est-ce |c'est quoi )",
+                    _identity_text(candidate)):
+        return message
+    return candidate
+
+
+def read_only_reply(workspace, heard, visual, reformulation=None):
+    """Single spoken question. No drafts, grants, uploads or durable evidence."""
+    if visual:
+        return {"reply": "Je n’ai pas d’image pour ce tour vocal."}
+    with database(workspace) as db:
+        db.execute("BEGIN")
+        try:
+            grounded = _grounded_reply(db, None, heard, can_teach=False)
+            if grounded:
+                return {"reply": grounded[0]}
+            if _lesson_offer(heard) or _name_claim(heard) or associations.interpret(heard):
+                return {"reply": "Ce mode ne mémorise rien. Utilise le chat ou la conversation continue."}
+            query = _recall_query(heard, reformulation)
+            reply = _personal_meaning(db, query) or _local_reply(query, _context(db, query))
+            return {"reply": reply}
+        finally:
+            # Even episodic access counters must not change in this mode.
+            db.rollback()
+
+
+def incomplete_utterance(text):
+    """Turn completion alone does not complete an interrupted French lesson."""
+    return bool(re.search(r"(?:…|\.{2,}|[,;:]|\b(?:un|une|les|le|la|des|du|de|au|aux|avec|et|ou|que|à|pour|en|sur|dans|désigne|signifie)[.!]?)\s*$", text, re.I))
+
+
 def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None, live_preview=False, perception=None, immediate=False, perspectives=None):
     """Decide from Chappie's own memory; the provider never supplies a reply or a label."""
     message = message.strip()
+    if not written_visual and incomplete_utterance(message):
+        return {"reply": "La fin de ta phrase me manque. Peux-tu la terminer ?",
+                "personal_learning": False, "visual_learned": False, "saved": False}
     label_source = re.sub(r"^ce que tu vois[\s,:]+", "", message, flags=re.IGNORECASE)
     label = (spoken_object_label(message) or spoken_object_label(label_source)) if camera_active else None
     # Keep pure recognition questions on the visual pathway. A property
@@ -1030,7 +1074,7 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
         reply = None
     query = None
     if reply is None:
-        query = reformulation.strip() if isinstance(reformulation, str) and 0 < len(reformulation.strip()) <= 4000 else message
+        query = _recall_query(message, reformulation)
     vision = None
     if camera_active and (label or visual_question):
         vision = {"status": "multiple" if views else frame_status, "reason": frame_reason,

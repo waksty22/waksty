@@ -1112,7 +1112,14 @@ field("voice").addEventListener("toggle",()=>{
     paragraph(box,item.conditions);
     const probe = item.scenarios.find(s => s.number === Number(scenario.value));
     paragraph(box,probe ? probe.exercise : item.exercise);
-    if (probe) paragraph(box,"Attendu pour cet essai — " + probe.expected);
+    if (probe) {
+      paragraph(box, probe.device + " · environ " + probe.minutes + " min");
+      paragraph(box, probe.setup);
+      paragraph(box, probe.instructions);
+      paragraph(box, "Réussite attendue — " + probe.expected);
+      paragraph(box, "Échec — " + probe.failure);
+      paragraph(box, "À relever — " + probe.evidence);
+    }
     paragraph(box,item.comparison);
     paragraph(box,item.scope === "externe" ? "Version normale à préciser ci-dessous." : "Recette · " + (report.version || "Version inconnue"));
 

@@ -157,3 +157,31 @@ def test_perception_http_rejects_missing_or_invalid_token(monkeypatch, method, r
     monkeypatch.setattr(server, "CHAPPIE_API_TOKEN", "")
     response = client.request(method, route, **({"json": body} if body is not None else {}))
     assert response.status_code == 503, response.text
+
+
+def test_multiview_and_sound_are_isolated_by_owner(tmp_path, monkeypatch):
+    import server
+
+    monkeypatch.setattr(server, "DB_PATH", tmp_path / "isolated.sqlite")
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setattr(server, "CHAPPIE_OWNER_ID", "creator")
+    with server.db_connection() as db:
+        for init in (init_language_tables, init_sensory_tables, init_world_tables):
+            init(db)
+        teach_object(db, "novika")
+        db.commit()
+    sample = dict(width=64, height=64, rgba_base64=base64.b64encode(image()).decode(),
+                  supervisor_approved=True)
+    server.api_teach_view(server.ObjectViewLesson(**sample, word="novika", evidence="synthetic"), auth="creator")
+    audio = dict(sample_rate=16000, pcm16_base64=base64.b64encode(transient()).decode(),
+                 supervisor_approved=True)
+    server.api_teach_sound(server.SoundEventLesson(**audio, label="monevi", evidence="synthetic"), auth="creator")
+    view = server.ObjectView(**sample)
+    sound = server.SoundEventSample(**audio)
+    assert server.api_recognize_view(view, auth="creator")["candidate"] == "novika"
+    assert server.api_recognize_sound(sound, auth="creator")["candidate"] == "monevi"
+    with server.db_connection() as db:
+        mask, surface = perceive(image(), 64, 64)
+        assert recognize_shape(db, "other", mask, surface=surface)["candidate"] is None
+        from learning.sound_events import sound_event
+        assert sound_event(db, "other", transient(), 16000, approved=True)["candidate"] is None

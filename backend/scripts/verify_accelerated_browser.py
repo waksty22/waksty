@@ -30,6 +30,16 @@ navigator.mediaDevices.getUserMedia = async constraints => {
         c.width = c.height = 240;
         const g = c.getContext('2d');
         function draw() {
+            if (window.volunteer) {
+                const picture = g.createImageData(240,240);
+                const gray = atob(window.volunteer);
+                for (let i=0;i<gray.length;i++) {
+                    picture.data.fill(gray.charCodeAt(i),4*i,4*i+3);
+                    picture.data[4*i+3]=255;
+                }
+                g.putImageData(picture,0,0);
+                return;
+            }
             g.fillStyle='white'; g.fillRect(0,0,240,240);
             g.fillStyle='black';
             if (window.recipeAngle) {
@@ -48,6 +58,16 @@ navigator.mediaDevices.getUserMedia = async constraints => {
             await ctx.resume();
             const wave=ctx.createOscillator();
             wave.connect(out); wave.start(); wave.stop(ctx.currentTime+ms/1000);
+        };
+        window.vowel = async () => {
+            await ctx.resume();
+            for(const frequency of [125,375,500,1250,1625,2250]) {
+                const wave=ctx.createOscillator(), gain=ctx.createGain();
+                gain.gain.value=.09;
+                wave.frequency.value=frequency;
+                wave.connect(gain); gain.connect(out); wave.start();
+                wave.stop(ctx.currentTime+1.8);
+            }
         };
         media=out.stream;
     }
@@ -135,6 +155,10 @@ def exercise(browser, url, token, mobile):
         page.click("#validation summary")
         expect(page.locator("#check")).to_be_visible()
         expect(page.locator("#scenario option")).to_have_count(23)
+        for number in range(1, 23):
+            page.select_option("#scenario", str(number))
+            expect(page.locator("#protocol")).to_contain_text("À relever")
+            expect(page.locator("#outcome")).to_have_value("")
         page.select_option("#scenario", "17")
         expect(page.locator("#check")).to_have_value("G1")
         page.click("#pass")
@@ -217,6 +241,8 @@ def exercise(browser, url, token, mobile):
         say_by_text("Que vois-tu ?", "zibou")
         assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
         say_by_text("Ça, ce sont des zibou.", "s’appelle zibou")
+        assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
+        say_by_text("Cet objet sert à tracer.", "tracer")
         assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
         page.evaluate('window.recipeTriangle = true')
         page.wait_for_function("""() => {
@@ -323,23 +349,101 @@ def exercise(browser, url, token, mobile):
         expect(page.locator("#alias")).to_have_value("")
         page.click("#saved-profiles summary")
         page.fill("#alias","Nivola")
-        for action,result in [("save","chiffré"),("check","Nivola")]:
+        for action,result in [("save","non confirmé"),("save","chiffré"),("check","Nivola")]:
+            # The persistent speaker vault must refuse the pure tone used in
+            # the transient experiment. Then exercise the multi-band sample.
             page.fill("#profile-pass","essai fictif local 483")
             for box in ("supervisor","participant","retention"):
                 page.check("#"+box)
             page.click("#"+action+"-profile")
             expect(page.locator("#identity-status")).to_contain_text("maintenant")
-            page.evaluate("pulse(1800)")
+            page.evaluate("pulse(1800)" if result=="non confirmé" else "vowel()")
             expect(page.locator("#identity-status")).to_contain_text(result)
             expect(page.locator("#profile-pass")).to_have_value("")
             expect(page.locator("#retention")).not_to_be_checked()
         page.once("dialog",lambda dialog:dialog.accept())
         page.click("#delete-profile")
         expect(page.locator("#identity-status")).to_contain_text("révoqué")
+        # Exercise the actual camera, Haar detection, cancellation and three-view POST.
+        from base64 import b64decode, b64encode
+        from tests.test_accelerated_volunteers import draw
+
+        # React to the actual prompt in the page, independently of Playwright
+        # polling delays. Neither the camera nor the capture path is mocked out.
+        poses = [b64encode(draw(offset)).decode() for offset in (0, 2, -2)]
+        uploads = []
+        page.on("request", lambda r: uploads.append(r.post_data_json)
+                if "/volunteers/face/" in r.url and r.url.endswith("/enroll") else None)
+        page.evaluate("""poses => {
+            window.volunteer = poses[0];
+            window.prompts = [];
+            const status = document.getElementById("identity-status");
+            window.turnHead = new MutationObserver(() => {
+                if (!window.moves) return;
+                const text = status.textContent;
+                const next = text.startsWith("Première vue") ? 1 :
+                             text.startsWith("Deuxième vue") ? 2 : 0;
+                if (next) {
+                    window.prompts.push(next);
+                    window.volunteer = poses[next];
+                }
+            });
+            turnHead.observe(status, {childList:true});
+        }""", poses)
+
+        page.select_option("#modality","face")
+        page.click('[data-open="vision"]')
+        page.click("#camera-start")
+        expect(page.locator("video")).to_have_js_property("videoWidth", 240)
+        page.wait_for_function("""() => {
+            const c = document.createElement('canvas'); c.width=c.height=240;
+            const g = c.getContext('2d'); g.drawImage(document.querySelector('video'),0,0);
+            const bytes = g.getImageData(0,0,240,240).data;
+            const expected = atob(window.volunteer);
+            return Array.from(expected).every((v,i)=>Math.abs(bytes[i*4]-v.charCodeAt(0))<=3);
+        }""")
+        page.fill("#alias","Zilane")
+        for trial in ("cancel", "still", "moving"):
+            page.evaluate("moves => {window.moves = moves}", trial == "moving")
+            page.fill("#profile-pass","essai fictif local 483")
+            for box in ("supervisor","participant","retention","three-face"):
+                page.check("#"+box)
+            page.click("#save-profile")
+            expect(page.locator("#identity-status")).to_contain_text("Première vue")
+            if trial == "cancel":
+                page.uncheck("#participant")
+                expect(page.locator("#identity-status")).to_contain_text("Capture annulée")
+                expect(page.locator("#profile-pass")).to_have_value("")
+                expect(page.locator("#three-face")).not_to_be_checked()
+                continue
+            if trial == "still":
+                expect(page.locator("#identity-status")).to_contain_text("Deux vues identiques")
+                expect(page.locator("#profile-pass")).to_have_value("")
+                expect(page.locator("#participant")).not_to_be_checked()
+                assert not uploads
+                continue
+            expect(page.locator("#identity-status")).to_contain_text("Trois vues chiffrées", timeout=8000)
+        assert page.evaluate("turnHead.disconnect(); window.prompts") == [1, 2]
+        assert len(uploads) == 1
+        for expected, received in zip(poses, [uploads[0]["sample"], *uploads[0]["extra"]], strict=True):
+            assert all(abs(a - b) <= 3 for a, b in zip(b64decode(expected), b64decode(received), strict=True))
+        uploads.clear()
+        page.once("dialog",lambda dialog:dialog.accept())
+        page.click("#delete-profile")
+        expect(page.locator("#identity-status")).to_contain_text("révoqué")
+        page.click("#camera-stop")
         page.click('[data-open="memory"]')
         page.once("dialog",lambda dialog:dialog.accept())
         page.get_by_role("button", name="Oublier ce son · tavrin").click()
         expect(page.locator("#knowledge")).to_contain_text("Référence retirée")
+        page.get_by_text("Gérer les vues apprises",exact=False).first.click()
+        buttons = page.get_by_role("button", name="Retirer cette vue · meldori")
+        expect(buttons).to_have_count(3)
+        page.once("dialog",lambda dialog:dialog.accept())
+        buttons.first.click()
+        expect(page.locator("#knowledge details")).not_to_have_attribute("open","")
+        page.locator("#knowledge details summary").click()
+        expect(buttons).to_have_count(2)
         page.click("#private-backup summary")
         for name in ("key","again"):
             page.fill("#backup-"+name,"test archive synthétique 99")

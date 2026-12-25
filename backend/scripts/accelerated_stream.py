@@ -11,7 +11,7 @@ from time import perf_counter
 from urllib.parse import urlsplit
 
 from accelerated_timing import measure
-from accelerated_brain import context, converse, decide_live, provider_context
+from accelerated_brain import context, converse, decide_live, incomplete_utterance, provider_context
 from accelerated_live_turn import MAX_INPUT, MAX_OUTPUT
 from accelerated_visual_recipe import perceive, silhouette, UnusableSilhouette, spoken_object_label
 from fastapi import WebSocket, WebSocketDisconnect
@@ -156,6 +156,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
     early_audio = False
     input_pending = False
     output_pending = False
+    output_sealed = False
     sealed = False
     async for msg in session.receive():
         content = msg.server_content
@@ -174,7 +175,13 @@ async def brain_directed_answer(ws, session, metrics, decide):
                 input_pending = True
             rendered = getattr(content.output_transcription, "finished", None)
             if rendered is not None:
-                output_pending = not rendered
+                output_sealed = rendered is True
+                output_pending = not output_sealed
+            elif output_sealed and getattr(content.output_transcription, "text", ""):
+                # A trailing segment needs its own seal, even if the concatenated
+                # words happen to match what the brain requested.
+                output_sealed = False
+                output_pending = True
             if getattr(content.input_transcription, "text", "") or finished is True:
                 metrics["transcription_ms"] = round((perf_counter() - ended) * 1000, 1)
             heard += getattr(content.input_transcription, "text", "") or ""
@@ -213,6 +220,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
             # Input transcripts and tool calls are delivered independently.
             # Only commit the transcript assembled for this response; the
             # earlier tool reply is provisional and never writes a lesson.
+            input_pending = input_pending or incomplete_utterance(heard)
             if heard.strip() and not input_pending:
                 if called:
                     receipt = await decide(heard.strip(), args["vision"], args.get("reformulation"))

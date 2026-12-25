@@ -10,7 +10,7 @@ from contextlib import closing, contextmanager
 from time import monotonic
 
 from accelerated_archive import seal, unseal
-from accelerated_identity import descriptor, resemblance
+from learning.volunteer_features import descriptor, resemblance
 from fastapi import Header, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
@@ -70,46 +70,60 @@ def apply(workspace, slot, version, action, data):
             or not alias.isprintable()
         ):
             raise ValueError("Alias required")
-        profile = {"alias": alias.strip(), "views": []}
+        profile = {"alias": alias.strip(), "views": [], "version": 2}
     elif not envelope:
         return {"result": "unknown"}
     else:
         profile = json.loads(unseal(envelope, phrase, purpose))
-    raw = bytearray(base64.b64decode(data["sample"], validate=True))
-    try:
-        sample = descriptor(mode, raw)
-    finally:
-        raw[:] = bytes(len(raw))
-    try:
-        views = profile["views"]
-        if action != "enroll":
-            result = resemblance(mode, views, sample)
-            if action == "append" and (
-                result != "similar" or len(views) >= 3 or sample.tolist() in views
-            ):
-                raise HTTPException(409)
-        if action != "verify":
-            views.append(sample.tolist())
-            envelope = seal(json.dumps(profile).encode(), phrase, purpose)
-            result = "enrolled" if action == "enroll" else "added"
-        # Compare-and-swap after extraction and encryption. A revoked or replaced
-        # slot cannot return its name, nor be repopulated by a slow upload.
-        with ledger(workspace) as db:
-            if db.execute(
-                "SELECT revision FROM volunteers WHERE slot=?", (slot,)
-            ).fetchone() != (version,):
-                raise HTTPException(409)
+    captures = [data["sample"]]
+    if "extra" in data:
+        if (
+            mode != "face"
+            or action != "enroll"
+            or not isinstance(data["extra"], list)
+            or len(data["extra"]) != 2
+            or not all(isinstance(item, str) for item in data["extra"])
+        ):
+            raise ValueError("Three face frames required")
+        captures.extend(data["extra"])
+    views = profile["views"]
+    for encoded in captures:
+        raw = bytearray(base64.b64decode(encoded, validate=True))
+        try:
+            sample = descriptor(mode, raw, version=profile.get("version", 1))
+        finally:
+            raw[:] = bytes(len(raw))
+        try:
+            if views:
+                result = resemblance(mode, views, sample)
+                if action != "verify" and (
+                    result != "similar" or len(views) >= 3 or sample.tolist() in views
+                ):
+                    raise HTTPException(409)
             if action != "verify":
-                db.execute(
-                    "UPDATE volunteers SET envelope=?,revision=revision+1 WHERE slot=?",
-                    (envelope, slot),
-                )
-        return {
-            "result": result,
-            "alias": profile["alias"] if result == "similar" else None,
-        }
-    finally:
-        sample.fill(0)
+                views.append(sample.tolist())
+        finally:
+            sample.fill(0)
+    # No partial enrollment, even when the last frame is unusable.
+    if action != "verify":
+        envelope = seal(json.dumps(profile).encode(), phrase, purpose)
+        result = "enrolled" if action == "enroll" else "added"
+    # Compare-and-swap after extraction and encryption. A revoked or replaced
+    # slot cannot return its name, nor be repopulated by a slow upload.
+    with ledger(workspace) as db:
+        if db.execute(
+            "SELECT revision FROM volunteers WHERE slot=?", (slot,)
+        ).fetchone() != (version,):
+            raise HTTPException(409)
+        if action != "verify":
+            db.execute(
+                "UPDATE volunteers SET envelope=?,revision=revision+1 WHERE slot=?",
+                (envelope, slot),
+            )
+    return {
+        "result": result,
+        "alias": profile["alias"] if result == "similar" else None,
+    }
 
 
 def register_vault(app, authorize, workspace):
@@ -155,8 +169,13 @@ def register_vault(app, authorize, workspace):
             ):
                 raise HTTPException(409)
             del tickets[slot]
+            batch = (
+                mode == "face"
+                and action == "enroll"
+                and request.headers.get("x-three-views") == "yes"
+            )
             async for chunk in request.stream():
-                if len(body) + len(chunk) > 134000:
+                if len(body) + len(chunk) > (234000 if batch else 134000):
                     raise HTTPException(413)
                 body.extend(chunk)
             if guard.locked():
@@ -167,6 +186,8 @@ def register_vault(app, authorize, workspace):
                     "phrase"
                 ) == authorization.removeprefix("Bearer "):
                     raise ValueError("Separate passphrase required")
+                if batch != ("extra" in data):
+                    raise HTTPException(403)
                 return await run_in_threadpool(
                     apply, workspace, slot, pending[1], action, data
                 )

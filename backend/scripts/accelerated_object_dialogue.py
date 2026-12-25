@@ -1,16 +1,20 @@
 """French adapter over the shared supervised object and world stores."""
 import re
 
+from accelerated_visual_recipe import COLOURS, _COMPOUND, object_label
+
 from learning.object_learning import (
     _require_known_object, compare_known_objects, correct_object_property, teach_object_property,
 )
+from learning.spatial_order import INVERSE as _DIRECTIONS, relative_position
 from world.world_model import add_world_relation, get_entity_relations
 
 OWNER = "creator"
 _WORD = r"[^\W\d_]+(?:-[^\W\d_]+)*"
 _OBJECT = rf"(?:(?:le|la|les|mon|ma|ce|cette) |l')?({_WORD})"
-_DIRECTIONS = {"à gauche de": "à droite de", "à droite de": "à gauche de",
-               "devant": "derrière", "derrière": "devant"}
+CURRENT_OBJECT = r"(?:cet objet|ce dernier|cette dernière|ceci|cela)"
+PREVIOUS_OBJECT = r"(?:le précédent|la précédente|l'objet précédent)"
+REFERENCE = re.compile(rf"\b(?:{PREVIOUS_OBJECT}|{CURRENT_OBJECT})\b", re.I)
 _KEYS = "couleur|texture|taille|forme|fonction|usage|matière|catégorie"
 _VALUE = rf"{_WORD}(?: {_WORD}){{0,6}}"
 
@@ -44,29 +48,86 @@ def _locations(db, word):
             yield (direction if direct else _DIRECTIONS[direction]), other[7:]
 
 
+def _normalize_objects(db, text):
+    # Resolve only attested compounds. "couleur de ..." is normally grammar.
+    if len(text) <= 500:
+        for label in re.findall(rf"(?=\b({_COMPOUND})\b)", text):
+            if len(label)<=80 and _known(db, object_label(label)):
+                text = re.sub(rf"\b{re.escape(label)}\b", object_label(label), text)
+    return re.sub(r"\bdu (?=" + _WORD + r"(?: est |$))", "de le ", text) if " sert à " not in text else text
+
+
+_SPATIAL = rf"{_OBJECT} (?:est|se trouve) ({'|'.join(_DIRECTIONS)}) {_OBJECT}"
+
+
+def _side_reference(db, side):
+    # A previous explicit, committed placement is evidence. A guessed label isn't.
+    last = db.execute("""
+        SELECT c.content FROM recipe_turns t JOIN conversations c ON c.id=t.first_id
+        WHERE t.last_id=(SELECT MAX(last_id) FROM recipe_turns) AND t.learned=1 AND c.user_id=?
+        AND (julianday('now')-julianday(c.created_at))*86400 BETWEEN -1 AND 120
+    """,(OWNER,)).fetchone()
+    if not last:
+        return None
+    text=" ".join(last[0].casefold().replace("’","'").split()).rstrip(" .!")
+    pair=re.fullmatch(_SPATIAL,_normalize_objects(db,text))
+    if not pair or pair[2] not in ("à gauche de","à droite de") or not _known(db,pair[1],pair[3]):
+        return None
+    resolved=relative_position(db,OWNER,pair[1],pair[3],pair[2])
+    if resolved["relation"]==pair[2]:
+        return pair[1] if side in pair[2] else pair[3]
+
+
 def object_turn(db, message, *, can_teach, referent=None):
     """Only take lessons from the user's literal words about grounded objects."""
     text = " ".join(message.casefold().replace("’", "'").split()).rstrip(" .!?")
-    text = re.sub(r"\bdu (?=" + _WORD + r"(?: est |$))", "de le ", text) if " sert à " not in text else text
+    text = _normalize_objects(db,text)
+    side = re.search(r"\b(?:celui|celle) de (gauche|droite)\b",text)
+    if side:
+        item=_side_reference(db,side[1])
+        if not item:
+            return "De quels objets parles-tu ? Précise leurs positions ou utilise leurs noms.",False
+        text=text[:side.start()]+item+text[side.end():]
     unknown = "Je ne reconnais pas encore cet objet. Montre-le-moi en me donnant son nom."
-    if re.search(r"\b(?:cet objet|ce dernier|cette dernière)\b", text):
+    if REFERENCE.search(text):
         if not referent:
             return "De quel objet parles-tu ? Donne-moi son nom pour éviter une confusion.", False
-        text = re.sub(r"\b(?:cet objet|ce dernier|cette dernière)\b", referent, text, count=1)
-    lookup = re.fullmatch(rf"(?:à quoi sert|quel est l'usage de) {_OBJECT}", text)
+        text = REFERENCE.sub(referent, text, count=1)
+    describe = re.fullmatch(rf"(?:que sais-tu (?:de|sur)|parle-moi de|décris(?:-moi)?|que connais-tu de) {_OBJECT}",text)
+    if describe:
+        word=describe[1]
+        if not _known(db,word):
+            return None
+        facts=db.execute("""
+            SELECT property_key, MIN(property_value) FROM object_properties
+            WHERE user_id=? AND object_id=? AND source_type IN ('taught','confirmed')
+            GROUP BY property_key HAVING COUNT(DISTINCT property_value)=1
+            ORDER BY property_key LIMIT 8""",(OWNER,"object:"+word)).fetchall()
+        if facts:
+            return f"Tu m’as montré « {word} ». " + ". ".join(
+                f"{key.capitalize()} — {value}" for key,value in facts) + ".",False
+        return f"Tu m’as montré « {word} ». Quelle est sa particularité ?",False
+    lookup = re.fullmatch(rf"(?:à quoi sert|à quoi sert-il|quelle est la fonction de) {_OBJECT}", text)
+    if not lookup:
+        lookup = re.fullmatch(rf"{_OBJECT} sert à quoi", text)
     key = "fonction"
+    if not lookup:
+        lookup = re.fullmatch(rf"quel est l'usage de {_OBJECT}", text)
+        key = "usage"
     if not lookup:
         lookup = re.fullmatch(rf"quelle est la ({_KEYS}) de {_OBJECT}", text)
         if lookup:
             key = lookup[1].replace("è", "e").replace("é", "e")
     if not lookup:
-        lookup = re.fullmatch(rf"de quelle couleur est {_OBJECT}", text)
+        lookup = re.fullmatch(rf"(?:de quelle couleur est {_OBJECT})", text) or re.fullmatch(rf"{_OBJECT} est de quelle couleur", text)
         key = "couleur"
     if lookup:
         word = lookup.groups()[-1]
         if not _known(db, word):
             return unknown, False
         values = _properties(db, word, key)
+        if not values and key in ("usage", "fonction"):
+            values = _properties(db, word, "fonction" if key == "usage" else "usage")
         if len(values) != 1:
             return f"Je ne suis pas sûr de sa {key}. Peux-tu préciser ?", False
         return f"Tu m’as appris ceci pour « {word} » ({key}) — {values[0]}.", False
@@ -112,6 +173,17 @@ def object_turn(db, message, *, can_teach, referent=None):
         if not places:
             return "Je ne connais pas sa position.", False
         return f"D’après ton indication, « {word} » est " + " et ".join(places[:3]) + ".", False
+    if "?" in message or text.startswith("est-ce que "):
+        asked=re.fullmatch(rf"(?:est-ce que )?{_SPATIAL}",text)
+        if asked:
+            first, direction, second=asked.groups()
+            if not _known(db,first,second):
+                return unknown,False
+            result=relative_position(db,OWNER,first,second,direction)
+            if not result["relation"]:
+                return "Je ne peux pas établir cette position avec les indications disponibles.",False
+            source="Je le déduis de tes indications" if result["steps"]>1 else "Tu m’as indiqué cette position"
+            return f"{source}. « {first} » est {result['relation']} « {second} ».",False
     comparison = re.fullmatch(
         rf"(?:compare|quelle est la différence entre) {_OBJECT} (?:avec|et) {_OBJECT}", text)
     if comparison:
@@ -127,25 +199,26 @@ def object_turn(db, message, *, can_teach, referent=None):
                              f"{prop} — {first} « {a} », {second} « {b} »")
         return (". ".join(facts[:4]) + "." if facts else
                 "Je n’ai pas encore de propriété comparable pour les deux objets."), False
-    if (not can_teach or "?" in message or len(message) > 500 or
+    if (not can_teach or re.search(r"[?…]|\.\.", message) or len(message) > 500 or
             re.search(r"\b(?:pas|peut-être|jamais|ou|si|non|plus|probablement|peut)\b", text)):
         return None
-    spatial = re.fullmatch(rf"{_OBJECT} est ({'|'.join(_DIRECTIONS)}) {_OBJECT}", text)
+    spatial = re.fullmatch(_SPATIAL, text)
     if spatial:
         first, direction, second = spatial.groups()
         if not _known(db, first, second):
             return unknown, False
-        if first == second or (_DIRECTIONS[direction], second) in set(_locations(db, first)):
+        order=relative_position(db,OWNER,first,second,direction)
+        if order["relation"]==direction and order["steps"]==1:
+            return "J’ai déjà retenu cette position.",False
+        if order["uncertain"] or order["relation"]==_DIRECTIONS[direction]:
             return "Cette position est contradictoire. Peux-tu préciser ?", False
         add_world_relation(db, OWNER, "object:" + first, "object:" + second,
                            relation_type=direction, source_type="taught")
         return f"J’ai retenu que « {first} » est {direction} « {second} ».", True
-    colour = re.fullmatch(
-        rf"{_OBJECT} est (rouge|bleu|bleue|vert|verte|jaune|orange|violet|violette|rose|"
-        r"blanc|blanche|noir|noire|gris|grise|brun|brune|marron|beige|turquoise)", text)
+    colour = re.fullmatch(rf"{_OBJECT} est ({COLOURS})", text)
     if colour:
         text = f"la couleur de {colour[1]} est {colour[2]}"
-    usage = re.fullmatch(rf"{_OBJECT} (?:sert à|permet de) ({_VALUE})", text)
+    usage = re.fullmatch(rf"{_OBJECT} (?:sert à|permet de|est utilisé[e]? pour) ({_VALUE}?)(?: au lieu de ({_VALUE}))?", text)
     old = None
     noise = re.fullmatch(rf"(?:le (?:son|bruit) de {_OBJECT} est|{_OBJECT} (?:fait|produit) le (?:son|bruit)) ({_VALUE}?)(?: au lieu de ({_VALUE}))?", text)
     if noise:
@@ -161,7 +234,7 @@ def object_turn(db, message, *, can_teach, referent=None):
         word, value = category.groups()
         key = "categorie"
     elif usage:
-        word, value = usage.groups()
+        word, value, old = usage.groups()
         key = "fonction"
     else:
         fact = re.fullmatch(
@@ -172,6 +245,8 @@ def object_turn(db, message, *, can_teach, referent=None):
         key = key.replace("è", "e").replace("é", "e")
     if not _known(db, word):
         return unknown, False
+    if re.search(r"\b(?:et|de|du|des|pour|à|au|la|le|les|une?|que|est|lieu|en|sur|avec|quoi)$", value):
+        return "La description semble incomplète. Peux-tu la terminer ?", False
     prior = _properties(db, word, key)
     if prior == [value]:
         return f"J’ai déjà retenu « {value} » pour « {word} ».", False

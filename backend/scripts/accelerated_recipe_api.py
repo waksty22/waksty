@@ -21,7 +21,7 @@ from accelerated_runtime_guard import validate_runtime_environment
 from accelerated_dialogue import respond
 from accelerated_dialogue_context import personal_context
 from accelerated_live_turn import MAX_INPUT, wav_bytes
-from accelerated_visual_recipe import UnusableSilhouette, recall_visual, recall_views, separated_views, perceive, teach_visual, teach_visual_views
+from accelerated_visual_recipe import forget_view, UnusableSilhouette, recall_visual, recall_views, separated_views, perceive, teach_visual, teach_visual_views
 
 class Lesson(BaseModel):
     word: str = Field(min_length=1, max_length=100)
@@ -260,6 +260,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
                 raise HTTPException(status_code=429, detail="Local Live turn cap reached")
             spend()
             async def answer():
+                if getattr(live_turn, "brain_directed", False):
+                    return wav_bytes(await live_turn(bytes(raw), workspace))
                 context = await run_in_threadpool(personal_context, workspace)
                 return wav_bytes(await live_turn(bytes(raw), context))
 
@@ -307,8 +309,17 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
     @app.get("/recipe/knowledge")
     def knowledge(authorization: str = Header(default=""), query: str = Query("",max_length=100)):
         require_recipe_token(authorization)
-        ctx = brain.context(workspace, query)
-        return {"definitions":ctx["personal_definitions"], "objects":ctx["personal_visual_labels"]}
+        return brain.knowledge(workspace, query)
+
+    @app.post("/recipe/camera/forget")
+    def forget_camera_view(authorization: str = Header(default=""),
+                           x_recipe_forget: str = Header(default="",pattern="^[a-f0-9]{32}$"),
+                           confirmed: bool = False):
+        require_recipe_token(authorization)
+        if not confirmed or not x_recipe_forget:
+            raise HTTPException(422,"Confirme la vue à retirer.")
+        with brain.database(workspace) as db:
+            return {"removed":forget_view(db,x_recipe_forget)}
 
     @app.post("/recipe/chat")
     def chat(turn: Turn, authorization: str = Header(default="")):

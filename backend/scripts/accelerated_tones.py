@@ -25,6 +25,29 @@ def known_tones(db, owner):
             yield row["content"]
 
 
+def event_link(db, owner, message, *, teach):
+    """Link an explicitly taught non-speech sound to an event in this private recipe."""
+    text=" ".join(message.strip().casefold().replace("’","'").split()).rstrip(" .!?")
+    pattern=r"[\w'-]+(?: [\w'-]+){0,7}"
+    question=re.fullmatch(rf"(?:que signale|que signifie) le (?:son|bruit) ({pattern})",text)
+    lesson=re.fullmatch(rf"le (?:son|bruit) ({pattern}) signale ({pattern})",text)
+    if not question and not (teach and lesson and not re.search(r"[?…]|\.\.|\b(?:pas|peut-être|ou|si|probablement)\b",message,re.I)):
+        return None
+    name=(question or lesson)[1]
+    if not (any(row["content"].casefold()==name for row,_ in examples(db,owner))
+            or any(t.casefold()==name for t in known_tones(db,owner))):
+        return "Je ne connais pas de son sous ce nom. Fais-le-moi écouter d’abord.",False
+    row=db.execute("SELECT value FROM recipe_associations WHERE kind='sound_event' AND term=?",(name,)).fetchone()
+    if question:
+        return (f"Tu m’as appris que « {name} » signale {row[0]}." if row else
+                "Je ne sais pas à quel événement ce son correspond."),False
+    if row:
+        return ("Je connais déjà cette association." if row[0]==lesson[2] else
+                "Un autre événement est déjà associé à ce son. Peux-tu préciser ?"),False
+    db.execute("INSERT INTO recipe_associations VALUES('sound_event',?,?,?,?)",(name,lesson[2],lesson[2],message))
+    return f"J’ai relié le son « {name} » à cet événement — {lesson[2]}.",True
+
+
 def recall_names(db, owner, text):
     question = " ".join(text.casefold().replace("’", "'").strip(" ?.!").split())
     if not re.fullmatch(
@@ -86,6 +109,7 @@ def register_tones(app, authenticate, workspace, database, owner):
             remaining = db.execute("""SELECT content FROM sensory_observations WHERE user_id=?
                 AND modality='audio' AND source IN (?,?)""",(owner,SOURCE,EVENT_SOURCE))
             if not any(item["content"].casefold()==name for item in remaining):
+                db.execute("DELETE FROM recipe_associations WHERE kind='sound_event' AND term=?",(name,))
                 db.execute("""DELETE FROM object_properties WHERE user_id=?
                     AND property_key='son' AND property_value=?""",(owner,name))
             return {"removed":True}

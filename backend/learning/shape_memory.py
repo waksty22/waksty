@@ -7,8 +7,8 @@ from .sensory import _load_strict_metadata, _require_user_id, record_observation
 SOURCE = "supervised_silhouette_v1"
 
 
-def describe_mask(mask):
-    """Project one binary silhouette onto an 8 by 8 grid after cropping padding."""
+def validate_mask(mask):
+    """Check all geometry constraints without computing the feature grids."""
     if (not isinstance(mask, list) or not 4 <= len(mask) <= 128
             or not isinstance(mask[0], str) or not 4 <= len(mask[0]) <= 128
             or any(not isinstance(row, str) or len(row) != len(mask[0])
@@ -22,6 +22,12 @@ def describe_mask(mask):
     width, height = right - left + 1, bottom - top + 1
     if min(width, height) < 4:
         raise ValueError("Silhouette trop étroite.")
+    return points, left, top, width, height
+
+
+def describe_mask(mask):
+    """Project one binary silhouette onto an 8 by 8 grid after cropping padding."""
+    points, left, top, width, height = validate_mask(mask)
     # Sample sixteen subpixels per cell. Discard size and offset, preserve
     # aspect ratio so a long bar cannot match a square.
     grid = []
@@ -37,7 +43,58 @@ def describe_mask(mask):
     aligned = _axis_descriptor(mask, points)
     if aligned is not None:
         descriptor["axis_v2"] = aligned
+    if len(points) >= 300:
+        affine = _affine_descriptor(mask)
+        if affine:
+            descriptor["affine_v1"] = affine
     return descriptor
+
+
+def _affine_descriptor(mask):
+    """Whiten the foreground. Its third moment fixes the remaining rotation.
+
+    Only asymmetric, well-sampled shapes can supply this extra view. Never
+    reflect a mask or infer hidden parts. Older templates stay usable.
+    """
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+    bits = np.frombuffer("".join(mask).encode("ascii"), np.uint8)
+    y, x = np.where(bits.reshape(len(mask), -1) == 49)
+    points = np.column_stack((x - x.mean(), y - y.mean()))
+    values, axes = np.linalg.eigh(points.T @ points / len(points))
+    if values[0] < 9 or values[1] > 25 * values[0]:
+        return None
+    if np.linalg.det(axes) < 0:
+        axes[:, 0] *= -1
+    z = points @ axes / np.sqrt(values)
+    skew = ((z * z).sum(axis=1) @ z) / len(z)
+    magnitude = np.linalg.norm(skew)
+    if magnitude < .10:
+        return None
+    a, b = skew / magnitude
+    cells = np.floor((z @ np.array([[a, -b], [b, a]])) * 3 + 9).astype(int)
+    if cells.min() < 0 or cells.max() >= 18:
+        return None
+    counts = np.bincount(cells[:, 0] * 18 + cells[:, 1], minlength=324)
+    return {"ratio": sqrt(values[1] / values[0]),
+            "mass": np.rint(counts * (4096 / len(z))).astype(int).tolist()}
+
+
+def _same_affine(first, second):
+    if not isinstance(first, dict) or not isinstance(second, dict):
+        return False
+    ratio = second.get("ratio")
+    mass = second.get("mass")
+    if (type(ratio) not in (int, float) or not 1 <= ratio <= 5
+            or max(first["ratio"], ratio) > 1.65 * min(first["ratio"], ratio)
+            or not isinstance(mass, list) or len(mass) != 324
+            or any(type(v) is not int or not 0 <= v <= 4096 for v in mass)
+            or abs(sum(mass) - 4096) > 128):
+        return False
+    shared = sum(min(a, b) for a, b in zip(first["mass"], mass))
+    return shared >= .90 * (sum(first["mass"]) + sum(mass) - shared)
 
 
 def _axis_descriptor(mask, points):
@@ -125,8 +182,9 @@ def _similar(first, second, *, supported=False, aligned=False):
     # Alignment alone is not evidence of identity. Require independent,
     # detailed appearance agreement and retain a strict overlap gate.
     if aligned and isinstance(first.get("axis_v2"), dict) and isinstance(second.get("axis_v2"), dict):
-        return _similar(first["axis_v2"], second["axis_v2"], supported=False, aligned=False)
-    return False
+        if _similar(first["axis_v2"], second["axis_v2"]):
+            return True
+    return aligned and _same_affine(first.get("affine_v1"), second.get("affine_v1"))
 
 
 def describe_surface(mask, rgba):

@@ -132,6 +132,31 @@ async function knowledge() {
   const labels = document.createElement("p");
   labels.textContent = data.objects.length ? "Objets montrés · "+data.objects.join(", ") : "Aucune silhouette apprise.";
   box.append(labels);
+  if (data.views?.length) {
+    const views = document.createElement("details"), title = document.createElement("summary");
+    title.textContent = "Gérer les vues apprises (" + data.views.length + ")";
+    views.append(title);
+    for(const entry of data.views) {
+      const row = document.createElement("p"), remove = document.createElement("button");
+      const label = entry.word+" · "+entry.created_at+" · "+entry.id.slice(0,6);
+      row.textContent = label+" ";
+      remove.textContent = "Retirer cette vue";
+      remove.setAttribute("aria-label","Retirer cette vue · "+label);
+      remove.onclick = async () => {
+        if (!confirm("Retirer de la reconnaissance la vue "+label+" ? Les autres vues, le mot, les propriétés, les échanges et les sauvegardes restent conservés.")) return;
+        remove.disabled = true;
+        try {
+          const resp = await fetch("/recipe/camera/forget?confirmed=true",{method:"POST",
+            credentials:"omit",headers:{...auth(),"X-Recipe-Forget":entry.id}});
+          if(!resp.ok) throw Error();
+          await knowledge();
+        } catch { remove.disabled=false; remove.textContent="Actualise pour vérifier le retrait"; }
+      };
+      row.append(remove);
+      views.append(row);
+    }
+    box.append(views);
+  }
   const sounds = document.createElement("div");
   box.append(sounds);
   fetch("/recipe/sounds",{headers:auth(),credentials:"omit",cache:"no-store"})
@@ -263,7 +288,9 @@ async function sendTurn(teaching, teachMessage = false) {
 let writtenVisualContext = false;
 function wantsVisualTurn(message, aboutPreview) {
   const text = message.toLocaleLowerCase("fr").replaceAll("’", "'").trim();
-  return /(?:^|[\s,])(?:tu vois|vois-tu|tu reconnais|reconnais-tu|ce que tu vois|je te montre|sur l'image|devant toi)\b/u.test(text) ||
+  return /\b(?:cet objet|ceci|cela|ce dernier|cette dernière)(?=[\s.,!?]|$)/u.test(text) ||
+    (/\b(?:celui|celle) de (?:gauche|droite)\b/u.test(text) && text.includes("?")) ||
+    /(?:^|[\s,])(?:tu vois|vois-tu|tu reconnais|reconnais-tu|ce que tu vois|je te montre|sur l'image|devant toi)\b/u.test(text) ||
     /^(?:(?:et +)?(?:ça|ceci)\s*[,!?]?$|(?:ça s'appelle|ceci est|qu'est-ce que c'est|comment ça s'appelle)\b)/u.test(text) ||
     /^(?:[çc]a(?:,\s*|\s+)(?:c'est|ce sont|[çc]a s'appelle)|ceci s'appelle)\s+/u.test(text) ||
     (aboutPreview && /^(?:ce sont|c'est)\s+(?:un|une|des|le|la|les)\s+\S+/u.test(text));
@@ -1085,7 +1112,14 @@ field("voice").addEventListener("toggle",()=>{
     paragraph(box,item.conditions);
     const probe = item.scenarios.find(s => s.number === Number(scenario.value));
     paragraph(box,probe ? probe.exercise : item.exercise);
-    if (probe) paragraph(box,"Attendu pour cet essai — " + probe.expected);
+    if (probe) {
+      paragraph(box, probe.device + " · environ " + probe.minutes + " min");
+      paragraph(box, probe.setup);
+      paragraph(box, probe.instructions);
+      paragraph(box, "Réussite attendue — " + probe.expected);
+      paragraph(box, "Échec — " + probe.failure);
+      paragraph(box, "À relever — " + probe.evidence);
+    }
     paragraph(box,item.comparison);
     paragraph(box,item.scope === "externe" ? "Version normale à préciser ci-dessous." : "Recette · " + (report.version || "Version inconnue"));
 

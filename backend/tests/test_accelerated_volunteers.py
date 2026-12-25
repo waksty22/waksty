@@ -144,3 +144,61 @@ def test_encrypted_single_slot_restart_and_revocation(tmp_path,mode):
     for directory in (work,tmp_path/"copy"):
         with client_at(directory) as api:
             assert send("verify").json()["result"]=="unknown"
+
+
+def test_atomic_face_lesson(tmp_path):
+    from base64 import b64encode
+    from tests.test_accelerated_archive import client_at, PASSWORD
+    work=tmp_path/"lesson"
+    initialize_workspace(work)
+    path="/recipe/volunteers/face/2/"
+    consent={"x-supervisor":"yes","x-participant":"yes","x-retention":"yes"}
+    with client_at(work) as api:
+        def send(action, samples, batch=False):
+            ticket=api.post(path+"reserve",headers=consent).json()["ticket"]
+            data={"phrase":PASSWORD,"alias":"Tival","sample":b64encode(samples[0]).decode()}
+            if len(samples)>1:
+                data["extra"]=[b64encode(raw).decode() for raw in samples[1:]]
+            return api.post(path+action,headers={**consent,"x-ticket":ticket,"x-three-views":"yes" if batch else "no"},json=data)
+        lesson=[draw(),draw(2),draw(-2)]
+        assert send("enroll",lesson).status_code in (403,413)
+        assert send("enroll",lesson[:2]+[draw(2,14)],True).status_code==409
+        assert send("verify",[draw()]).json()["result"]=="unknown"
+        assert send("enroll",lesson,True).json()["result"]=="enrolled"
+        assert send("append",[draw(1)]).status_code==409
+        assert send("verify",[draw(-1)]).json()["alias"]=="Tival"
+        assert send("verify",[draw(2,14)]).json()["alias"] is None
+        assert api.post(path+"revoke").is_success
+        assert send("verify",[draw()]).json()["result"]=="unknown"
+
+
+def test_phrase_noise_and_ambiguity():
+    from learning.volunteer_features import descriptor,resemblance
+    ref=descriptor("voice",voiced(125,[0,1,2,3]))
+    for f,expected in [(126,"similar"),(158,"uncertain"),(225,"unknown")]:
+        signal=np.frombuffer(voiced(f,[2,0,3,1],.6),"<i2")
+        noise=np.random.default_rng(953).normal(0,200,len(signal))
+        value=descriptor("voice",(signal+noise).astype("<i2").tobytes())
+        assert resemblance("voice",[ref],value)==expected
+
+
+def test_previous_vault_voice_format_still_compares_without_reenrollment(tmp_path):
+    import base64
+    import json
+    from accelerated_vault import ledger, revision, seal, apply
+    from learning.volunteer_features import descriptor
+    from tests.test_accelerated_archive import PASSWORD
+
+    ws=tmp_path/"legacy"
+    initialize_workspace(ws)
+    slot="voice:2"
+    version=revision(ws,slot)
+    original=voiced(126,[3,0,1,2])
+    old={"views":[descriptor("voice",original,version=1).tolist()],"alias":"Lifora"}
+    envelope=seal(json.dumps(old).encode(),PASSWORD,b"CEUI-VOLUNTEER-1:voice:2")
+    with ledger(ws) as db:
+        db.execute("UPDATE volunteers SET envelope=? WHERE slot=?",(envelope,slot))
+    data={"phrase":PASSWORD,"sample":base64.b64encode(voiced(125,[1,3,0,2])).decode()}
+    assert apply(ws,slot,version,"verify",data)=={"result":"similar","alias":"Lifora"}
+    revision(ws,slot,erase=True)
+    assert apply(ws,slot,version+1,"verify",data)=={"result":"unknown"}

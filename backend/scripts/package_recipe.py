@@ -31,7 +31,7 @@ ASSETS = (
 )
 
 
-def package(destination):
+def package(destination, *, normal_candidate=None):
     sha = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
     ).strip()
@@ -51,6 +51,31 @@ def package(destination):
         cwd=ROOT,
     )
     files = {}
+    if normal_candidate:
+        from compare_recipe_profiles import NORMAL
+        import re
+        if not re.fullmatch("[0-9a-f]{40}", normal_candidate) or normal_candidate in (sha, NORMAL):
+            raise ValueError("Distinct normal candidate SHA required")
+        files["laboratoire/candidat.txt"] = normal_candidate.encode()
+        for revision in (NORMAL, normal_candidate, sha):
+            # Include only tracked code and a static asset required for mounting
+            # FastAPI in the offline normal G4 harness. No private workspace.
+            members = ["backend/server.py", "backend/static/chappie-hero.png",
+                       *(f"backend/{name}/*.py" for name in MODULES)]
+            if revision == NORMAL:
+                members.append("backend/scripts/observe_g4_longitudinal.py")
+            else:
+                members.extend(("backend/tests/__init__.py", "backend/tests/test_sound_events.py"))
+            if revision == sha:
+                members.extend(("backend/scripts/*accelerated*.py", "backend/docs/chappie_objectifs.json",
+                                "backend/scripts/accelerated_recipe_ui", "backend/static/js/live-audio-vad.js"))
+            files[f"laboratoire/{revision}.zip"] = subprocess.check_output(
+                ["git", "archive", "--format=zip", revision, *members], cwd=ROOT
+            )
+        for path in ("backend/recipe_pc/laboratoire.py", "backend/scripts/compare_recipe_profiles.py"):
+            name = "laboratoire.py" if path.endswith("/laboratoire.py") else path
+            files[name] = subprocess.check_output(["git", "show", f"{sha}:{path}"], cwd=ROOT)
+
     with zipfile.ZipFile(io.BytesIO(archive)) as source:
         for member in source.infolist():
             if member.is_dir():
@@ -58,6 +83,8 @@ def package(destination):
             path = PurePosixPath(member.filename)
             data = source.read(member)
             if path.parent == PurePosixPath("backend/recipe_pc"):
+                if path.name == "Chappie-Laboratoire.cmd" and not normal_candidate:
+                    continue
                 if (
                     path.name
                     not in {"demarrer.py", "LIRE-MOI.txt", "ESSAIS-ANDROID.md"}
@@ -80,7 +107,7 @@ def package(destination):
     if files["backend/scripts/accelerated_revision.txt"].decode().strip() != sha:
         raise RuntimeError("Missing or incorrect archive revision")
     if (
-        len([name for name in files if name.endswith(".cmd")]) != 7
+        len([name for name in files if name.endswith(".cmd")]) != (8 if normal_candidate else 7)
         or "demarrer.py" not in files
     ):
         raise RuntimeError("Incomplete launchers")
@@ -99,4 +126,6 @@ def package(destination):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    package(parser.parse_args().destination)
+    parser.add_argument("--normal-candidate", help="Include standalone comparison and local G4 lab")
+    args = parser.parse_args()
+    package(args.destination, normal_candidate=args.normal_candidate)

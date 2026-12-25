@@ -133,3 +133,27 @@ def test_novel_contrasting_patch_can_veto_an_otherwise_identical_view():
     turned = np.rot90(original).copy()
     turned[:, :, :3] = (turned[:, :, :3] * 0.75).astype(np.uint8)
     assert _compatible_surface(perceive(turned.tobytes(), 64, 64)[1], ref)
+
+
+@pytest.mark.parametrize("method,route,body", [
+    ("POST", "/api/perception/object-views/teach", {"width": 64, "height": 64, "rgba_base64": "AA==", "word": "novika", "evidence": "test", "supervisor_approved": True}),
+    ("POST", "/api/perception/object-views/recognize", {"width": 64, "height": 64, "rgba_base64": "AA==", "supervisor_approved": True}),
+    ("GET", "/api/perception/object-views/position?first=a&second=b&direction=left", None),
+    ("POST", "/api/perception/sound-events/teach", {"sample_rate": 16000, "pcm16_base64": "AA==", "label": "novika", "evidence": "test", "supervisor_approved": True}),
+    ("POST", "/api/perception/sound-events/recognize", {"sample_rate": 16000, "pcm16_base64": "AA==", "supervisor_approved": True}),
+])
+def test_perception_http_rejects_missing_or_invalid_token(monkeypatch, method, route, body):
+    from fastapi.testclient import TestClient
+    import server
+
+    monkeypatch.setattr(server, "CHAPPIE_API_TOKEN", "synthetic-test-token")
+    client = TestClient(server.app)
+    for headers in ({}, {"Authorization": "Bearer wrong-token"}):
+        kwargs = {"headers": headers}
+        if body is not None:
+            kwargs["json"] = body
+        response = client.request(method, route, **kwargs)
+        assert response.status_code == 401, response.text
+    monkeypatch.setattr(server, "CHAPPIE_API_TOKEN", "")
+    response = client.request(method, route, **({"json": body} if body is not None else {}))
+    assert response.status_code == 503, response.text

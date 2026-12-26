@@ -1,3 +1,5 @@
+**Campagne actuelle** — Laisse Gemini et l’assistance externe désactivés. Les consignes fournisseur ci-dessous ne s’appliquent qu’après autorisation distincte. Un essai en attente ne doit pas être enregistré comme un échec.
+
 # Chappie enfant • Guide de recette Android et PC
 
 Version locale **@REVISION@**. Le serveur et la base tournent sur le PC. Le téléphone rejoint la même recette par câble. Le contenu de cette archive ne prouve pas quelle version fonctionne sur Render.
@@ -32,9 +34,9 @@ Sur une recette Gemini activée, avec autorisation et crédits disponibles, util
 
 Exporter uniquement le journal relu. Garder la clé et le dossier ma-recette privés. Révoquer les profils, quitter la recette, arrêter le serveur avec Ctrl+C et désactiver le débogage USB. Les essais de personnalité G4 et de portabilité I6 se poursuivent séparément sur le logiciel normal selon backend/docs/RECETTE_AVANT_ROBOT.md.
 
-## Les 22 scénarios
+## Les 36 scénarios
 
-Le menu **Campagne de 22 scénarios** dans le centre indique le geste et le résultat attendu. Le bouton Réussite ou Échec préremplit le formulaire. Vérifie le résultat, puis appuie sur **Enregistrer mon essai**. Les essais de scénario restent séparés de la validation des objectifs complets. Exporte le journal après ta session.
+Le menu **Campagne de 36 scénarios** dans le centre indique le geste et le résultat attendu. Le bouton Réussite ou Échec préremplit le formulaire. Vérifie le résultat, puis appuie sur **Enregistrer mon essai**. Les essais de scénario restent séparés de la validation des objectifs complets. Exporte le journal après ta session.
 
 - 1 à 7 et 12 à 16 sur PC ou Android USB. Pour 13, relance le même dossier privé sur le PC. Vérifie le prénom et le journal.
 - 8 et 9 avec le lanceur avec comparaison, un volontaire et le superviseur à chaque capture. Une ressemblance ne prouve aucune identité. Révoque le profil.
@@ -92,3 +94,14 @@ Dans le paquet Windows avec laboratoire, ouvre **Chappie-Laboratoire.cmd** sur l
 - **1** compare des copies figées de main et du candidat normal avec CEUI sur des bases temporaires. Relève les versions et les différences observées. Les contrôles de 21 et 22 sur les véritables interfaces restent distincts. Aucune case humaine n’est remplie automatiquement.
 - **2** ouvre une observation locale du moteur normal sur main. La première séance crée observations-G4, séparé du dossier ma-recette. Note une vraie interaction non personnelle. Le sujet et le résultat sont facultatifs, privés et à renseigner uniquement si réellement observés.
 - **3** indique les journées valides et la durée manquante. **4** affiche le rapport détaillé privé. Utilise le même dossier à J0, J3, J6, J9, J12 et J14, avec au moins quatorze jours révolus. Compare la tendance récente et historique, ferme et relance, puis change le contexte. Suis backend/docs/G4_OBSERVATION_LONGITUDINALE.md. Ne déplace pas l’horloge et ne partage pas les données privées.
+
+
+### Essais complémentaires et reprise
+
+Dans **Mes essais**, choisis le scénario puis ouvre la fonction proposée. Reviens à la fiche pour consigner le résultat réel et, si nécessaire, recommence. Le dernier verdict par scénario concerne seulement la version affichée. Les tentatives précédentes restent dans le journal. Garde des notes techniques courtes, sans nom réel, mot de passe, contenu privé ni média. Les notes ne sont jointes à l’export du journal que sur demande.
+
+* 23 à 25 couvrent surnom et préférences. Pour le 23, utilise une copie vierge si tu as déjà enseigné un surnom. Pour 24 et 25, reste dans la même copie.
+* 26 à 29 couvrent lumière, visage après relance, seconde voix consentante et son. Après une question visuelle, relève la taille de l’image transmise et le nombre de zones exploitables. Une zone ne prouve pas une identification.
+* 30 à 32 couvrent déplacement, causalité et restauration dans un nouveau dossier. Garde la source intacte.
+* 33 à 35 couvrent la conversation prolongée, la lecture locale et l’accessibilité.
+* Pour 36, avant révocation et uniquement avec accord spécifique, utilise les deux références privées du même volontaire au même numéro, avec le même pseudonyme et la même phrase de protection. Compare les deux signaux sur demande, puis révoque séparément les deux références. Aucune recherche dans les autres profils.

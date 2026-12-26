@@ -48,3 +48,7 @@ aside{overflow:visible;max-height:none}#login{padding:22px;top:4vh}
 .history-actions button{background:transparent;color:var(--muted);font-size:.84rem;padding:5px 8px;border-color:transparent}
 .history-actions button:hover{color:var(--cyan)}
 #local-stop:not([disabled]){border-color:var(--cyan)}
+#campaign-summary{padding:10px 12px;border-left:3px solid var(--cyan);background:#142139}
+#trial-note{display:block;width:100%;margin-top:7px;resize:vertical;font:inherit}
+#return-test:not([hidden]),#launch-test:not([hidden]){border-color:var(--cyan);color:var(--cyan);background:#152940}
+#validation select{max-width:100%;text-overflow:ellipsis}

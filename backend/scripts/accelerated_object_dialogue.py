@@ -6,7 +6,7 @@ from accelerated_visual_recipe import COLOURS, _COMPOUND, object_label
 from learning.object_learning import (
     _require_known_object, compare_known_objects, correct_object_property, teach_object_property,
 )
-from learning.spatial_order import INVERSE as _DIRECTIONS, relative_position
+from learning.spatial_order import DISTANCES, INVERSE as _DIRECTIONS, relative_position
 from world.world_model import add_world_relation, get_entity_relations
 
 OWNER = "creator"
@@ -38,14 +38,19 @@ def _properties(db, word, key):
 
 def _locations(db, word):
     entity = "object:" + word
+    seen = set()
     for row in get_entity_relations(db, OWNER, entity):
         direction = row["predicate"]
         if direction not in _DIRECTIONS:
             continue
         direct = row["subject_id"] == entity
         other = row["object_id"] if direct else row["subject_id"]
-        if other.startswith("object:"):
-            yield (direction if direct else _DIRECTIONS[direction]), other[7:]
+        if other.startswith("object:") and _known(db, other[7:]):
+            resolved = relative_position(db, OWNER, word, other[7:], direction)
+            pair = (resolved["relation"], other[7:])
+            if resolved["steps"] == 1 and pair not in seen:
+                seen.add(pair)
+                yield pair
 
 
 def _normalize_objects(db, text):
@@ -57,7 +62,44 @@ def _normalize_objects(db, text):
     return re.sub(r"\bdu (?=" + _WORD + r"(?: est |$))", "de le ", text) if " sert à " not in text else text
 
 
-_SPATIAL = rf"{_OBJECT} (?:est|se trouve) ({'|'.join(_DIRECTIONS)}) {_OBJECT}"
+_SPATIAL = rf"{_OBJECT} (?:est|se trouve|est situé|est située) (?:maintenant |désormais )?({'|'.join(_DIRECTIONS)}) {_OBJECT}"
+
+
+def _spatial_text(text):
+    text = re.sub(r"\b(au|en) (dessus|dessous)\b", r"au-\2", text)
+    text = re.sub(r"\b(?:proche|à proximité|à côté) (de|du|des)\b", r"près \1", text)
+    text = re.sub(r"\b(?:éloigné|éloignée) (de|du|des)\b", r"loin \1", text)
+    return text
+
+
+def _place(db, first, direction, second, *, moved):
+    if first == second:
+        return "Précise deux objets différents.", False
+    predicates = tuple(sorted(DISTANCES)) if direction in DISTANCES else (direction, _DIRECTIONS[direction])
+    a, b = "object:" + first, "object:" + second
+    order = relative_position(db, OWNER, first, second, direction)
+    if order["relation"] == direction and order["steps"] == 1:
+        return "J’ai déjà retenu cette position.", False
+    # Keep the original episodes. Replace only this pair's taught placement
+    # on the named axis and only on an explicit movement.
+    db.execute("SAVEPOINT change_position")
+    try:
+        if moved:
+            db.execute("""DELETE FROM world_relations
+                WHERE user_id=? AND source_type='taught' AND predicate IN (?,?)
+                AND ((subject_id=? AND object_id=?) OR (subject_id=? AND object_id=?))""",
+                (OWNER, *predicates, a, b, b, a))
+            order = relative_position(db, OWNER, first, second, direction)
+        if order["uncertain"] or order["relation"] not in (None, direction):
+            db.execute("ROLLBACK TO change_position")
+            return "Cette position est contradictoire. Peux-tu préciser quels objets ont changé de place ?", False
+        add_world_relation(db, OWNER, a, b, relation_type=direction, source_type="taught")
+    except Exception:
+        db.execute("ROLLBACK TO change_position")
+        raise
+    finally:
+        db.execute("RELEASE change_position")
+    return f"J’ai retenu que « {first} » est {direction} « {second} ».", True
 
 
 def _side_reference(db, side):
@@ -174,7 +216,7 @@ def object_turn(db, message, *, can_teach, referent=None):
             return "Je ne connais pas sa position.", False
         return f"D’après ton indication, « {word} » est " + " et ".join(places[:3]) + ".", False
     if "?" in message or text.startswith("est-ce que "):
-        asked=re.fullmatch(rf"(?:est-ce que )?{_SPATIAL}",text)
+        asked=re.fullmatch(rf"(?:est-ce que )?{_SPATIAL}",_spatial_text(text))
         if asked:
             first, direction, second=asked.groups()
             if not _known(db,first,second):
@@ -202,19 +244,13 @@ def object_turn(db, message, *, can_teach, referent=None):
     if (not can_teach or re.search(r"[?…]|\.\.", message) or len(message) > 500 or
             re.search(r"\b(?:pas|peut-être|jamais|ou|si|non|plus|probablement|peut)\b", text)):
         return None
-    spatial = re.fullmatch(_SPATIAL, text)
+    spatial = re.fullmatch(_SPATIAL, re.sub(r"^maintenant,? ", "", _spatial_text(text)))
     if spatial:
         first, direction, second = spatial.groups()
         if not _known(db, first, second):
             return unknown, False
-        order=relative_position(db,OWNER,first,second,direction)
-        if order["relation"]==direction and order["steps"]==1:
-            return "J’ai déjà retenu cette position.",False
-        if order["uncertain"] or order["relation"]==_DIRECTIONS[direction]:
-            return "Cette position est contradictoire. Peux-tu préciser ?", False
-        add_world_relation(db, OWNER, "object:" + first, "object:" + second,
-                           relation_type=direction, source_type="taught")
-        return f"J’ai retenu que « {first} » est {direction} « {second} ».", True
+        return _place(db, first, direction, second,
+                      moved=text.startswith(("maintenant ", "maintenant,")) or bool(re.search(r" (?:est|se trouve|située?) (?:maintenant|désormais) ", text)))
     colour = re.fullmatch(rf"{_OBJECT} est ({COLOURS})", text)
     if colour:
         text = f"la couleur de {colour[1]} est {colour[2]}"

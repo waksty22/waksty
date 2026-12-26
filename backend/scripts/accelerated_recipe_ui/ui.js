@@ -132,6 +132,11 @@ async function knowledge() {
   const labels = document.createElement("p");
   labels.textContent = data.objects.length ? "Objets montrés · "+data.objects.join(", ") : "Aucune silhouette apprise.";
   box.append(labels);
+  for (const pref of data.preferences || []) {
+    const row = document.createElement("p");
+    row.textContent = "Ta préférence · "+pref.topic+" — "+pref.value;
+    box.append(row);
+  }
   if (data.views?.length) {
     const views = document.createElement("details"), title = document.createElement("summary");
     title.textContent = "Gérer les vues apprises (" + data.views.length + ")";
@@ -290,7 +295,7 @@ function wantsVisualTurn(message, aboutPreview) {
   const text = message.toLocaleLowerCase("fr").replaceAll("’", "'").trim();
   return /\b(?:cet objet|ceci|cela|ce dernier|cette dernière)(?=[\s.,!?]|$)/u.test(text) ||
     (/\b(?:celui|celle) de (?:gauche|droite)\b/u.test(text) && text.includes("?")) ||
-    /(?:^|[\s,])(?:tu vois|vois-tu|tu reconnais|reconnais-tu|ce que tu vois|je te montre|sur l'image|devant toi)\b/u.test(text) ||
+    /(?:^|[\s,])(?:tu vois|vois-tu|tu reconnais|reconnais-tu|ce que tu vois|regarde|je te montre|sur l'image|devant toi)\b/u.test(text) ||
     /^(?:(?:et +)?(?:ça|ceci)\s*[,!?]?$|(?:ça s'appelle|ceci est|qu'est-ce que c'est|comment ça s'appelle)\b)/u.test(text) ||
     /^(?:[çc]a(?:,\s*|\s+)(?:c'est|ce sont|[çc]a s'appelle)|ceci s'appelle)\s+/u.test(text) ||
     (aboutPreview && /^(?:ce sont|c'est)\s+(?:un|une|des|le|la|les)\s+\S+/u.test(text));
@@ -305,7 +310,9 @@ function visionReport(snapshot) {
     snapshot.status === "missing" ? "Aucune image récente. Rien appris." :
     ({ambiguous:"Plusieurs noms possibles", unknown:"Objet inconnu", matched:"Ressemblance trouvée",
       multiple_views:"Plusieurs objets détectés"})[snapshot.recognition] || "Aucune association confirmée";
-  panel.textContent = action + (snapshot.frame_age_ms == null ? "" : " · image reçue il y a " + snapshot.frame_age_ms + " ms à la fin de parole");
+  const details = snapshot.frame_size ?
+    " · " + snapshot.frame_size.join(" × ") + " px · " + snapshot.regions + " zone(s) exploitable(s)" : "";
+  panel.textContent = action + details + (snapshot.frame_age_ms == null ? "" : " · image reçue il y a " + snapshot.frame_age_ms + " ms à la fin de parole");
 }
 function currentView() {
   if (!stream || camera.readyState < 2 || camera.paused || document.hidden ||
@@ -1069,7 +1076,7 @@ field("voice").addEventListener("toggle",()=>{
   }
 });
 
-// Only structured observations and optional turn references enter the journal.
+// Notes stay in the authenticated journal unless explicitly included in an export.
 (() => {
   const panel = field("validation-panel"), note = field("validation-note");
   const stage = field("stage"), check = field("check"), form = field("observation");
@@ -1083,6 +1090,42 @@ field("voice").addEventListener("toggle",()=>{
   const outcome = field("outcome"), status = field("validation-status");
   const area = field("validation"), submit = field("record-check");
   let report, pendingAttempt, trace;
+  const launch = field("launch-test"), back = field("return-test"), observation = field("trial-note");
+  function focusTrial() {
+    const n = Number(scenario.value);
+    const target = ({
+      3:"vision",4:"vision",5:"vision",6:"vision",7:"vision",8:"identity",9:"identity",
+      10:"voice",11:"voice",12:"vision",13:"private-backup",14:"memory",
+      17:"disposition",18:"disposition",19:"voice",20:"voice",26:"vision",27:"identity",
+      28:"identity",29:"tones",32:"private-backup",34:"voice",36:"identity"
+    })[n];
+    if (target && field(target).hidden) {
+      status.textContent = "Cette fonction exige le lanceur local avec comparaison et les accords des participants.";
+      return;
+    }
+    back.hidden = false;
+    back.textContent = "Verdict · essai " + n;
+    if (target) {
+      openPanel(target);
+      // The control stays within reach after scrolling to the tool on mobile.
+      field(target).append(back);
+    } else {
+      document.querySelector(".history-actions").append(back);
+      field("message").focus();
+    }
+  }
+  launch.onclick = focusTrial;
+  back.onclick = () => {
+    back.hidden = true;
+    area.open = true;
+    if (!field("attach-turn").checked && !field("external-sha").required) {
+      trace = lastRecipeTurn;
+      field("turn-code").textContent = trace || "";
+      field("trace-option").hidden = !trace;
+    }
+    field("device").focus();
+    form.scrollIntoView({block:"center"});
+  };
   const labels = ["Architecture cognitive", "Mémoire", "Langage", "Communication",
     "Perception", "Raisonnement", "Personnalité", "Autonomie", "Interface"];
   labels.forEach((name,i) => stage.add(new Option(name, String.fromCharCode(65+i))));
@@ -1099,7 +1142,7 @@ field("voice").addEventListener("toggle",()=>{
     for (const a of rows) {
       paragraph(list,[a.scenario && "Essai " + a.scenario, a.recorded_at + " UTC", a.device, a.outcome === "observed" ?
         "Test humain réussi" : "Test humain échoué", report.outcomes[a.outcome],
-        a.elapsed_ms === null ? "" : a.elapsed_ms + " ms", a.version || "Version inconnue",
+        a.note, a.elapsed_ms === null ? "" : a.elapsed_ms + " ms", a.version || "Version inconnue",
         a.timings && Object.entries(a.timings).map(([k,v])=>k + " " + v).join(" · "),
         a.turn && "Échange " + a.turn].filter(Boolean).join(" · "));
     }
@@ -1111,6 +1154,15 @@ field("voice").addEventListener("toggle",()=>{
     paragraph(box,item.status + " · " + item.module);
     paragraph(box,item.conditions);
     const probe = item.scenarios.find(s => s.number === Number(scenario.value));
+    back.hidden = true;
+    launch.hidden = !probe;
+    observation.value = "";
+    field("include-notes").checked = false;
+    if (probe) {
+      paragraph(box, probe.goals.join(" · "));
+      launch.textContent = report.attempts.some(a => a.scenario === probe.number) ?
+        "Refaire cet essai" : "Lancer cet essai";
+    }
     paragraph(box,probe ? probe.exercise : item.exercise);
     if (probe) {
       paragraph(box, probe.device + " · environ " + probe.minutes + " min");
@@ -1127,7 +1179,8 @@ field("voice").addEventListener("toggle",()=>{
     paragraph(box,"En cas d’échec — " + item.diagnostic);
     const proof = document.createElement("details");
     const title = document.createElement("summary");
-    title.textContent = "Preuves du registre normal";
+    title.textContent = "Preuves du registre inclus dans cette version";
+    paragraph(proof, ({auto:"Test automatique", simulation:"Simulation", partial:"Partiel"})[item.normal.state] || item.normal.state);
     proof.append(title);
     paragraph(proof,[item.normal.state, item.normal.validated_commit, ...item.normal.tests].join(" · "));
     box.append(proof);
@@ -1139,8 +1192,8 @@ field("voice").addEventListener("toggle",()=>{
     for (const [key,label] of Object.entries(report.outcomes)) {
       if (external || key !== "observed" || item.status !== "Bloqué") outcome.add(new Option(label,key));
     }
-    field("pass").disabled = (!external && item.status === "Bloqué") || (report.hosted && probe?.number === 13);
-    if (report.hosted && probe?.number === 13) {
+    field("pass").disabled = (!external && item.status === "Bloqué") || (report.hosted && probe?.local_only);
+    if (report.hosted && probe?.local_only) {
       paragraph(box,"Reprise persistante à essayer sur PC uniquement.");
       outcome.querySelector('option[value="observed"]')?.remove();
     }
@@ -1173,6 +1226,17 @@ field("voice").addEventListener("toggle",()=>{
       scenario.add(option);
     }
     scenario.value = value;
+    const latest = new Map();
+    for (const a of report.attempts) {
+      if (a.scenario && report.version && a.version === report.version && !latest.has(a.scenario)) {
+        latest.set(a.scenario, a.outcome);
+      }
+    }
+    const passed = [...latest.values()].filter(v => v === "observed").length;
+    field("campaign-summary").textContent = "Essais humains sur cette version · " +
+      passed + " réussis · " + (latest.size-passed) + " en échec · " +
+      (probes.length-latest.size) + " sans verdict. Dernier essai par scénario.";
+
   }
   scenario.onchange = () => {
     const target = scenario.selectedOptions[0].dataset.target;
@@ -1213,7 +1277,7 @@ field("voice").addEventListener("toggle",()=>{
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled) return;
-    const data = {session:report.session, objective:check.value, scenario:Number(scenario.value)||null, device:field("device").value,
+    const data = {note:observation.value.trim() || null, session:report.session, objective:check.value, scenario:Number(scenario.value)||null, device:field("device").value,
       external_version:field("external-sha").value || null,
       outcome:outcome.value, turn:field("attach-turn").checked ? trace : null,
       elapsed_ms:field("elapsed").value === "" ? null : Number(field("elapsed").value)};
@@ -1225,6 +1289,10 @@ field("voice").addEventListener("toggle",()=>{
       const response = await fetch("/recipe/validation",{method:"POST", credentials:"omit",
         headers:{...auth(),"Content-Type":"application/json"},
         body:JSON.stringify({...data,attempt:pendingAttempt.id})});
+      if (response.status === 422) {
+        status.textContent = "Enregistrement refusé. Vérifie le scénario, la référence et retire toute donnée sensible de la note.";
+        return;
+      }
       if (!response.ok) throw Error();
       const saved = await response.json();
       report.attempts.unshift(saved);
@@ -1240,7 +1308,10 @@ field("voice").addEventListener("toggle",()=>{
     } finally { scenario.disabled = stage.disabled = check.disabled = submit.disabled = false; }
   };
   field("download-checks").onclick = () => {
-    const {attempts,objectives,version,outcomes} = report;
+    const {objectives,version,outcomes} = report;
+    const attempts = field("include-notes").checked ? report.attempts :
+      report.attempts.map(({note, ...rest}) => rest);
+    field("include-notes").checked = false;
     const file = new Blob([JSON.stringify({version,objectives,outcomes,attempts},null,2)],{type:"application/json"});
     const link = document.createElement("a");
     link.href = URL.createObjectURL(file);

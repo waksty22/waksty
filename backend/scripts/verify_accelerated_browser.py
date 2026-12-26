@@ -154,20 +154,31 @@ def exercise(browser, url, token, mobile):
         expect(history).to_contain_text("un trésor")
         page.click("#validation summary")
         expect(page.locator("#check")).to_be_visible()
-        expect(page.locator("#scenario option")).to_have_count(23)
-        for number in range(1, 23):
+        expect(page.locator("#scenario option")).to_have_count(37)
+        for number in range(1, 37):
             page.select_option("#scenario", str(number))
             expect(page.locator("#protocol")).to_contain_text("À relever")
             expect(page.locator("#outcome")).to_have_value("")
+        expect(page.locator("#campaign-summary")).to_contain_text("36 sans verdict")
+        page.select_option("#scenario", "29")
+        page.click("#launch-test")
+        expect(page.locator("#tone-name")).to_be_visible()
+        expect(page.locator("#tone-consent")).not_to_be_checked()
+        page.click("#return-test")
+        expect(page.locator("#device")).to_be_focused()
         page.select_option("#scenario", "17")
         expect(page.locator("#check")).to_have_value("G1")
         page.click("#pass")
         expect(page.locator("#outcome")).to_have_value("observed")
         page.click("#fail")
         expect(page.locator("#outcome")).to_have_value("wrong")
+        page.fill("#trial-note", "Observation synthétique sans contenu")
         page.select_option("#device", "Android")
         page.click("#record-check")
         expect(page.locator("#attempts")).to_contain_text("Essai 17")
+        expect(page.locator("#attempts")).to_contain_text("Observation synthétique sans contenu")
+        expect(page.locator("#campaign-summary")).to_contain_text("1 en échec")
+        expect(page.locator("#launch-test")).to_have_text("Refaire cet essai")
         page.click("#disposition summary")
         page.fill("#event-name","Éclat synthétique")
         page.fill("#consequence","La surface scintille")
@@ -190,6 +201,12 @@ def exercise(browser, url, token, mobile):
         exported = downloaded.value.path().read_text(encoding="utf-8")
         assert "Éclat synthétique" not in exported and '"scenario": 17' in exported
         assert token not in exported and "un trésor" not in exported
+        assert "Observation synthétique sans contenu" not in exported
+        page.check("#include-notes")
+        with page.expect_download() as annotated:
+            page.click("#download-checks")
+        assert "Observation synthétique sans contenu" in annotated.value.path().read_text(encoding="utf-8")
+        expect(page.locator("#include-notes")).not_to_be_checked()
         page.reload()
         page.check("#immediate")
         login()
@@ -239,6 +256,8 @@ def exercise(browser, url, token, mobile):
         say_by_text("Bonjour", "Salut")
         assert "preview_frame" not in written_posts[-1]
         say_by_text("Que vois-tu ?", "zibou")
+        expect(page.locator("#vision-status")).to_contain_text("128 × 128 px · 1 zone")
+        say_by_text("Regarde !", "zibou")
         assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
         say_by_text("Ça, ce sont des zibou.", "s’appelle zibou")
         assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
@@ -428,6 +447,27 @@ def exercise(browser, url, token, mobile):
         for expected, received in zip(poses, [uploads[0]["sample"], *uploads[0]["extra"]], strict=True):
             assert all(abs(a - b) <= 3 for a, b in zip(b64decode(expected), b64decode(received), strict=True))
         uploads.clear()
+        # A joint comparison is explicit, never a search across slots.
+        page.click("#pair-profile")
+        expect(page.locator("#identity-status")).to_contain_text("accord conjoint")
+        page.select_option("#modality","voice")
+        page.fill("#alias","Zilane")
+        for action in ("save", "pair"):
+            page.fill("#profile-pass","essai fictif local 483")
+            for box in ("supervisor","participant","retention"):
+                page.check("#"+box)
+            if action == "pair":
+                page.check("#joint-consent")
+            page.click("#"+action+"-profile")
+            expect(page.locator("#identity-status")).to_contain_text("maintenant")
+            page.evaluate("vowel()")
+            expect(page.locator("#identity-status")).to_contain_text(
+                "Profil chiffré" if action=="save" else "Zilane", timeout=8000)
+            expect(page.locator("#joint-consent")).not_to_be_checked()
+        page.once("dialog",lambda dialog:dialog.accept())
+        page.click("#delete-profile")
+        expect(page.locator("#identity-status")).to_contain_text("révoqué")
+        page.select_option("#modality","face")
         page.once("dialog",lambda dialog:dialog.accept())
         page.click("#delete-profile")
         expect(page.locator("#identity-status")).to_contain_text("révoqué")
@@ -604,7 +644,11 @@ def run(root):
     initialize_workspace(root)
     env = build_environment(root, {})
     env["CHAPPIE_PROFILE"] = "ultra_intelligent_recipe"
-    app = create_recipe_app(env, None, stream=connect, live_turn_limit=None, identity=True)
+    # Exercise version-specific counters even in an unarchived test checkout.
+    version = Path(__file__).with_name("accelerated_revision.txt").read_text().strip()
+    if version.startswith("$Format"):
+        version = "a" * 40  # isolated synthetic journal only
+    app = create_recipe_app(env, None, stream=connect, live_turn_limit=None, identity=True, version=version)
     with socket.socket() as sock, sync_playwright() as pw:
         sock.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{sock.getsockname()[1]}/recipe"

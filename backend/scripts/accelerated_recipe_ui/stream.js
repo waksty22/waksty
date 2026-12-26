@@ -370,6 +370,7 @@ const threeFace = field("three-face");
 threeFace.onchange = ()=>{ if(capture?.privateTrial) cancelCapture(); };
 function clearPrivate() {
   threeFace.checked = false;
+  field("joint-consent").checked = false;
   field("three-face-choice").hidden = mode.value !== "face";
   field("profile-pass").value = "";
   field("retention").checked = false;
@@ -461,14 +462,18 @@ async function revoke(kind) {
 async function privateRequest(kind,action,owner,ticket,body) {
   const response = await fetch("/recipe/volunteers/"+kind.replace(":","/")+"/"+action,{
     method:"POST", credentials:"omit", cache:"no-store", body, signal:owner?.controller.signal,
-    headers:{...auth(),"X-Three-Views":owner?.batch?"yes":"no","X-Ticket":ticket||"","X-Retention":field("retention").checked?"yes":"no",
+    headers:{...auth(),"X-Joint-Consent":owner?.pair && field("joint-consent").checked?"yes":"no","X-Three-Views":owner?.batch?"yes":"no","X-Ticket":ticket||"","X-Retention":field("retention").checked?"yes":"no",
       "X-Participant":participant.checked?"yes":"no","X-Supervisor":supervisor.checked?"yes":"no"}
   });
   if (!response.ok) throw new Error();
   return response.json();
 }
-async function privateTrial(action) {
-  const kind = selectedProfile(), pass = field("profile-pass"), name = alias.value.trim();
+async function privateTrial(action, pair=false) {
+  if (pair && (!field("joint-consent").checked || !currentView())) {
+    notice.textContent = "Active la caméra et confirme l’accord conjoint avant cette comparaison.";
+    return;
+  }
+  const kind = pair ? "pair:"+profileSlot.value : selectedProfile(), pass = field("profile-pass"), name = alias.value.trim();
   if (action==="revoke") {
     if (!confirm("Effacer définitivement le profil local "+profileSlot.value+" ("+mode.selectedOptions[0].text+") ?")) return;
     if (capture?.privateTrial) cancelCapture();
@@ -490,7 +495,7 @@ async function privateTrial(action) {
     notice.textContent = "Termine les autres captures avant cet essai.";
     return;
   }
-  const owner = capture = {controller:new AbortController(),privateTrial:true,
+  const owner = capture = {controller:new AbortController(),privateTrial:true,pair,
     batch:action==="enroll" && kind.startsWith("face:") && threeFace.checked};
   profileSlot.disabled = mode.disabled = alias.disabled = true;
   owner.deadline = setTimeout(()=>{if(capture===owner) {
@@ -501,8 +506,8 @@ async function privateTrial(action) {
     const {ticket} = await privateRequest(kind,"reserve",owner);
     if (capture!==owner) return;
     const frames = [];
-    for (let i=0;i<(owner.batch?3:1);i++) {
-      if (i) {
+    for (let i=0;i<(pair?2:owner.batch?3:1);i++) {
+      if (i && owner.batch) {
         notice.textContent = i===1 ? "Première vue prise. Tourne légèrement à gauche (2 s)." :
           "Deuxième vue prise. Tourne légèrement à droite (2 s).";
         await new Promise((resolve,reject)=>{
@@ -512,7 +517,7 @@ async function privateTrial(action) {
       }
       if (capture!==owner || !participant.checked || !supervisor.checked ||
           !field("retention").checked || (owner.batch && !threeFace.checked)) return;
-      const sample = kind.startsWith("face:") ? faceFrame() : await voiceFrame(owner);
+      const sample = (pair ? i===1 : kind.startsWith("face:")) ? faceFrame() : await voiceFrame(owner);
       if (capture!==owner) return;
       owner.mic?.getTracks().forEach(track=>track.stop());
       const bytes = new Uint8Array(sample.buffer || sample, sample.byteOffset || 0, sample.byteLength);
@@ -526,7 +531,8 @@ async function privateTrial(action) {
       }
       frames.push(encoded);
     }
-    const body = JSON.stringify({phrase:pass.value,alias:name,sample:frames[0],
+    const body = JSON.stringify(pair ? {phrase:pass.value,voice:frames[0],face:frames[1]} :
+      {phrase:pass.value,alias:name,sample:frames[0],
       ...(owner.batch ? {extra:frames.slice(1)} : {})});
     pass.value = "";
     owner.submitted = true;
@@ -542,6 +548,8 @@ async function privateTrial(action) {
 for(const [id,action] of Object.entries({save:"enroll",append:"append",check:"verify",delete:"revoke"})) {
   field(id+"-profile").onclick = ()=>privateTrial(action);
 }
+field("pair-profile").onclick = ()=>privateTrial("verify", true);
+field("joint-consent").onchange = ()=>{ if(capture?.pair) cancelCapture(); };
 field("retention").onchange = ()=>{ if(capture?.privateTrial) cancelCapture(); };
 async function compare(action) {
   const kind = selectedProfile();

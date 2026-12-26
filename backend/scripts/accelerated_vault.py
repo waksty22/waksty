@@ -126,6 +126,32 @@ def apply(workspace, slot, version, action, data):
     }
 
 
+def _pair_revision(workspace, position):
+    with ledger(workspace) as db:
+        return tuple(db.execute(
+            "SELECT slot, revision FROM volunteers WHERE slot IN (?,?) ORDER BY slot",
+            ("face:" + position, "voice:" + position),
+        ))
+
+
+def _pair(workspace, position, versions, data):
+    """Only compare two references selected together for this one trial."""
+    unknown = {"result": "uncertain", "alias": None}
+    if len(versions) != 2:
+        return unknown
+    results = []
+    for slot, version in versions:
+        mode = slot.split(":")[0]
+        results.append(apply(workspace, slot, version, "verify",
+                             {"phrase": data.get("phrase"), "sample": data.get(mode)}))
+    # A revocation while the other modality was being checked invalidates both.
+    if _pair_revision(workspace, position) != versions:
+        raise HTTPException(409)
+    if results[0] == results[1] and results[0]["result"] == "similar":
+        return results[0]
+    return unknown
+
+
 def register_vault(app, authorize, workspace):
     tickets = {}
     guard = asyncio.Lock()
@@ -140,11 +166,14 @@ def register_vault(app, authorize, workspace):
     ):
         authorize(authorization)
         if (
-            mode not in ("face", "voice")
+            mode not in ("face", "voice", "pair")
             or position not in ("1", "2", "3")
             or action not in ("reserve", "enroll", "append", "verify", "revoke")
         ):
             raise HTTPException(404)
+        if mode == "pair" and (action not in ("reserve", "verify")
+                               or request.headers.get("x-joint-consent") != "yes"):
+            raise HTTPException(403)
         slot = mode + ":" + position
         body = bytearray()
         try:
@@ -157,7 +186,10 @@ def register_vault(app, authorize, workspace):
             ):
                 raise HTTPException(403)
             if action == "reserve":
-                version = await run_in_threadpool(revision, workspace, slot)
+                if mode == "pair":
+                    version = await run_in_threadpool(_pair_revision, workspace, position)
+                else:
+                    version = await run_in_threadpool(revision, workspace, slot)
                 ticket = secrets.token_urlsafe(32)
                 tickets[slot] = (ticket, version, monotonic() + 60)
                 return {"ticket": ticket}
@@ -175,7 +207,7 @@ def register_vault(app, authorize, workspace):
                 and request.headers.get("x-three-views") == "yes"
             )
             async for chunk in request.stream():
-                if len(body) + len(chunk) > (234000 if batch else 134000):
+                if len(body) + len(chunk) > (234000 if batch or mode == "pair" else 134000):
                     raise HTTPException(413)
                 body.extend(chunk)
             if guard.locked():
@@ -188,6 +220,10 @@ def register_vault(app, authorize, workspace):
                     raise ValueError("Separate passphrase required")
                 if batch != ("extra" in data):
                     raise HTTPException(403)
+                if mode == "pair":
+                    if set(data) != {"phrase", "face", "voice"}:
+                        raise ValueError("Expected two captures")
+                    return await run_in_threadpool(_pair, workspace, position, pending[1], data)
                 return await run_in_threadpool(
                     apply, workspace, slot, pending[1], action, data
                 )

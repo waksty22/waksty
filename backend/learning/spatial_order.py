@@ -4,7 +4,13 @@ from collections import defaultdict
 
 from .object_learning import _require_known_object
 
+# Proximity is symmetric and never transitive. Only an explicit pair
+# supports distance, even if both endpoints are close to a third object.
+DISTANCES = {"près de", "loin de"}
 INVERSE = {
+    "au-dessus de": "au-dessous de",
+    "au-dessous de": "au-dessus de",
+    **{relation: relation for relation in DISTANCES},
     "à gauche de": "à droite de",
     "à droite de": "à gauche de",
     "devant": "derrière",
@@ -18,6 +24,18 @@ def relative_position(db, owner, first, second, direction):
         raise ValueError("Unknown axis")
     _, left = _require_known_object(db, owner, first)
     _, right = _require_known_object(db, owner, second)
+    if direction in DISTANCES:
+        predicates = {row[0] for row in db.execute(
+            """SELECT DISTINCT predicate FROM world_relations
+               WHERE user_id=? AND source_type IN ('taught','confirmed')
+               AND predicate IN ('près de','loin de')
+               AND ((subject_id=? AND object_id=?) OR (subject_id=? AND object_id=?))""",
+            (owner, left, right, right, left),
+        )}
+        if len(predicates) != 1 or left == right:
+            return {"relation": None, "steps": None,
+                    "uncertain": left == right or len(predicates) > 1}
+        return {"relation": predicates.pop(), "steps": 1, "uncertain": False}
     rows = db.execute(
         """
         SELECT subject_id, predicate, object_id FROM world_relations

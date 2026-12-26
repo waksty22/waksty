@@ -10,7 +10,7 @@
 <label for="token">Clé de la recette mobile</label>
 <input id="token" type="password" autocomplete="current-password" required placeholder="Clé d’accès de la recette">
 <label><input id="immediate" type="checkbox"> Apprendre dès la première explication</label>
-<p class="hint">J’autorise Chappie à retenir directement les prénoms fictifs, surnoms et définitions explicites dans le chat et Gemini Live pour cette session. Les changements de nom restent à confirmer. Aucun profil vocal ou facial n’est créé.</p>
+<p class="hint">J’autorise Chappie à retenir directement les prénoms fictifs, surnoms, préférences fictives et définitions explicites dans le chat et Gemini Live pour cette session. Les changements de nom restent à confirmer. Aucun profil vocal ou facial n’est créé.</p>
 <button class="primary">Ouvrir la conversation</button><p role="status" id="login-status"></p>
 <small>Espace de test partagé par les détenteurs de cette clé. Utilise des exemples fictifs. La recette hébergée repart à vide au redémarrage. Sur PC, les acquis restent dans le dossier de recette.</small>
 </form>
@@ -36,6 +36,8 @@
 <div id="layout">
 <section id="discussion" aria-label="Conversation">
 <div class="history-actions">
+<button type="button" data-open="validation">Mes essais</button>
+<button type="button" id="return-test" hidden>Retour au verdict</button>
 <button id="older" hidden>Messages précédents</button>
 </div>
 <div id="conversation" role="log" tabindex="0" aria-label="Historique" aria-live="polite" aria-relevant="additions"></div>
@@ -68,15 +70,21 @@
 <p>Les essais humains restent distincts des tests automatiques de Chappie normal. Aucun transfert automatique.</p>
 <p id="validation-note" role="status"></p>
 <div id="validation-panel" hidden>
-<label>Campagne de 22 scénarios<select id="scenario"></select></label>
+<p id="campaign-summary" role="status"></p>
+<label>Campagne de 36 scénarios<select id="scenario"></select></label>
 <label>Étape<select id="stage"></select></label>
 <label>Objectif<select id="check"></select></label>
 <div id="protocol"></div>
+<button class="primary" type="button" id="launch-test" hidden>Lancer cet essai</button>
+<p class="hint">Aucun lancement ne donne accès automatiquement au micro, à la caméra ou à Gemini.</p>
 <form id="observation">
 <label id="external-label" hidden>Essai externe uniquement. Indique le SHA Git du logiciel normal réellement testé, jamais une clé.<input id="external-sha" pattern="[a-f0-9]{40}" minlength="40" maxlength="40" autocomplete="off"></label>
 <label>Appareil<select id="device" required><option value="">Choisir</option><option>Android</option><option>Windows</option><option>Autre</option></select></label>
 <div class="features"><button type="button" id="pass">Réussite</button><button type="button" id="fail">Échec</button></div>
 <label>Résultat observé<select id="outcome" required></select></label>
+<label>Observation facultative, 240 caractères au maximum
+<textarea id="trial-note" maxlength="240" rows="2" placeholder="Sans nom, identifiant, clé ni transcription privée"></textarea></label>
+<small>Texte visible des détenteurs de la clé de recette, inclus dans la sauvegarde chiffrée.</small>
 <label>Délai mesuré en ms (facultatif)<input type="number" id="elapsed" min="0" max="3600000" step="1"></label>
 <label id="trace-option" hidden><input type="checkbox" id="attach-turn"> Joindre les durées disponibles et la référence de l’échange <span id="turn-code"></span></label>
 <button id="record-check" type="submit">Enregistrer mon essai</button>
@@ -84,6 +92,7 @@
 <p id="validation-status" role="status"></p>
 <h2>Essais humains déclarés</h2>
 <div id="attempts"></div>
+<label><input id="include-notes" type="checkbox"> Inclure mes observations relues dans le prochain export</label>
 <button type="button" id="download-checks">Exporter la checklist et les résultats</button>
 </div></details>
 
@@ -174,6 +183,8 @@
 <button id="save-profile">Créer avec le pseudonyme</button>
 <button id="append-profile">Ajouter une vue ou une phrase (3 maximum)</button>
 <button id="check-profile">Comparer au profil du PC</button>
+<label><input id="joint-consent" type="checkbox"> Le participant et le superviseur autorisent une comparaison conjointe unique du visage et de la voix. Utilise deux profils privés du même volontaire, sous le même numéro, le même pseudonyme et la même phrase. Active la caméra avant de parler. Aucun lien permanent ne sera créé.</label>
+<button id="pair-profile" type="button">Comparer ensemble mon visage et ma voix</button>
 <button id="delete-profile">Révoquer et effacer sur ce PC</button></details>
 <p role="status" id="identity-status"></p></details>
 <p class="hint">Les réponses générées restent dans l’historique. Les enseignements explicites sont conservés. Une correction peut demander confirmation.</p>

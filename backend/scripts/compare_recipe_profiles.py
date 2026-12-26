@@ -175,7 +175,7 @@ def exercise(profile, sha):
     extended = Path("backend/learning/spatial_order.py").exists()
     if extended:
         from learning.sound_events import sound_event
-        from learning.spatial_order import relative_position
+        from learning.spatial_order import relative_position, INVERSE
         from learning.volunteer_features import descriptor, resemblance
         from tests.test_sound_events import transient
         import numpy as np
@@ -188,6 +188,10 @@ def exercise(profile, sha):
         associate_word_with_observation(db,owner,label,sample["observation_id"],"Validation synthétique")
         upsert_world_entity(db,owner,"object:"+label,"object",{"label":label},"confirmed")
         add_world_relation(db,owner,"object:deliro","object:mopire",relation_type="derrière",source_type="taught")
+        if "près de" in INVERSE:
+            for a,b in (("veloro","mopire"),("mopire","deliro")):
+                for predicate in ("au-dessus de","près de"):
+                    add_world_relation(db,owner,"object:"+a,"object:"+b,relation_type=predicate,source_type="taught")
     db.commit()
     db.close()
     with sqlite3.connect("file:comparison.db?mode=rw", uri=True) as db:
@@ -233,6 +237,12 @@ def exercise(profile, sha):
             assert score=="similar"
             extra={"event_after_restart":event["candidate"],"taught_order":order,
                    "synthetic_audio_features":score}
+            if "près de" in INVERSE:
+                height=relative_position(db,owner,"deliro","veloro","au-dessus de")
+                assert height == {"relation":"au-dessous de","steps":2,"uncertain":False}
+                assert relative_position(db,owner,"mopire","veloro","loin de")["relation"]=="près de"
+                assert not relative_position(db,owner,"veloro","deliro","près de")["relation"]
+                extra.update(vertical=height, distance="direct_pair_only")
     # Work in the same reopened comparison database and under both owner IDs.
     # Do this after observing the spontaneous question so the new experiment
     # cannot serve as a prompt for the earlier initiative.

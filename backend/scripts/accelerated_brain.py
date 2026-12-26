@@ -55,7 +55,7 @@ def database(workspace):
             """SELECT name FROM sqlite_master WHERE type IN ('table','index')
                AND name IN ('recipe_turns','object_property_history','recipe_first',
                'recipe_last','recipe_visual_receipts','recipe_conversational_names',
-               'memories_v19','affective_history','causal_experiments','recipe_associations')"""
+               'memories_v19','affective_history','preference_evidence','causal_experiments','recipe_associations')"""
         )}
         if "recipe_turns" not in schema:
             init_language_tables(db)
@@ -94,7 +94,7 @@ def database(workspace):
                     DEFERRABLE INITIALLY DEFERRED)""")
         if "memories_v19" not in schema:
             initialize_teaching_memory(db)
-        if "affective_history" not in schema:
+        if not {"affective_history", "preference_evidence"}.issubset(schema):
             development.init_development_tables(db)
         if "causal_experiments" not in schema:
             causal_learning.init_causal_learning_tables(db)
@@ -181,7 +181,15 @@ def knowledge(workspace, query):
     with database(workspace) as db:
         db.execute("BEGIN")
         definitions, visual = _known_items(db, query)
+        preferences = db.execute("""
+            SELECT domain, preference FROM preference_evidence WHERE id IN (
+                SELECT MAX(id) FROM preference_evidence WHERE user_id=?
+                AND domain LIKE 'interlocuteur/%' AND basis='explicit_statement'
+                GROUP BY domain
+            ) ORDER BY id DESC LIMIT 100""", (OWNER,)).fetchall()
         return {"definitions":[dict(row) for row in definitions],
+                "preferences":[{"topic":r[0].split("/",1)[1],"value":r[1]} for r in preferences
+                               if query.casefold() in " ".join(r).casefold()],
                 "objects":[row[0] for row in visual], "views":visual_references(db,query)}
 
 
@@ -193,6 +201,16 @@ def context(workspace, query=""):
 
 def provider_context(ctx):
     """Send only the bounded, explicitly disclosed subset. Never include identity data."""
+    # Do not replay preference disclosures or corrections to the provider.
+    # Keep both halves of each ordinary turn together.
+    rows = ctx["recent"][-8:]
+    private = re.compile(r"\b(?:préfér\w*|préfère\w*|favori\w*)\b", re.I)
+    recent = []
+    for i, row in enumerate(rows[:-1]):
+        answer = rows[i+1]
+        if (row["role"] == "user" and answer["role"] == "assistant"
+                and not private.search(row["content"]) and not private.search(answer["content"])):
+            recent.extend((row, answer))
     return {
         "taught_facts": [fact[:250] for fact in ctx.get("taught_facts", [])[:6]],
         "personal_definitions": [
@@ -202,7 +220,7 @@ def provider_context(ctx):
         "personal_visual_labels": ctx["personal_visual_labels"][:12],
         "recent": [
             {"role": r["role"], "content": r["content"][:500]}
-            for r in ctx["recent"][-8:]
+            for r in recent
         ],
     }
 
@@ -448,7 +466,53 @@ def _recent_object(db, reference, visual_reference):
     return None
 
 
+def _preference_turn(db, key, message, teach):
+    """Use the shared preference ledger. Never infer a preference from a mention."""
+    if len(message) > 400:
+        return None
+    text = _identity_text(message)
+    word = r"[^\W\d_]+(?:[-'][^\W\d_]+)*"
+    domain = rf"({word}(?: {word}){{0,2}}?) (?:préférée?|favorite|favori)"
+    value = rf"({word}(?: {word}){{0,4}}?)"
+    ask = re.fullmatch(
+        rf"(?:(?:quelle? est|rappelle-moi|tu connais) (?:mon|ma) {domain}|"
+        rf"(?:quelle?|quelle? sorte de) ({word}) (?:est-ce que je préfère|je préfère|est ma préférée))",
+        text,
+    )
+    lesson = re.fullmatch(
+        rf"(?:mon|ma) {domain}(?: est|,? c'est) {value}(?: au lieu de {value})?", text
+    )
+    if not ask and not lesson:
+        return None
+    name = (ask[1] or ask[2]) if ask else lesson[1]
+    subject = "interlocuteur/" + name
+    if len(subject) > 100:
+        return None
+    row = db.execute(
+        """SELECT preference FROM preference_evidence
+           WHERE user_id=? AND domain=? AND basis='explicit_statement'
+           ORDER BY id DESC LIMIT 1""", (OWNER, subject)
+    ).fetchone()
+    if ask:
+        return (f"Pour « {name} », tu m’as dit préférer « {row[0]} »." if row else
+                f"Je ne connais pas encore ta préférence pour « {name} »."), False
+    new, old = lesson[2], lesson[3]
+    if (not teach or "?" in message or incomplete_utterance(message) or
+            re.search(r"\b(?:pas|ou|et|si|peut-être|probablement|parfois|non|jamais|sans|plus)\b", new)
+            or re.search(r"\b(?:au lieu|au lieu de|est|c'est|mais|un|une|le|la|de|du|des|pour|à|que)$", new)):
+        return "Je n’ai rien changé. Indique une préférence précise et confirme le mode d’apprentissage.", False
+    if row and row[0] == new:
+        return f"J’ai déjà retenu « {new} ».", False
+    if (old is not None and (not row or old != row[0])) or (row and not old):
+        return "Pour corriger, précise la nouvelle préférence au lieu de la précédente.", False
+    development.record_preference(db, OWNER, subject, new, f"Déclaration explicite, tour {key}")
+    return f"J’ai retenu ta préférence pour « {name} » — « {new} ».", True
+
+
 def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_reference=None):
+    preference = _preference_turn(db, key, message, immediate and can_teach)
+    if preference:
+        return preference
     event = _event_dialogue(db, message, immediate and can_teach)
     if event:
         return event
@@ -1078,6 +1142,8 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     vision = None
     if camera_active and (label or visual_question):
         vision = {"status": "multiple" if views else frame_status, "reason": frame_reason,
+                  "frame_size": list(frame[:2]) if frame is not None and len(frame) >= 2 else None,
+                  "regions": len(views) or int(outline is not None),
                   "recognition": recognition, "views_learned": 1 + len(other_views) if visual_lesson else 0}
     stored = converse(
         workspace, key, message, vision=vision, live_reply=reply, live_query=query,

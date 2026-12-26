@@ -202,3 +202,53 @@ def test_previous_vault_voice_format_still_compares_without_reenrollment(tmp_pat
     assert apply(ws,slot,version,"verify",data)=={"result":"similar","alias":"Lifora"}
     revision(ws,slot,erase=True)
     assert apply(ws,slot,version+1,"verify",data)=={"result":"unknown"}
+
+
+def test_pair_requires_both_references_each_consent_and_no_revocation(tmp_path, monkeypatch):
+    from base64 import b64encode
+    from tests.test_accelerated_archive import client_at, PASSWORD
+    import accelerated_vault as vault
+
+    ws = tmp_path / "pair"
+    initialize_workspace(ws)
+    consent = {"X-Participant":"yes", "X-Supervisor":"yes", "X-Retention":"yes",
+               "X-Joint-Consent":"yes"}
+    path = "/recipe/volunteers/"
+    samples = {"face":b64encode(draw()).decode(),
+               "voice":b64encode(voiced(125,[0,1,2,3])).decode()}
+    joint = dict(phrase=PASSWORD, **samples)
+    with client_at(ws) as client:
+        def send(mode, payload, action="enroll", number="1"):
+            url = path + mode + "/" + number + "/"
+            ticket = client.post(url+"reserve",headers=consent).json()["ticket"]
+            return client.post(url+action,headers={**consent,"X-Ticket":ticket},json=payload)
+
+        for key in consent:
+            assert client.post(path+"pair/1/reserve",headers={**consent,key:"no"}).status_code==403
+        assert client.post(path+"pair/1/enroll",headers=consent).status_code == 403
+        assert send("pair",joint,"verify").json()["alias"] is None
+        for mode, sample in samples.items():
+            assert send(mode,dict(phrase=PASSWORD,alias="Syvale",sample=sample)).is_success
+        assert send("pair",joint,"verify","2").json()["alias"] is None
+        assert send("pair",joint,"verify").json() == {"result":"similar","alias":"Syvale"}
+        assert send("pair",dict(joint,face=b64encode(draw(2,14)).decode()),"verify").json()["alias"] is None
+        assert send("pair",dict(joint,voice=b64encode(voiced(225,[0,1,2,3])).decode()),"verify").json()["alias"] is None
+        assert send("pair",dict(joint,phrase=PASSWORD+"!"),"verify").status_code == 422
+        assert client.post(path+"voice/1/revoke").is_success
+        assert send("pair",joint,"verify").json()["alias"] is None
+        assert send("voice",dict(phrase=PASSWORD,alias="Ravilo",sample=samples["voice"])).is_success
+        assert send("pair",joint,"verify").json()["alias"] is None
+        assert client.post(path+"voice/1/revoke").is_success
+        assert send("voice",dict(phrase=PASSWORD,alias="Syvale",sample=samples["voice"])).is_success
+        original = vault.apply
+
+        def revoke_after_face(workspace, slot, version, action, data):
+            result = original(workspace,slot,version,action,data)
+            if slot == "face:1":
+                vault.revision(workspace,slot,True)
+            return result
+
+        monkeypatch.setattr(vault,"apply",revoke_after_face)
+        assert send("pair",joint,"verify").status_code == 409
+        assert not client.get("/recipe/history").json()["messages"]
+        assert b"Syvale" not in (ws/"recipe.sqlite3").read_bytes()

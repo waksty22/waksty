@@ -12,7 +12,7 @@ from accelerated_brain import database
 from accelerated_protocols import PROTOCOLS, CAMPAIGN, PAIR, TRIALS
 
 REGISTRY = Path(__file__).resolve().parents[1] / "docs" / "chappie_objectifs.json"
-IN_APP = set("A1 A2 B1 B3 B4 C2 C3 C5 C6 D1 D2 D3 D6 D7 E1 E2 E3 E5 F2 G1 H2 I1 I2".split())
+IN_APP = set("A1 A2 B1 B3 B4 C2 C3 C5 C6 D1 D2 D3 D6 D7 E1 E2 E3 E5 F2 F3 G1 H2 I1 I2".split())
 LIVE = set("A2 B4 D1 D2 D3 D6 D7".split())
 CAMERA = set("C3 E1 E5".split())
 OUTCOMES = {
@@ -27,6 +27,18 @@ OUTCOMES = {
     "permissions": "Accès ou consentement incorrect",
     "interface": "Commande ou annonce inaccessible",
 }
+
+
+# Numeric IDs remain stable across archives. An exercise can serve several goals.
+OBJECTIVES = {
+    1:[21,22], 2:[1,2,14,33], 3:[2,12,23,24,25,30,31], 4:[1,3,23,24],
+    5:[2,13,24,32], 6:[13,32], 7:[3,12], 8:[4,5,6,26], 9:[3,4],
+    10:[4,5,6,7,26], 11:[8,27,36], 12:[9,28,36], 13:[29], 14:[11,19,20,34],
+    15:[10,11,19,20], 16:[3,10,11,12,29,36], 17:[16,30], 18:[18,31],
+    19:[14,25,30], 20:[17], 21:[7,18], 22:[33,34,35], 23:[8,9,21,27,28,32,36],
+    24:[13,19,20,33], 25:list(range(1, len(CAMPAIGN)+1)),
+}
+LOCAL_ONLY = {13, 27, 28, 32, 36}
 
 
 Metric = Literal[
@@ -48,6 +60,7 @@ class Observation(BaseModel):
     turn: UUID | None = None
     timings: dict[Metric, Annotated[float, Field(strict=True, ge=0, le=3600000, allow_inf_nan=False)]] | None = None
     scenario: int | None = Field(default=None, ge=1, le=len(CAMPAIGN), strict=True)
+    note: str | None = Field(default=None, min_length=1, max_length=240, strict=True)
     elapsed_ms: int | None = Field(default=None, ge=0, le=3600000, strict=True)
 
 
@@ -73,7 +86,8 @@ def checklist(live, identity):
             id=key, title=item["description"], expected=item["acceptance"],
             comparison=PAIR[key[0]], scenarios=[
                 dict(number=n, exercise=step, expected=result, device=TRIALS[n][0],
-                     setup=TRIALS[n][1], instructions=TRIALS[n][2], failure=TRIALS[n][3],
+                     goals=[f"CE{i:02}" for i, ids in OBJECTIVES.items() if n in ids],
+                     local_only=n in LOCAL_ONLY, setup=TRIALS[n][1], instructions=TRIALS[n][2], failure=TRIALS[n][3],
                      evidence=TRIALS[n][4], minutes=TRIALS[n][5])
                 for n, (target, step, result) in enumerate(CAMPAIGN, 1) if target == key
             ],
@@ -100,6 +114,8 @@ def register_validation(app, authenticate, workspace, *, version, hosted, live, 
         db.execute("""CREATE TABLE IF NOT EXISTS recipe_attempt_scenario (
             attempt TEXT PRIMARY KEY REFERENCES recipe_validation(attempt), scenario INTEGER NOT NULL)""")
 
+        db.execute("""CREATE TABLE IF NOT EXISTS recipe_attempt_notes (
+            attempt TEXT PRIMARY KEY REFERENCES recipe_validation(attempt), note TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS recipe_attempt_timings (
             attempt TEXT PRIMARY KEY REFERENCES recipe_validation(attempt), payload TEXT NOT NULL)""")
 
@@ -108,7 +124,8 @@ def register_validation(app, authenticate, workspace, *, version, hosted, live, 
         authenticate(authorization)
         with database(workspace) as db:
             journal(db)
-            rows = db.execute("""SELECT v.*, s.scenario, t.payload FROM recipe_validation v
+            rows = db.execute("""SELECT v.*, s.scenario, t.payload, n.note FROM recipe_validation v
+                LEFT JOIN recipe_attempt_notes n USING(attempt)
                 LEFT JOIN recipe_attempt_scenario s USING(attempt)
                 LEFT JOIN recipe_attempt_timings t USING(attempt) ORDER BY v.rowid DESC""").fetchall()
             attempts = []
@@ -128,7 +145,12 @@ def register_validation(app, authenticate, workspace, *, version, hosted, live, 
             raise HTTPException(422, "Essai de recette ou observation invalide.")
         if data.scenario is not None and CAMPAIGN[data.scenario-1][0] != data.objective:
             raise HTTPException(422, "Scénario incompatible")
-        if data.scenario == 13 and hosted and data.outcome == "observed":
+        if data.note is not None:
+            token = authorization.removeprefix("Bearer ").strip()
+            if (data.note != data.note.strip() or (token and token in data.note)
+                    or re.search(r"[\x00-\x1f\x7f]|https?://|@|bearer |[a-z0-9_=-]{24,}|\d{7}", data.note, re.I)):
+                raise HTTPException(422, "Observation non conforme. Évite tout identifiant personnel.")
+        if data.scenario in LOCAL_ONLY and hosted and data.outcome == "observed":
             raise HTTPException(422, "Reprise à vérifier sur la copie locale")
         if data.timings is not None and not data.turn:
             raise HTTPException(422, "Les durées exigent une référence")
@@ -165,4 +187,9 @@ def register_validation(app, authenticate, workspace, *, version, hosted, live, 
             sample = db.execute("SELECT payload FROM recipe_attempt_timings WHERE attempt=?", values[:1]).fetchone()
             if (json.loads(sample[0]) if sample else None) != data.timings:
                 raise HTTPException(409, "Durées différentes pour cet essai")
-            return dict(row, scenario=data.scenario, timings=data.timings)
+            if inserted.rowcount and data.note is not None:
+                db.execute("INSERT INTO recipe_attempt_notes VALUES (?,?)", (values[0], data.note))
+            saved = db.execute("SELECT note FROM recipe_attempt_notes WHERE attempt=?", values[:1]).fetchone()
+            if (saved[0] if saved else None) != data.note:
+                raise HTTPException(409, "Observation différente pour cet essai")
+            return dict(row, scenario=data.scenario, timings=data.timings, note=data.note)

@@ -119,7 +119,7 @@ def test_campaign_replay_does_not_close_objectives(tmp_path):
     with opened(ws) as client:
         report = client.get(URL).json()
         probes = {s["number"]:o["id"] for o in report["objectives"] for s in o["scenarios"]}
-        assert sorted(probes) == list(range(1,23))
+        assert sorted(probes) == list(range(1,37))
         data = dict(attempt=str(uuid4()), session=report["session"], objective=probes[8],
                     outcome="permissions", device="Android", scenario=8)
         assert client.post(URL, json={**data,"scenario":20}).status_code==422
@@ -151,9 +151,43 @@ def test_each_guided_trial_has_actions_limits_and_no_default_verdict(tmp_path):
         report = client.get(URL).json()
         assert report["attempts"] == []
         steps = [s for item in report["objectives"] for s in item["scenarios"]]
-        assert sorted(s["number"] for s in steps) == list(range(1,23))
+        assert sorted(s["number"] for s in steps) == list(range(1,37))
         for step in steps:
             assert all(step[key].strip() for key in ("exercise", "setup", "device",
                        "expected", "instructions", "failure", "evidence"))
             assert 0 < step["minutes"] <= 30
             assert "outcome" not in step
+
+
+def test_campaign_replay_note_and_mapping_are_separate_from_cognition(tmp_path):
+    ws = tmp_path / "dashboard"
+    with opened(ws) as client:
+        report = client.get(URL).json()
+        probes = {s["number"]:s for o in report["objectives"] for s in o["scenarios"]}
+        assert set(range(1,37)) == probes.keys()
+        assert {k for p in probes.values() for k in p["goals"]} == {f"CE{i:02}" for i in range(1,26)}
+        data = dict(attempt=str(uuid4()), session=report["session"], objective="F3",
+                    outcome="wrong", device="Windows", scenario=31, note="Cause et effet inversés")
+        for invalid in ("   ", "a"*241, "Bearer essai", "prenom@exemple.fr",
+                        client.headers["authorization"].split()[1], "clé\nprivée"):
+            assert client.post(URL, json={**data, "note":invalid}).status_code == 422
+        with ThreadPoolExecutor(2) as pool:
+            result = list(pool.map(lambda _: client.post(URL, json=data).json(), range(2)))
+        assert result[0] == result[1] and result[0]["note"] == data["note"]
+        assert client.post(URL,json={**data,"note":"Autre observation"}).status_code == 409
+        assert not history(ws) and data["note"] not in str(context(ws))
+    with opened(ws) as reopened:
+        assert reopened.get(URL).json()["attempts"] == result[:1]
+    with opened(tmp_path/"separate") as other:
+        assert not other.get(URL).json()["attempts"]
+
+
+def test_hosted_cannot_claim_restored_archive(tmp_path):
+    from tests.test_accelerated_archive import client_at
+    ws = tmp_path/"hosted"
+    initialize_workspace(ws)
+    with client_at(ws, True) as client:
+        data = dict(attempt=str(uuid4()), session=client.get(URL).json()["session"],
+                    objective="B1", outcome="observed", device="Windows", scenario=32)
+        assert client.post(URL,json=data).status_code == 422
+        assert client.post(URL,json={**data,"outcome":"missing"}).is_success

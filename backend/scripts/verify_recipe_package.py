@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory() as root:
                     probe["number"]
                     for item in info["objectives"]
                     for probe in item["scenarios"]
-                ) == list(range(1, 23))
+                ) == list(range(1, 37))
 
                 def say(text):
                     key = str(uuid4())

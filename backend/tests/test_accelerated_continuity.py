@@ -173,3 +173,60 @@ def test_explicit_audio_intent_does_not_authorize_truncated_lessons(tmp_path):
         assert not answer["personal_learning"] and not answer["saved"]
     with database(ws) as db:
         assert not db.execute("SELECT 1 FROM recipe_turns").fetchone()
+
+
+def test_correct_position_keeps_other_axes_and_rejects_guesses(tmp_path):
+    ws = tmp_path / "moving"
+    initialize_workspace(ws)
+    for word, view in (("tavor", shoe((183,44,31))), ("finel", shoe((11,60,194)))):
+        assert decide_live(ws, word, "Ceci est un " + word, True, view, True)["visual_learned"]
+
+    def chat(message):
+        return converse(ws, str(uuid4()), message, immediate=True)
+
+    assert chat("Le tavor se trouve au-dessus du finel.")["personal_learning"]
+    assert chat("Le finel est proche du tavor.")["personal_learning"]
+    assert "au-dessous de" in chat("Où est le finel ?")["reply"]
+    assert "près de" in chat("Le tavor est loin du finel ?")["reply"]
+    assert not chat("Le tavor est loin du finel.")["personal_learning"]
+    assert not chat("Le tavor est maintenant loin du finel ?")["personal_learning"]
+    assert "près de" in chat("Où est le finel ?")["reply"]
+    assert chat("Le tavor est maintenant loin du finel.")["personal_learning"]
+    assert chat("Maintenant, le finel est au dessus du tavor.")["personal_learning"]
+    answer = decide_live(ws,"read","Où se trouve le finel ?",False,None,False)["reply"]
+    assert "au-dessus de" in answer and "loin de" in answer
+    assert "au-dessous" not in answer and "près de" not in answer
+    assert not chat("Le finel est désormais près du finel.")["personal_learning"]
+    assert not chat("Le finel est désormais près du rolivo.")["personal_learning"]
+
+
+def test_explicit_preferences_survive_corrections_without_provider_leak(tmp_path):
+    from accelerated_brain import context, provider_context, knowledge
+    ws = tmp_path / "private"
+    initialize_workspace(ws)
+    def chat(message, immediate=True):
+        return converse(ws, str(uuid4()), message, immediate=immediate)
+
+    assert "pas encore" in chat("Quelle est ma boisson préférée ?")["reply"]
+    for msg in ("Ma boisson préférée est la nadine ?", "Ma boisson préférée est peut-être napal",
+                "Ma boisson préférée est le", "Ma boisson préférée est vini ou vilo"):
+        assert not chat(msg)["personal_learning"]
+    lesson = "Ma boisson préférée, c'est la florelle."
+    assert not chat(lesson, False)["personal_learning"]
+    assert not decide_live(ws, "preview", lesson, False, None, False,
+                           immediate=True, live_preview=True)["personal_learning"]
+    assert not knowledge(ws, "")["preferences"]
+    assert chat(lesson)["personal_learning"]
+    assert not chat(lesson)["personal_learning"]
+    assert "florelle" in decide_live(ws,"ask","Quelle boisson je préfère ?", False,None,False)["reply"]
+    assert not chat("Ma boisson préférée est la lumine.")["personal_learning"]
+    assert not chat("Ma boisson préférée est la lumine au lieu de la dravine.")["personal_learning"]
+    assert decide_live(ws,"correct","Ma boisson préférée est la lumine au lieu de la florelle.",
+                       False,None,False,immediate=True)["personal_learning"]
+    with client_at(ws) as client:
+        assert client.get("/recipe/knowledge").json()["preferences"] == [
+            {"topic": "boisson", "value": "la lumine"}]
+    assert "lumine" in chat("Rappelle-moi ma boisson favorite.")["reply"]
+    assert "lumine" not in str(provider_context(context(ws)))
+    with database(ws) as db:
+        assert db.execute("SELECT COUNT(*) FROM preference_evidence").fetchone()[0] == 2

@@ -284,3 +284,15 @@ Le centre fournit les étapes détaillées des 22 essais, y compris les critère
 - Laboratoire Windows. Le constructeur package_recipe.py accepte en option --normal-candidate suivi du SHA de #672 pour préparer les trois archives de code isolées. Hors dépôt, ce laboratoire requiert les dépendances de recette, httpx 0.28.1 et pytest. Le laboratoire utilise des exemples synthétiques et vérifie aussi le maintien d’une hypothèse incertaine après deux résultats opposés, la séparation des propriétaires et le refus sans accord du superviseur. Le suivi G4 utilise le script du véritable main sans lancer le serveur normal. Les versions figées sont des échantillons de comparaison, sans droit de déploiement.
 
 La CI, le paquet, les bancs de mesure et les conditions de publication sont suivis dans l’issue #637. Le registre de la branche principale reste la référence pour les chiffres normaux.
+
+## Campagne CE01 à CE25 après la PR #673
+
+Le centre **Mes essais** conserve les numéros 1 à 22 et ajoute 23 à 36. La correspondance avec les 25 objectifs est dans `accelerated_validation.OBJECTIVES`. Les fiches détaillées se trouvent dans `accelerated_protocols.CAMPAIGN` et `TRIALS`. La procédure PC et téléphone figure dans `recipe_pc/ESSAIS-ANDROID.md`. La campagne est hors ligne par défaut. Les scénarios nécessitant le fournisseur restent en attente jusqu’à autorisation.
+
+* CE02 à CE06, CE19. Enseigner une préférence fictive dans une première conversation, la relire dans une autre, proposer une contradiction puis une correction explicite. Contrôler la valeur retenue après reprise et vérifier que le contexte fournisseur ne contient pas la préférence privée. Voir test_accelerated_continuity.py.
+* CE07 à CE10. Lire les dimensions et le nombre de régions exploitables du reçu visuel de ce tour. Comparer à une capture périmée ou inexploitable. Distinguer une segmentation exploitable, une ressemblance et un apprentissage enregistré. Voir verify_accelerated_browser.py et test_accelerated_written_camera.py.
+* CE11, CE12, CE16 et CE23. L’essai 36 compare ponctuellement les deux modalités du seul numéro choisi. Il exige un accord supplémentaire. Aucune identité persistante ne doit découler de la comparaison. Voir test_accelerated_volunteers.py.
+* CE01 et CE17. Les relations de hauteur sont orientées et les distances symétriques ne sont pas transitives. Un changement explicite remplace la relation directe du même axe. Une contradiction indirecte ne doit effacer aucune autre relation. Comparer à main puis au candidat #672 en précisant le SHA. Voir test_spatial_order.py.
+* CE25. Vérifier la reprise des essais, le dernier résultat par scénario et par version et le journal exporté sans notes par défaut. La sauvegarde privée de l’espace et l’export du journal sont distincts. Voir test_accelerated_validation.py.
+
+Les résultats de CI, la matrice détaillée et les limites de chaque version doivent être rapprochés du SHA de la branche et de l’issue #637. Le total des fiches ne mesure ni la maturité du logiciel ni les validations humaines.

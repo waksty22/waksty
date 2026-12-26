@@ -652,7 +652,28 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
             if _identity_text(text) in _NAME_CONFIRM:
                 db.execute("ROLLBACK TO compound_turn")
                 return "Confirme séparément la leçon à retenir.",False
-            result=_one_reply(db,key,text,can_teach=can_teach,immediate=immediate)
+            # A follow-up inside the same message must not silently jump
+            # to the previous conversation turn. Only bind to the adjacent act.
+            prior=clauses[index-1].surface if index else None
+            if prior and _identity_text(text) in {"et toi","et vous","et toi alors"}:
+                claim=_name_claim(conversation_intents.split_name_turn(prior) or prior)
+                if (claim and claim[0]=="user") or _identity_text(prior) in {"comment je m'appelle","quel est mon prénom","qui suis-je","quel est mon nom","et moi"}:
+                    result=(_own_name(db),False)
+                else:
+                    result=("À quel sujet de notre conversation fais-tu référence ?",False)
+            elif prior and isinstance(dialogue_plan.focus_intent(text),int):
+                topic=conversation_intents.parse(prior)
+                if topic and topic.kind in {"teach","replace","list"}:
+                    # Only use a list that was accepted, never a conflicting proposal.
+                    seq=ordered_concepts.recall(db,OWNER,topic.subject)
+                    if seq and seq.state=="usable" and (topic.kind=="list" or seq.members==tuple(topic.values)):
+                        result=accelerated_sequences.respond(db,OWNER,key,text,False,_recent_identity_turns,explicit_sequence=seq)
+                    else:
+                        result=("Je ne peux pas établir cet ordre. Quelle liste veux-tu utiliser ?",False)
+                else:
+                    result=_one_reply(db,key,text,can_teach=can_teach,immediate=immediate)
+            else:
+                result=_one_reply(db,key,text,can_teach=can_teach,immediate=immediate)
             if result is None and part.question:
                 result=(_local_reply(text,_context(db,text)),False)
             if result is None and _identity_text(text) in {"bonjour","salut","merci","coucou","bonsoir"}:

@@ -11,7 +11,7 @@ def _position(seq, index):
     return f"Dans « {seq.title} », position {index + 1} — « {seq.members[index]} »."
 
 
-def respond(db, owner, key, message, teach, recent):
+def respond(db, owner, key, message, teach, recent, *, explicit_sequence=None):
     # No parsing of assistant replies. The cursor and turn commit together,
     # including when the final transcript differs from a speculative preview.
     def remember(kind, title, offset=None, member=None):
@@ -64,7 +64,28 @@ def respond(db, owner, key, message, teach, recent):
         }
     )
     if operation or pronoun:
+        if isinstance(operation, int) and explicit_sequence is not None:
+            index = (
+                len(explicit_sequence.members) - 1 if operation == -1 else operation - 1
+            )
+            return position(explicit_sequence, index), False
         focus = last()
+        if (
+            isinstance(operation, int)
+            and focus
+            and not focus["focus"]
+            and "request_id" in focus.keys()
+        ):
+            lesson = parse(focus["message"])
+            if lesson and lesson.kind in {"teach", "replace", "list"}:
+                seq = memory.recall(db, owner, lesson.subject)
+                if (
+                    seq
+                    and seq.state == "usable"
+                    and (lesson.kind == "list" or seq.members == tuple(lesson.values))
+                ):
+                    index = len(seq.members) - 1 if operation == -1 else operation - 1
+                    return position(seq, index), False
         if focus and focus["focus"] == "position":
             seq = memory.recall(db, owner, focus["title"])
             offset = focus["offset"]

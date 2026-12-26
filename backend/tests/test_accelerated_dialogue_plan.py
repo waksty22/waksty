@@ -151,3 +151,17 @@ def test_mixed_confirmation_commit_and_reopen(ws, tmp_path):
     assert "Dorin" in say(target, "Comment je m’appelle ?")["reply"]
     assert "lierre" in say(target, "Que signifie zinar ?")["reply"]
     assert "luven" in say(target, "Quel est le premier cap ?")["reply"]
+
+
+def test_same_message_subject_precedes_previous_focus(ws):
+    assert "Chappie" in say(ws, "Je m’appelle Oline. Et toi ?")["reply"]
+    assert "Chappie" not in say(ws, "Quelle heure est-il ? Et toi ?")["reply"]
+    say(ws, "Les étages : rok, luf.")
+    assert "luf" in say(ws, "Le dernier ?")["reply"]
+    r = say(ws, "Les phares : Orin, Tove et Vara. Le premier ? Et après ?")
+    assert (
+        "position 1 — « orin »" in r["reply"] and "position 2 — « tove »" in r["reply"]
+    )
+    assert "rok" not in r["reply"]
+    r = say(ws, "Les phares : altor, dira. Le premier ?")
+    assert not r["personal_learning"] and "position 1" not in r["reply"]

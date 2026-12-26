@@ -136,6 +136,8 @@ def separated_views(rgba, width, height):
         if gradient is None:
             gradient = _border_palette(image[:,:,:3])
         if gradient is None:
+            gradient = _tile_model(image[:,:,:3])
+        if gradient is None:
             return []
         binary = gradient.astype(np.uint8)
     count, labels, stats, centers = cv2.connectedComponentsWithStats(binary)
@@ -245,6 +247,8 @@ def _segment(rgba: bytes, width: int, height: int) -> list[str]:
                     raise
     if original_reason == "busy_border":
         palette = _border_palette(image)
+        if palette is None:
+            palette = _tile_model(image)
         if palette is not None:
             return _dominant_mask(palette,width,height,original_reason)
     margin = max(2, min(width, height) // 24)
@@ -282,3 +286,73 @@ def matching_regions(views, colour):
         return []
     return [i for i,(_,surface) in enumerate(views)
             if surface and surface[4+index]>=166 and surface[10]<80]
+
+
+def _tile_model(image):
+    """Estimate a repeating two-axis pattern from margins only, never from the target."""
+    import numpy as np
+    import cv2
+    h,w=image.shape[:2]
+    if min(h,w)<64:
+        return None
+    def period(bands):
+        # Require at least three repeats and a non-flat support on both sides.
+        a=bands.astype(np.int16)
+        if np.max(np.ptp(a,axis=1))<48:
+            return None
+        for n in range(4,min(49,a.shape[1]//3+1)):
+            residual=np.abs(a[:,n:]-a[:,:-n]).max(axis=2)
+            if np.mean(residual>20)<.03 and residual.mean()<8:
+                return n
+        return None
+    px=period(np.concatenate((image[:4],image[-4:])))
+    py=period(np.concatenate((image[:,:4],image[:,-4:]),axis=1).transpose(1,0,2))
+    if not px or not py:
+        return None
+    # Compare independent extrapolations from top and bottom; reject occluded margins.
+    rows=np.arange(h)%py
+    top=image[rows].astype(np.int16)
+    bottom=image[h-py+(rows-h)%py].astype(np.int16)
+    if np.mean(np.abs(top-bottom).max(axis=2)>28)>.02:
+        return None
+    mask=(np.abs(image-(top+bottom)//2).max(axis=2)>32).astype(np.uint8)
+    if mask[:,[0,-1]].any():
+        return None
+    return cv2.morphologyEx(mask,cv2.MORPH_CLOSE,np.ones((3,3),np.uint8))
+
+
+def region_choice(views, criterion, previous=()):
+    """Compare projected area or displacement; no claim about physical scale or depth."""
+    import numpy as np
+    if len(views)<2:
+        return None
+    def stats(view):
+        rows,_=view
+        h,w=len(rows),len(rows[0])
+        y,x=np.nonzero(np.frombuffer("".join(rows).encode(),np.uint8).reshape(h,w)==49)
+        return len(x)/(h*w),np.array([x.mean()/w,y.mean()/h])
+    current=[stats(view) for view in views]
+    if criterion in {"small","large"}:
+        ranked=sorted(range(len(views)), key=lambda i: current[i][0],reverse=criterion=="large")
+        a,b=[current[i][0] for i in ranked[:2]]
+        return ranked[0] if min(a,b)<.8*max(a,b) else None
+    if criterion!="moved" or len(previous)!=len(views):
+        return None
+    before=[stats(view) for view in previous]
+    used=set()
+    moved=[]
+    for i,(area,center) in enumerate(current):
+        surface=views[i][1]
+        candidates=[j for j,(size,_) in enumerate(before)
+                    if .8<=area/size<=1.25 and surface and previous[j][1]
+                    and sum(abs(x-y) for x,y in zip(surface[:11],previous[j][1][:11]))<68]
+        if len(candidates)!=1 or candidates[0] in used:
+            return None
+        j=candidates[0]
+        used.add(j)
+        distance=np.linalg.norm(center-before[j][1])
+        if distance>.09:
+            moved.append(i)
+        elif distance>.025:
+            return None
+    return moved[0] if len(moved)==1 else None

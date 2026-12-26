@@ -189,6 +189,19 @@ def parse(message):
 def visual_target(message):
     """Return a visual reference, never an object label."""
     text = clean(message).rstrip(" ?!.")
+    noun = re.sub(r"^(?:tu reconnais|tu vois|c'est quoi|comment (?:ça )?s'appelle|montre-moi|regarde) ", "", text)
+    size = re.fullmatch(r"(?:(?:celui|celle|l'objet|le truc) )?(?:le|la) plus (petit|grand)e?", noun)
+    if size:
+        return Act("size", "small" if size[1]=="petit" else "large")
+    if re.fullmatch(r"(?:celui|celle|l'objet|le truc) (?:que je viens de déplacer|qui (?:vient de bouger|a bougé))", noun):
+        return Act("motion","moved")
+    if re.fullmatch(r"(?:celui|celle|l'objet|le truc) (?:devant|derrière) l'autre",noun):
+        return Act("depth")
+    if noun in {"ce que je te montre","celui-ci","celle-ci","celui-là","celle-là"}:
+        return Act("point")
+    color=re.fullmatch(r"(?:le truc|l'objet|celui|celle) (rouge|verte?|bleue?|jaune|cyan|magenta)",noun)
+    if color:
+        return Act("select",color[1])
     if re.fullmatch(
         r"(?:(?:tu reconnais|tu vois|regarde|montre-moi) )?(?:celui|celle) (?:de|à) (?:gauche|droite)",
         text,

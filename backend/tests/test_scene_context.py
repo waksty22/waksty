@@ -74,3 +74,21 @@ def test_dispersed_and_compact_marks_preserve_old_readers():
     assert _compatible_surface(a[:26], b[:26])
     assert _compatible_surface(a, badge(False, 22)[1])
     assert not _compatible_surface(a, b)
+
+
+def supported(second=False, detached=False):
+    image = np.full((120, 120, 4), 241, np.uint8)
+    image[18:79, 39:81] = (175, 23, 19, 255)
+    image[85 if detached else 79 :, 48:72] = (18, 69, 137, 255)
+    if second:
+        image[25:63, 12:28] = (172, 60, 8, 255)
+    return image.tobytes()
+
+
+def test_single_support_not_an_identity():
+    from learning.visual_perception import supported_region
+
+    rows, _ = supported_region(supported(), 120, 120)
+    assert rows[24][56] == "1" and rows[82][56] == "0"
+    assert not supported_region(supported(second=True), 120, 120)
+    assert not supported_region(supported(detached=True), 120, 120)

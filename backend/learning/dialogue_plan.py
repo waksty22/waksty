@@ -26,10 +26,33 @@ _QUESTION = re.compile(
 
 def question_form(raw):
     text = clean(raw).rstrip(" ?!.")
-    unwrapped = _PREFIX.sub("", text)
+    unwrapped = re.sub(r"^(?:ben|alors|du coup|au fait)[, ]+", "", text)
+    unwrapped = _PREFIX.sub("", unwrapped)
+    # Convert indirect possessive questions without interpreting the complement as a fact.
+    indirect = re.fullmatch(
+        r"(?:tu (?:te souviens|connais)|(?:tu peux |pourrais-tu )?me (?:redire|rappeler)|rappelle-moi|dis-moi) (?:de )?(mon|ton) (prénom|prenom|surnom|nom)(?:[, ]+s'il te plaît)?",
+        text,
+    )
+    if indirect:
+        return (
+            "quel est "
+            + indirect[1]
+            + " "
+            + indirect[2].replace("prenom", "prénom")
+            + "?"
+        )
+    if raw.rstrip().endswith("?"):
+        unwrapped = re.sub(
+            r"^(?:tu sais|tu te rappelles|tu te souviens|t'as retenu) (?:de )?(?=(?:comment|qui|quel|où|que) )",
+            "",
+            unwrapped,
+        )
     if not (_QUESTION.match(unwrapped) or raw.endswith("?")):
         return raw
-    if unwrapped != text and not _QUESTION.match(unwrapped):
+    if unwrapped != text and not (
+        _QUESTION.match(unwrapped)
+        or unwrapped.startswith(("ça veut dire quoi ", "c'est quoi "))
+    ):
         return raw
     text = re.sub(r"^(?:ben|alors|du coup|au fait)[, ]+", "", unwrapped)
     text = re.sub(r"\s+(?:s'il te plaît|stp)$", "", text).rstrip(",")
@@ -54,6 +77,21 @@ def question_form(raw):
     text = re.sub(
         r"^(?:ça veut dire quoi|c'est quoi la définition de) (.+)$",
         r"que signifie \1",
+        text,
+    )
+    text = re.sub(
+        r"^(?:c'est quoi|quel est) (mon|ton) (?:petit nom|blaze)$",
+        r"quel est \1 nom",
+        text,
+    )
+    text = re.sub(
+        r"^comment (?:on me nomme|on m'appelle|je me nomme)$",
+        "comment je m'appelle",
+        text,
+    )
+    text = re.sub(
+        r"^comment (?:on te nomme|on t'appelle|tu te nommes)$",
+        "comment tu t'appelles",
         text,
     )
     if text == clean(raw).rstrip(" ?!."):

@@ -196,7 +196,7 @@ def visual_target(message):
     if re.fullmatch(r"(?:celui|celle|l'objet|le truc) (?:que je viens de déplacer|qui (?:vient de bouger|a bougé))", noun):
         return Act("motion","moved")
     if re.fullmatch(r"(?:celui|celle|l'objet|le truc) (?:devant|derrière) l'autre",noun):
-        return Act("depth")
+        return Act("depth", "derrière" if "derrière" in noun else "devant")
     if noun in {"ce que je te montre","celui-ci","celle-ci","celui-là","celle-là"}:
         return Act("point")
     color=re.fullmatch(r"(?:le truc|l'objet|celui|celle) (rouge|verte?|bleue?|jaune|cyan|magenta)",noun)

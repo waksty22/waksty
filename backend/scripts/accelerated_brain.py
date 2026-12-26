@@ -57,7 +57,7 @@ def database(workspace):
             """SELECT name FROM sqlite_master WHERE type IN ('table','index')
                AND name IN ('recipe_turns','object_property_history','recipe_first',
                'recipe_last','recipe_visual_receipts','recipe_conversational_names',
-               'concept_sequences','memories_v19','affective_history','preference_evidence','causal_experiments','recipe_associations')"""
+               'recipe_sequence_focus','concept_sequences','memories_v19','affective_history','preference_evidence','causal_experiments','recipe_associations')"""
         )}
         if "recipe_turns" not in schema:
             init_language_tables(db)
@@ -94,6 +94,12 @@ def database(workspace):
                 name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
                 source_key TEXT NOT NULL REFERENCES recipe_turns(request_id)
                     DEFERRABLE INITIALLY DEFERRED)""")
+        if "recipe_sequence_focus" not in schema:
+            db.execute("""CREATE TABLE IF NOT EXISTS recipe_sequence_focus (
+                request_id TEXT PRIMARY KEY REFERENCES recipe_turns(request_id)
+                    ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+                kind TEXT NOT NULL CHECK(kind IN ('invite','pending','position')),
+                title TEXT NOT NULL, offset INTEGER, member TEXT)""")
         if "concept_sequences" not in schema:
             ordered_concepts.init(db)
         if "memories_v19" not in schema:
@@ -328,9 +334,12 @@ def _name_prompt(role, name):
 
 def _recent_identity_turns(db, limit):
     return db.execute(
-        """SELECT a.content AS message,b.content AS reply,t.channel
+        """SELECT a.content AS message,b.content AS reply,t.channel,
+                  f.kind AS focus,f.title,f.offset,f.member,
+                  (julianday('now')-julianday(a.created_at))*86400 AS age
            FROM recipe_turns t JOIN conversations a ON a.id=t.first_id
            JOIN conversations b ON b.id=t.last_id
+           LEFT JOIN recipe_sequence_focus f ON f.request_id=t.request_id
            WHERE a.user_id=? ORDER BY t.last_id DESC LIMIT ?""",
         (OWNER, limit),
     ).fetchall()
@@ -547,9 +556,7 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
             return _own_name(db),False
         if previous and text=="pourquoi" and previous["reply"].startswith("Selon ton enseignement"):
             return "Je me base sur la règle que tu m’as enseignée. "+previous["reply"],False
-        if previous and text in {"lequel","laquelle","pourquoi"} and previous["reply"].startswith("Dans « "):
-            return "D’après l’ordre que tu as donné. "+previous["reply"],False
-        if text not in {"et après","et ensuite"}:
+        if text not in {"et après","et ensuite","lequel","laquelle","pourquoi"}:
             return "À quel sujet de notre conversation fais-tu référence ?",False
     seq = accelerated_sequences.respond(db, OWNER, key, message, immediate and can_teach, _recent_identity_turns)
     if seq:

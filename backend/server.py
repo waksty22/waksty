@@ -7341,6 +7341,7 @@ class SequenceLesson(BaseModel):
     text: str = Field(min_length=1, max_length=600)
     evidence: str = Field(min_length=20, max_length=500)
     supervisor_approved: StrictBool = False
+    previous: list[str] | None = Field(default=None, min_length=2, max_length=32)
 
 
 @app.post("/api/language/sequences")
@@ -7351,14 +7352,16 @@ def api_teach_sequence(payload: SequenceLesson, auth=Depends(require_auth)):
     if not payload.supervisor_approved:
         raise HTTPException(403, "Accord du superviseur requis.")
     act = conversation_intents.parse(payload.text)
-    if not act or act.kind != "teach" or not act.values or len(payload.evidence.strip()) < 20:
+    expected = "replace" if payload.previous is not None else "teach"
+    if not act or act.kind != expected or not act.values or len(payload.evidence.strip()) < 20:
         raise HTTPException(422, "Indique un titre, une liste et une observation complète.")
     try:
         with db_connection() as db:
             ordered_concepts.init(db)
             db.execute("BEGIN IMMEDIATE")
             state = ordered_concepts.learn(db, owner, act.subject, act.values,
-                                           payload.evidence.strip(), approved=True)
+                                           payload.evidence.strip(), approved=True,
+                                           previous=payload.previous)
             if state == "conflict":
                 raise HTTPException(409, "La séquence contredit une observation précédente.")
             db.commit()

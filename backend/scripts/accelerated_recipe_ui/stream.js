@@ -185,9 +185,53 @@ async function openVoice(reconnected) {
   clearReview();
   const active = current = {end:0,sources:new Set()};
   retry.disabled = reconnected;
+  // Only retry a read. Never resubmit the audio or infer a lesson from a draft.
+  async function recover() {
+    if (active.recovering || current !== active) return;
+    active.recovering = true;
+    const turn = active.pendingTurn;
+    const last = lastRecipeTurn;
+    const result = field("result");
+    const previous = result.textContent;
+    clearTimeout(active.watchdog);
+    clearInterval(active.eyesTimer);
+    active.mic?.getTracks().forEach(track=>track.stop());
+    active.scenes = [];
+    active.socket?.close();
+    status.textContent = "Micro fermé. Vérification du dernier échange…";
+    const valid = () => current===active && active.token===field("token").value.trim() &&
+        lastRecipeTurn===last && result.textContent===previous && !document.hidden;
+    for (const delay of [0,400,1200]) {
+      if (delay) await new Promise(resolve=>setTimeout(resolve,delay));
+      if (!valid()) break;
+      const abort = new AbortController();
+      const timer = setTimeout(()=>abort.abort(),1800);
+      try {
+        const response = await fetch("/recipe/voice-receipt/"+turn, {
+          credentials:"omit", cache:"no-store", headers:auth(), signal:abort.signal
+        });
+        if (response.status===401) break;
+        if (response.ok) {
+          const receipt = await response.json();
+          if (!valid() || receipt.turn_id!==turn || !receipt.reply) break;
+          lastRecipeTurn = turn;
+          lastTimings = {};
+          field("timings").textContent = "Échange récupéré " + turn + " · durées indisponibles";
+          result.textContent = "Réponse enregistrée avant la coupure. " + receipt.reply;
+          finish("Réponse récupérée par écrit. Micro fermé.");
+          loadHistory().catch(()=>{});
+          return;
+        }
+      } catch {
+        // A timeout or network error is not proof of a failed commit.
+      } finally { clearTimeout(timer); }
+    }
+    if (valid()) result.textContent = "Aucun reçu confirmé. Vérifie l’historique avant de reformuler dans le chat. Aucun renvoi automatique.";
+    if (current===active) finish("Conversation interrompue. Tu peux reprendre par écrit.");
+  }
   const watch = (ms,message) => {
     clearTimeout(active.watchdog);
-    active.watchdog = setTimeout(()=>{if(current===active) finish(message);},ms);
+    active.watchdog = setTimeout(()=>{if(current===active) active.pendingTurn ? recover() : finish(message);},ms);
   };
   start.disabled = start.hidden = true;
   stop.disabled = stop.hidden = false;
@@ -200,11 +244,12 @@ async function openVoice(reconnected) {
     ws.binaryType = "arraybuffer";
     watch(16000,"Connexion vocale sans réponse. Vérifie le réseau puis recommence.");
     let ready = false, size = 0, gate, discarding = false, last = false, preroll = [];
+    active.token = field("token").value.trim();
     ws.onopen = () => {
-      if (current === active) ws.send(JSON.stringify({token:field("token").value.trim(),consent:true,continuous_eyes:true,immediate:field("immediate").checked}));
+      if (current === active) ws.send(JSON.stringify({token:active.token,consent:true,receipts:true,continuous_eyes:true,immediate:field("immediate").checked}));
     };
     ws.onmessage = event => {
-      if (active !== current) return;
+      if (active !== current || active.recovering) return;
       if (event.data instanceof ArrayBuffer) {
         status.textContent = "Chappie te répond…";
         play(active,event.data);
@@ -212,6 +257,7 @@ async function openVoice(reconnected) {
       }
       const msg = JSON.parse(event.data);
       if (msg.type === "ready") {
+        active.receipt = /^[0-9a-f]{32}$/.test(msg.turn_id) ? msg.turn_id : null;
         clearTimeout(active.watchdog);
         if (!active.authorized) {
           active.authorized = true;
@@ -231,9 +277,12 @@ async function openVoice(reconnected) {
         if (active.reading) active.afterReading = resume;
         else resume();
       } else if (msg.type === "input-limit") {
+        active.pendingTurn = null;
         last = msg.remaining === 0;
         field("result").textContent = "Phrase coupée à six secondes. Rien enregistré. Fais une pause puis utilise une phrase plus courte.";
       } else if (msg.type === "complete") {
+        if (active.recovering || (active.pendingTurn && msg.turn_id !== active.pendingTurn)) return;
+        active.pendingTurn = null;
         last = msg.remaining === 0;
         lastRecipeTurn = msg.saved ? msg.turn_id : null;
         const m = msg.metrics;
@@ -249,6 +298,8 @@ async function openVoice(reconnected) {
           "capture au relais " + (m.capture_bridge_ms ?? "—"),
           "dernière transcription reçue " + (m.transcription_ms ?? "—"),
           "consigne au premier PCM fournisseur " + (m.provider_pcm_ms ?? "—"),
+          "analyse des intentions " + (m.decision_language_ms ?? "—"),
+          "inférence sur règles et ordre " + (m.decision_inference_ms ?? "—"),
           "lecture SQL contexte " + (m.context_read_ms ?? "—"),
           "décision finale hors SQL " + (m.decision_non_sql_ms ?? "—"),
           "lecture SQL " + (m.decision_read_ms ?? "—"), "écriture SQL " + (m.decision_write_ms ?? "—"),
@@ -285,6 +336,7 @@ async function openVoice(reconnected) {
     };
     ws.onclose = event => {
       if (current !== active) return;
+      if (active.pendingTurn) { recover(); return; }
       const idle = ready && !size && !discarding && !last;
       ready = false;
       clearTimeout(active.watchdog);
@@ -332,6 +384,7 @@ async function openVoice(reconnected) {
         }
         clearReview();
         active.began = now;
+        active.pendingTurn = active.receipt;
         active.collect = field("spoken-views").checked && !!stream;
         field("spoken-views").checked = false;
         active.scenes = [];

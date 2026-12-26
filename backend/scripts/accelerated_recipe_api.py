@@ -299,6 +299,21 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
         brain.submit_observation(workspace, data.event, data.outcome)
         return brain.disposition(workspace)
 
+    @app.get("/recipe/voice-receipt/{turn_id}")
+    def receipt(turn_id: str, authorization: str = Header(default="")):
+        """A missing receipt is inconclusive while a commit is in flight."""
+        require_recipe_token(authorization)
+        if len(turn_id) == 32 and all(c in "0123456789abcdef" for c in turn_id):
+            with brain.database(workspace) as db:
+                row = db.execute("""
+                    SELECT c.content,t.learned FROM recipe_turns t
+                    JOIN conversations c ON c.id=t.last_id
+                    WHERE t.request_id=? AND t.channel='voice'
+                    AND c.role='assistant' AND c.user_id=?""",(turn_id,brain.OWNER)).fetchone()
+            if row:
+                return {"turn_id":turn_id, "reply":row[0], "learned":bool(row[1])}
+        raise HTTPException(404, "Aucun échange vocal confirmé.")
+
     @app.get("/recipe/history")
     def load(authorization: str = Header(default=""), before: int | None = Query(None, ge=1, le=2**63-1)):
         require_recipe_token(authorization)

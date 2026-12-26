@@ -4,11 +4,14 @@ from contextvars import ContextVar
 from time import perf_counter
 import sqlite3
 
+_stages = ContextVar("recipe_stages", default=None)
 _current = ContextVar("recipe_timing", default=None)
 
 
 def measure(metrics, prefix, function, *args, **kwargs):
     totals = {"read": 0.0, "write": 0.0, "transaction": 0.0}
+    stages = {}
+    marker = _stages.set(stages)
     token = _current.set(totals)
     started = perf_counter()
     try:
@@ -16,6 +19,9 @@ def measure(metrics, prefix, function, *args, **kwargs):
     finally:
         elapsed = perf_counter() - started
         _current.reset(token)
+        _stages.reset(marker)
+        for stage, seconds in stages.items():
+            metrics[prefix + stage + "_ms"] = round(seconds * 1000, 3)
         for stage, seconds in totals.items():
             metrics[prefix + stage + "_ms"] = round(seconds * 1000, 3)
         # Includes Python orchestration and waits outside the instrumented SQL.
@@ -79,3 +85,15 @@ class Connection(sqlite3.Connection):
 
 def connection_factory():
     return Connection if _current.get() is not None else sqlite3.Connection
+
+
+def timed_stage(name, function, *args):
+    # Inclusive timings (may include SQL). Never add them to non_sql.
+    stages = _stages.get()
+    if stages is None:
+        return function(*args)
+    start = perf_counter()
+    try:
+        return function(*args)
+    finally:
+        stages[name] = stages.get(name, 0) + perf_counter() - start

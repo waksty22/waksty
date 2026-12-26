@@ -69,3 +69,10 @@ def test_teaching_is_not_observation(ws):
     assert (
         not r["personal_learning"] and "déduis" in r["reply"] and "porte" in r["reply"]
     )
+
+
+def test_complete_naming_act_takes_priority_over_fragmentation(ws):
+    offer=converse(ws,"offer","Je te le dis. Tu t'appelles Nolva.")
+    assert "je confirme" in offer["reply"] and not offer["personal_learning"]
+    assert converse(ws,"confirm","Je confirme.")["personal_learning"]
+    assert "Nolva" in say(ws,"Quel est ton surnom ?")["reply"]

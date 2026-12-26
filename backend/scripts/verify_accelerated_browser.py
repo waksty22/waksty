@@ -336,6 +336,22 @@ def exercise(browser, url, token, mobile):
         expect(page.locator("#review-phrase")).not_to_be_visible()
         page.fill("#message","")
         expect(page.locator("#start-stream")).to_be_visible()
+        # Suppress the final acknowledgement in the browser after the commit.
+        # The recovery endpoint must retrieve the written reply without replaying speech.
+        page.click("#start-stream")
+        expect(status).to_contain_text("Je t’écoute")
+        page.evaluate("""() => {
+            const ws=voiceSockets.at(-1), receive=ws.onmessage;
+            ws.onmessage=e=>{
+                if (typeof e.data==='string' && JSON.parse(e.data).type==='complete') {
+                    simulatedDrop();
+                } else receive(e);
+            };
+            pulse();
+        }""")
+        expect(status).to_contain_text("Réponse récupérée par écrit")
+        expect(page.locator("#result")).to_contain_text("trésor")
+        assert len(completions)==8 and completions[-1]["saved"]
         sent_before_local = frames.count("eyes")
         page.click("#camera-start")
         expect(page.locator("#camera-preview")).to_be_visible()
@@ -713,7 +729,7 @@ def run(root):
         finally:
             server.should_exit = True
             thread.join(5)
-    assert len(memories) >= 2 and len(calls) == 7 and events.count("video") >= 1
+    assert len(memories) >= 2 and len(calls) == 8 and events.count("video") >= 1
     assert VOICE_LESSON in memories[1]["taught_facts"]
     assert sorted(memories[0]["personal_definitions"], key=lambda item: item["word"]) == [
         {"word": "mélune", "meaning": "une poche cousue"},
@@ -721,7 +737,7 @@ def run(root):
     ]
     assert memories[0]["personal_visual_labels"] == ["zibou"]
     print(
-        "OK · desktop + mobile viewport, shared history, correction, camera, six simulated Live turns + one interrupted transcription, independent camera and voice switches"
+        "OK · desktop + mobile viewport, shared history, correction, camera, six simulated Live turns + one interrupted transcription + one recovered receipt, independent camera and voice switches"
     )
 
 

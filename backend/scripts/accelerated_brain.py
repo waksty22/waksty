@@ -7,7 +7,7 @@ import re
 import sqlite3
 from contextlib import closing, contextmanager
 
-from accelerated_timing import connection_factory
+from accelerated_timing import connection_factory, timed_stage
 import accelerated_associations as associations
 from accelerated_object_dialogue import CURRENT_OBJECT, PREVIOUS_OBJECT, REFERENCE, object_turn
 from accelerated_tones import recall_names, event_link
@@ -556,10 +556,10 @@ def _past_presentation(db, text):
 
 
 def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_reference=None):
-    clauses=dialogue_plan.plan(message)
+    clauses=timed_stage("language", dialogue_plan.plan, message)
     if not clauses:
         return "Peux-tu séparer ces demandes en deux messages ?",False
-    if len(clauses)==1 or visual_reference is not None or conversation_intents.lesson_and_question(message):
+    if len(clauses)==1 or _name_claim(message) or visual_reference is not None or conversation_intents.lesson_and_question(message):
         return _one_reply(db,key,clauses[0].surface if len(clauses)==1 else message,
                           can_teach=can_teach,immediate=immediate,visual_reference=visual_reference)
     # A compound lesson is one transaction, including all references and dialogue state.
@@ -613,7 +613,7 @@ def _one_reply(db, key, message, *, can_teach, immediate=False, visual_reference
     past=_past_presentation(db,text)
     if past:
         return past
-    inference=dialogue_plan.infer(db, OWNER, message)
+    inference=timed_stage("inference", dialogue_plan.infer, db, OWNER, message)
     if inference and inference["kind"]=="order":
         if inference["status"]!="inferred":
             return "Dans quelle liste veux-tu comparer ces deux éléments ?",False
@@ -990,7 +990,27 @@ def converse(
         db.execute("BEGIN IMMEDIATE")
         # Episodic search increments access_count. Keep that update in the
         # same transaction as the turn, including preview and replay rollback.
-        if live_query is not None:
+        # Key the receipt on the request, never on a response which changes
+        # as memory grows. Older receipts still use their original digest.
+        request_digest = existing = prepared_identity = None
+        if live_query is not None and not written_visual:
+            request_digest = hashlib.sha256(json.dumps([
+                "live_query_v2",message,live_query,live_identity,immediate,visual_reference
+            ]).encode()).hexdigest()
+            existing = db.execute("SELECT digest FROM recipe_turns WHERE request_id=?", (key,)).fetchone()
+            if existing is None:
+                # The grounded route takes priority. Avoid an unneeded retrieval
+                # of the whole recent context (including unrelated episodes).
+                if live_identity:
+                    prepared_identity = _grounded_reply(
+                        db, key, message, can_teach=True, immediate=immediate, visual_reference=visual_reference
+                    )
+                    if prepared_identity:
+                        live_reply = prepared_identity[0]
+                    live_identity = False
+            elif existing["digest"] != request_digest:
+                request_digest=None
+        if live_query is not None and prepared_identity is None and not (request_digest and existing):
             facts = recall_taught(db, live_query) if any(
                 word in live_query.casefold() for word in ("souviens", "rappelle", "appris", "enseigné", "ai dit")
             ) else []
@@ -999,7 +1019,7 @@ def converse(
                 "Tu m’as appris : " + " ; ".join(item["content"] for item in facts[:2])
                 if facts else _local_reply(live_query, _context(db, live_query))
             )
-        digest = hashlib.sha256(
+        digest = request_digest or hashlib.sha256(
             json.dumps(
                 ["written_visual", message, preview_digest] if written_visual else
                 [channel, message, lesson, previous, live_reply, bool(assistant)] + (["shared_identity"] if live_identity else []) + (["immediate"] if immediate else []) + ([True, visual_lesson] if teach_message else []) + ([other_views] if other_views else [])
@@ -1028,8 +1048,8 @@ def converse(
                     db, OWNER, "audio", message, "gemini_live_transcription",
                     confidence=0.8, metadata={"session_turn": key},
                 )
-            if live_identity:
-                identity = _grounded_reply(db, key, message, can_teach=True, immediate=immediate, visual_reference=visual_reference)
+            if live_identity or prepared_identity:
+                identity = prepared_identity or _grounded_reply(db, key, message, can_teach=True, immediate=immediate, visual_reference=visual_reference)
                 if identity is not None:
                     reply, learned = identity
                     result = _store(db, key, digest, message, reply, channel, learned)

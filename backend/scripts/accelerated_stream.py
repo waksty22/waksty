@@ -308,7 +308,7 @@ def _available(remaining):
     return count is None or count > 0
 
 
-async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=False, immediate=False):
+async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=False, immediate=False, receipts=False):
     from google.genai import types
 
     session = previous = None
@@ -378,7 +378,9 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
             return True
 
         while _available(remaining):
-            await ws.send_json({"type": "ready", "remaining": remaining()})
+            turn_id = secrets.token_hex(16)
+            await ws.send_json({"type":"ready", "remaining":remaining(),
+                                **({"turn_id":turn_id} if receipts else {})})
             while True:
                 start = await asyncio.wait_for(ws.receive_text(), 300 if remaining() is None else 30)
                 if not await control(start):
@@ -459,7 +461,6 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
             anchor_at_end = latest if camera_active_at_turn and at_end - captured_at <= 3 else None
             frozen = tuple(raw for stamp, raw in local_frames[:-1] if at_end - stamp <= 6)
             local_frames.clear()
-            turn_id = secrets.token_hex(16)
             if brain_directed:
                 usable_frame = (frame or anchor_at_end) if (image or camera_active_at_turn) else None
                 # Only this frozen frame may be reused across provisional and
@@ -612,6 +613,7 @@ def register_stream(app, workspace, token, connect, lock, remaining, spend):
                         ws, workspace, connect, remaining, spend,
                         continuous_eyes=auth.get("continuous_eyes") is True,
                         immediate=auth.get("immediate") is True,
+                        receipts=auth.get("receipts") is True,
                     )
             finally:
                 lock.release()

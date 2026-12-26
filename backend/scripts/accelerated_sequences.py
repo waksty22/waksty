@@ -47,21 +47,6 @@ def respond(db, owner, key, message, teach, recent):
     act, query = combined or (parse(message), None)
     plain = memory.clean(message).rstrip(" .!?")
     operation = dialogue_plan.focus_intent(plain)
-    compare = re.fullmatch(
-        r"(?:est-ce que )?(.+?) (?:est|vient|passe) (avant|après) (.+)", plain
-    )
-    if compare and not act and ("?" in message or plain.startswith("est-ce que ")):
-        relation = dialogue_plan.order_answer(
-            db, owner, compare[1], compare[3], compare[2]
-        )
-        if not relation:
-            return "Dans quelle liste veux-tu comparer ces deux éléments ?", False
-        seq, a, b, agrees = relation
-        remember("position", seq.title, a, seq.members[a])
-        return (
-            ("Oui" if agrees else "Non")
-            + f", je le déduis de « {seq.title} ». {compare[1]} occupe la position {a + 1} et {compare[3]} la position {b + 1}."
-        ), False
     pronoun = (
         act
         and act.kind in {"member", "neighbor"}

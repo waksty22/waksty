@@ -613,14 +613,24 @@ def _one_reply(db, key, message, *, can_teach, immediate=False, visual_reference
     past=_past_presentation(db,text)
     if past:
         return past
-    chain=re.fullmatch(r"(?:que se passe-t-il ensuite|quelles sont les conséquences) (?:quand|lorsque) (.+)",text)
-    if chain:
-        path,ambiguous=dialogue_plan.trace_cause(db,OWNER,chain[1])
-        if ambiguous:
+    inference=dialogue_plan.infer(db, OWNER, message)
+    if inference and inference["kind"]=="order":
+        if inference["status"]!="inferred":
+            return "Dans quelle liste veux-tu comparer ces deux éléments ?",False
+        a,b=inference["positions"]
+        first,second=inference["members"]
+        title=inference["title"]
+        if key:
+            db.execute("""INSERT INTO recipe_sequence_focus VALUES (?,'position',?,?,?)
+                           ON CONFLICT(request_id) DO UPDATE SET kind=excluded.kind, title=excluded.title,
+                           offset=excluded.offset, member=excluded.member""",(key,title,a,first))
+        return (("Oui" if inference["agrees"] else "Non")+f", je le déduis de « {title} ». {first} occupe la position {a+1} et {second} la position {b+1}."),False
+    if inference:
+        if inference["status"]=="ambiguous":
             return "Les règles se contredisent ou forment une boucle. Peux-tu préciser les conditions ?",False
-        if len(path)==1:
+        if not inference["path"]:
             return "Je n’ai pas de conséquence enseignée pour cette action.",False
-        return "D’après tes règles, je déduis cette suite possible, sans l’avoir observée moi-même. "+" → ".join(path)+".",False
+        return "D’après tes règles, je déduis cette suite possible, sans l’avoir observée moi-même. "+" → ".join(inference["path"])+".",False
     split = conversation_intents.split_name_turn(message)
     if split:
         name = _name_claim(split)

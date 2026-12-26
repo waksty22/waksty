@@ -7381,6 +7381,26 @@ def api_sequence(title: str, auth=Depends(require_auth)):
                 "members":list(seq.members) if seq and seq.state=="usable" else []}
 
 
+class InferenceQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=600)
+
+
+@app.post("/api/language/infer")
+def api_infer(payload: InferenceQuestion, auth=Depends(require_auth)):
+    """Read-only reasoning from consolidated orders and explicitly taught rules."""
+    from learning import causal_learning, dialogue_plan, ordered_concepts
+    owner = _authenticated_user(auth)
+    with db_connection() as db:
+        ordered_concepts.init(db)
+        causal_learning.init_causal_learning_tables(db)
+        db.execute("BEGIN")
+        try:
+            return dialogue_plan.infer(db, owner, payload.text) or {"status": "unknown"}
+        finally:
+            db.rollback()
+
+
 @app.post("/api/language/teach")
 async def api_teach_vocabulary(
     payload: VocabularyTeachRequest,

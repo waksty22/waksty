@@ -153,3 +153,44 @@ def focus_intent(text):
     if bare.startswith(("le ", "la ")) and bare[3:] in RANK:
         return RANK[bare[3:]]
     return None
+
+
+def infer(db, owner, text):
+    """Read-only order and causal reasoning, limited to facts of the requesting owner."""
+    query = clean(question_form(text)).strip(" .?!")
+    cause = re.fullmatch(
+        r"(?:que se passe-t-il ensuite|quelles sont les conséquences) (?:quand|lorsque) (.+)",
+        query,
+    )
+    if cause:
+        path, ambiguous = trace_cause(db, owner, cause[1])
+        return {
+            "kind": "cause",
+            "status": "ambiguous"
+            if ambiguous
+            else "inferred"
+            if len(path) > 1
+            else "unknown",
+            "path": list(path) if not ambiguous and len(path) > 1 else [],
+        }
+    pair = re.fullmatch(
+        r"(?:est-ce que )?(.+?) (?:est|vient|passe) (avant|après) (.+)", query
+    )
+    if (
+        pair
+        and ("?" in text or query.startswith("est-ce que "))
+        and not _QUESTION.match(pair[1])
+    ):
+        order = order_answer(db, owner, pair[1], pair[3], pair[2])
+        if not order:
+            return {"kind": "order", "status": "unknown"}
+        seq, a, b, agrees = order
+        return {
+            "kind": "order",
+            "status": "inferred",
+            "agrees": agrees,
+            "title": seq.title,
+            "positions": [a, b],
+            "members": [pair[1], pair[3]],
+        }
+    return None

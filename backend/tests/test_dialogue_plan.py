@@ -51,3 +51,23 @@ def test_shared_order_and_reasoning(tmp_path, fast):
             db, "me", "x", "w", source_type="taught", evidence="alternative"
         )
         assert plan.trace_cause(db, "me", "x") == (("x",), True)
+
+
+def test_normal_api_no_inference_from_unconsolidated_order(tmp_path, monkeypatch):
+    import server
+
+    monkeypatch.setattr(server, "DB_PATH", tmp_path / "normal.sqlite")
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setattr(server, "CHAPPIE_OWNER_ID", "creator")
+    lesson = server.SequenceLesson(
+        text="Les gares : lenar, sidar, yva",
+        supervisor_approved=True,
+        evidence="une leçon en début de parcours",
+    )
+    q = server.InferenceQuestion(text="Est-ce que lenar vient après yva ?")
+    assert server.api_teach_sequence(lesson, auth="creator")["result"] == "heard"
+    assert server.api_infer(q, auth="creator")["status"] == "unknown"
+    lesson.evidence = "une deuxième observation indépendante"
+    assert server.api_teach_sequence(lesson, auth="creator")["result"] == "usable"
+    result = server.api_infer(q, auth="creator")
+    assert result["status"] == "inferred" and result["agrees"] is False

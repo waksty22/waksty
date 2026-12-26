@@ -334,7 +334,7 @@ def _name_prompt(role, name):
 
 def _recent_identity_turns(db, limit):
     return db.execute(
-        """SELECT a.content AS message,b.content AS reply,t.channel,
+        """SELECT a.content AS message,b.content AS reply,t.channel,t.request_id,
                   f.kind AS focus,f.title,f.offset,f.member,
                   (julianday('now')-julianday(a.created_at))*86400 AS age
            FROM recipe_turns t JOIN conversations a ON a.id=t.first_id
@@ -465,7 +465,7 @@ def _recent_object(db, reference, visual_reference):
             break
         text = row["content"]
         if not json.loads(row["diagnostic"] or "{}").get("views_learned"):
-            if not visual_reference or current or not re.search(rf"\b{CURRENT_OBJECT}\b", text, re.I):
+            if current or not re.search(rf"\b{CURRENT_OBJECT}\b", text, re.I):
                 break
             pending.append(text)
             continue
@@ -555,6 +555,54 @@ def _past_presentation(db, text):
     return f"Dans les leçons visuelles de ce jour (UTC), tu as nommé {', '.join(labels)}.",False
 
 
+def _recent_source(db, text):
+    """Resolve follow-ups to typed, committed evidence, not generated prose."""
+    operation=dialogue_plan.focus_intent(text)
+    if operation not in {"source","date"} and text not in {"lequel","laquelle"}:
+        return None
+    for row in _recent_identity_turns(db,4):
+        if row["age"] is None or not -1<=row["age"]<=180 or row["channel"] not in {"voice","chat"}:
+            break
+        if row["focus"]:
+            break
+        utterance=dialogue_plan.question_form(row["message"])
+        question=_identity_text(utterance)
+        if dialogue_plan.focus_intent(question) in {"source","date"} or question in {"lequel","laquelle"}:
+            continue
+        if len(dialogue_plan.plan(utterance))!=1:
+            break
+        rule=re.fullmatch(r"(?:que se passe-t-il(?: ensuite)?|quelles sont les conséquences|qu'est-ce qui arrive) (?:quand|lorsque) (.+)",question)
+        if rule:
+            chain,uncertain=dialogue_plan.trace_cause(db,OWNER,rule[1])
+            if uncertain or len(chain)<2:
+                break
+            if operation=="date":
+                stamp=db.execute("""SELECT MIN(created_at) FROM causal_observations
+                    WHERE user_id=? AND event=? AND outcome=? AND context='' AND source_type='taught'""",
+                    (OWNER,chain[0],chain[1])).fetchone()[0]
+                return f"La première règle a été enregistrée le {stamp}. Je ne connais pas la date de l’événement.",False
+            return "C’est une déduction conditionnelle à partir de tes règles, sans observation directe. "+" → ".join(chain)+".",False
+        claim=_name_claim(utterance)
+        if claim:
+            role=claim[0]
+        elif question in {"comment je m'appelle","quel est mon prénom","quel est mon nom","et moi","qui suis-je"}:
+            role="user"
+        elif question in {"comment tu t'appelles","quel est ton prénom","quel est ton nom","quel est ton surnom","et toi","qui es-tu"}:
+            role="assistant"
+        else:
+            break
+        recorded=db.execute("""SELECT n.name,c.created_at,t.request_id FROM recipe_conversational_names n
+            JOIN recipe_turns t ON n.source_key=t.request_id JOIN conversations c ON t.first_id=c.id
+            WHERE n.role=? AND c.user_id=? AND t.learned=1""",(role,OWNER)).fetchone()
+        if claim and (not recorded or recorded[2]!=row["request_id"]):
+            break
+        if not recorded:
+            return ("Chappie est mon nom de départ, fourni par la configuration." if role=="assistant" else _ASK_SPEAKER_NAME),False
+        label="ton prénom" if role=="user" else "mon surnom"
+        return f"Tu m’as indiqué « {recorded[0]} » comme {label}. Leçon enregistrée le {recorded[1]}.",False
+    return None
+
+
 def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_reference=None):
     clauses=timed_stage("language", dialogue_plan.plan, message)
     if not clauses:
@@ -631,6 +679,11 @@ def _one_reply(db, key, message, *, can_teach, immediate=False, visual_reference
         if not inference["path"]:
             return "Je n’ai pas de conséquence enseignée pour cette action.",False
         return "D’après tes règles, je déduis cette suite possible, sans l’avoir observée moi-même. "+" → ".join(inference["path"])+".",False
+    source=_recent_source(db,text)
+    if source:
+        return source
+    if re.fullmatch(r"(?:comment )?(?:il|elle) s'appelle.*|comment s'appelle-t-(?:il|elle)",text):
+        return "De quelle personne parles-tu ? Je ne vais pas attribuer ce prénom sans précision.",False
     split = conversation_intents.split_name_turn(message)
     if split:
         name = _name_claim(split)
@@ -678,6 +731,13 @@ def _one_reply(db, key, message, *, can_teach, immediate=False, visual_reference
     sounds = recall_names(db, OWNER, message)
     if sounds:
         return sounds, False
+    # Pronouns can retrieve properties of a recent object but cannot teach
+    # a new property without an unambiguous noun or visual reference.
+    if "?" in message and re.fullmatch(r"(?:il|elle|ça|celui-ci|celle-ci|celui-là|celle-là) (?:sert à quoi|est de quelle couleur)",text):
+        word=_recent_object(db,"cet objet",visual_reference)
+        if not word:
+            return "De quel objet parles-tu ? Peux-tu donner son nom ?",False
+        return object_turn(db,word+" "+text.split(" ",1)[1]+" ?",can_teach=False)
     refs = REFERENCE.findall(message.replace("’", "'"))
     if len(refs) > 1:
         return "Précise les noms des objets pour que je puisse les distinguer.", False
@@ -1300,7 +1360,22 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                 earlier=separated_views(previous_frame[2:],*previous_frame[:2])
             index=region_choice(views,target.subject,earlier)
             recognition="ambiguous"
-            if index is None:
+            depth_name=None
+            if target.kind=="depth" and len(views)==2:
+                from learning.spatial_order import relative_position
+                names=[r.get("candidate") for r in recall_views(workspace,views)]
+                if all(names) and names[0]!=names[1]:
+                    with database(workspace) as db:
+                        try:
+                            location=relative_position(db,OWNER,*names,target.subject)
+                        except ValueError:
+                            location={}
+                    if location.get("steps") and not location.get("uncertain"):
+                        depth_name=names[0 if location["relation"]==target.subject else 1]
+            if depth_name:
+                reply=(f"D’après la position enseignée et les deux ressemblances, ce serait « {depth_name} ». "
+                       "Je ne peux pas mesurer la profondeur actuelle sur cette image.")
+            elif index is None:
                 reply={"size":"Je ne distingue pas de différence de taille nette. Sépare les objets.",
                        "depth":"Je ne peux pas établir la profondeur sur cette image. Montre-moi l’objet seul.",
                        "motion":"Je ne distingue pas un déplacement unique. Garde la caméra fixe et déplace un seul objet."}[target.kind]
@@ -1313,6 +1388,13 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
         elif target and target.kind == "hand":
             recognition = "ambiguous" if views else "unknown"
             reply = "Je ne peux pas isoler ce que tient ta main. Montre-moi l’objet seul."
+            if not outline and not views and frame:
+                from learning.visual_perception import supported_region
+                supported = supported_region(frame[2:],frame[0],frame[1])
+                if supported:
+                    outline,surface = supported
+                    frame_status,frame_reason = "usable",None
+                    reply="Je distingue une forme sur un support, sans nom fiable. Montre un autre angle."
             if outline and not views:
                 candidate = recall_visual(workspace, outline, surface).get("candidate")
                 if candidate:

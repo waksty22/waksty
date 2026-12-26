@@ -121,3 +121,49 @@ def test_combined_held_out_projections(ws):
     print("projections", answers, "counterexamples", unknown)
     assert answers.count("miran") >= 4 and set(answers) <= {"miran", None}
     assert not any(unknown)
+
+
+def test_support_conditional_and_depth_from_memory_only(ws):
+    import numpy as np
+    from .test_scene_context import regions, supported
+    from .test_accelerated_december import say, decide_live
+    from learning.visual_perception import perceive
+
+    image = np.full((120, 120, 4), 241, np.uint8)
+    image[18:79, 39:81] = (175, 23, 19, 255)
+    mask, surface = perceive(image.tobytes(), 120, 120)
+    teach_visual(ws, "volin", mask, confirmed=True, surface=surface)
+    hand = decide_live(
+        ws,
+        "hand",
+        "L'objet dans ma main ?",
+        True,
+        bytes((120, 120)) + supported(),
+        True,
+    )
+    assert "volin" in hand["reply"] and "pas vérifier" in hand["reply"]
+    check_depth(ws, ambiguous=True)
+
+
+def test_taught_depth_if_two_unique_proposals(ws):
+    check_depth(ws, ambiguous=False)
+
+
+def check_depth(ws, ambiguous):
+    from .test_scene_context import regions
+    from .test_accelerated_december import say, decide_live
+
+    for word, (mask, surface) in zip(["bemo", "nuvir"], regions(scene())):
+        teach_visual(ws, word, mask, confirmed=True, surface=surface)
+
+    def depth(key):
+        return decide_live(ws, key, "Celui derrière l'autre ?", True, scene(), True)[
+            "reply"
+        ]
+
+    assert "nuvir" not in depth("before")
+    assert say(ws, "Bemo est devant nuvir.")["personal_learning"]
+    if ambiguous:
+        assert "nuvir" not in depth("ambiguous")
+        return
+    assert "nuvir" in depth("after") and "profondeur" in depth("again")

@@ -72,7 +72,37 @@ def test_teaching_is_not_observation(ws):
 
 
 def test_complete_naming_act_takes_priority_over_fragmentation(ws):
-    offer=converse(ws,"offer","Je te le dis. Tu t'appelles Nolva.")
+    offer = converse(ws, "offer", "Je te le dis. Tu t'appelles Nolva.")
     assert "je confirme" in offer["reply"] and not offer["personal_learning"]
-    assert converse(ws,"confirm","Je confirme.")["personal_learning"]
-    assert "Nolva" in say(ws,"Quel est ton surnom ?")["reply"]
+    assert converse(ws, "confirm", "Je confirme.")["personal_learning"]
+    assert "Nolva" in say(ws, "Quel est ton surnom ?")["reply"]
+
+
+def test_identity_and_causal_provenance_after_topic_change(ws):
+    assert say(ws, "Je m’appelle Veïna.")["personal_learning"]
+    for q in [
+        "Tu te rappelles comment on me nomme ?",
+        "Et tu es sûre ?",
+        "Comment tu le sais ?",
+        "C’était quand ?",
+        "Au fait, tu pourrais me rappeler comment je m apelle ?",
+        "C'est quoi mon blaze ?",
+    ]:
+        assert "Veïna" in say(ws, q)["reply"], q
+    assert "quelle personne" in say(ws, "Elle s'appelle comment ?")["reply"]
+    assert "Veïna" not in say(ws, "Pourquoi ?")["reply"]
+    say(ws, "Quand la pale bouge, le volet tremble.")
+    assert "volet" in say(ws, "Que se passe-t-il quand la pale bouge ?")["reply"]
+    assert "règles" in say(ws, "Comment tu le sais ?")["reply"]
+    assert "date de l’événement" in say(ws, "C’était quand ?")["reply"]
+
+
+def test_pronoun_needs_confirmed_visual_reference(ws):
+    assert "quel objet" in say(ws, "Elle sert à quoi ?")["reply"]
+    assert decide_live(
+        ws, "visual", "Ça s’appelle une clofine.", True, article(), True, immediate=True
+    )["visual_learned"]
+    assert say(ws, "Cet objet sert à tracer.")["personal_learning"]
+    assert "tracer" in say(ws, "Elle sert à quoi ?")["reply"]
+    say(ws, "Comment tu t’appelles ?")
+    assert "tracer" not in say(ws, "Ça sert à quoi ?")["reply"]

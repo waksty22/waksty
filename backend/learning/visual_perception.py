@@ -356,3 +356,44 @@ def region_choice(views, criterion, previous=()):
         elif distance>.025:
             return None
     return moved[0] if len(moved)==1 else None
+
+
+def supported_region(rgba, width, height):
+    """Propose a region attached to a contrasting support entering from one edge.
+
+    This is geometry, not a hand detector. No skin model, identity or learning.
+    Require one foreground component and a stable support colour at the border.
+    """
+    import cv2
+    import numpy as np
+    if not (48<=min(width,height) and max(width,height)<=192 and len(rgba)==4*width*height):
+        return None
+    rgb=np.frombuffer(rgba,np.uint8).reshape(height,width,4)[:,:,:3]
+    edges=(rgb[0],rgb[-1],rgb[:,0],rgb[:,-1])
+    background=np.median(np.concatenate(edges),axis=0)
+    foreground=(np.abs(rgb-background).max(axis=2)>45).astype(np.uint8)
+    contacts=[edge for edge in edges if np.max(np.abs(edge-background))>45]
+    if len(contacts)!=1:
+        return None
+    edge=contacts[0]
+    idx=np.flatnonzero(np.max(np.abs(edge-background),axis=1)>45)
+    if not .06<=len(idx)/len(edge)<=.38 or np.ptp(idx)+1!=len(idx):
+        return None
+    support=np.median(edge[idx],axis=0)
+    if np.max(np.abs(edge[idx]-support))>24:
+        return None
+    handle=foreground & (np.abs(rgb-support).max(axis=2)<38).astype(np.uint8)
+    if not .025<=handle.mean()<=.42 or cv2.connectedComponents(handle)[0]!=2:
+        return None
+    candidate=foreground-handle
+    if not .025<=candidate.mean()<=.5 or cv2.connectedComponents(candidate)[0]!=2:
+        return None
+    contact=cv2.dilate(handle,np.ones((3,3),np.uint8)) & candidate
+    if contact.sum()<.06*min(width,height):
+        return None
+    try:
+        rows=_dominant_mask(candidate,width,height,"unknown_support")
+        rows,pixels=_canonical(rows,rgba)
+        return rows,describe_surface(rows,pixels)
+    except UnusableSilhouette:
+        return None

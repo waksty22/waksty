@@ -251,7 +251,16 @@ def _radial_contrast(mask, rgba):
         else:
             contrast = (part.mean(axis=0) - mean) / max(30, mean.mean())
             result.extend(np.clip(np.rint(128+100*contrast), 0, 255).astype(int).tolist())
-    return result + [_stroke_density(mask, rgba, x, y, mean.mean())]
+    # Rotation/translation invariant spread of a contrasting secondary marking.
+    # Never use this feature to make a positive match, only to veto one.
+    spread = 255
+    if len(samples) >= 320 and radius2.mean() > 0:
+        rgb = samples.astype(np.float32)
+        chroma = rgb / np.maximum(60, rgb.sum(axis=1, keepdims=True))
+        mark = np.abs(chroma - chroma.mean(axis=0)).max(axis=1) > .27
+        if .06 <= mark.mean() <= .30:
+            spread = min(254, round(100*((x[mark].var()+y[mark].var())/radius2.mean())**.5))
+    return result + [_stroke_density(mask, rgba, x, y, mean.mean()), spread]
 
 
 def _stroke_density(mask, rgba, x, y, intensity):
@@ -320,7 +329,7 @@ def _texture_histogram(mask, rgba):
 
 
 def _surface_valid(value):
-    return (isinstance(value, list) and len(value) in (4,11,16,25,26)
+    return (isinstance(value, list) and len(value) in (4,11,16,25,26,27)
             and all(type(n) is int and 0 <= n <= 255 for n in value)
             and (len(value) == 4 or abs(sum(value[4:11])-255) <= 3)
             and (len(value) < 16 or sum(value[11:16]) == 0
@@ -405,7 +414,11 @@ def _compatible_surface(current, original):
         changes = [abs(a-b) for a,b in zip(current[16:25], original[16:25])]
         if sum(changes) > 205 or max(changes) > 48:
             return False
-    if len(current) == len(original) == 26:
+    if len(current) == len(original) == 27:
+        low, high = sorted((current[26], original[26]))
+        if high != 255 and low < 55 and high > max(80, 2 * low):
+            return False
+    if min(len(current),len(original)) >= 26:
         low, high = sorted((current[25], original[25]))
         if high != 255 and low < 10 and high >= 40:
             return False
@@ -450,7 +463,7 @@ def recognize_shape(db, user_id, mask, *, surface=None):
             except (TypeError, ValueError):
                 continue
             word = row["word"]
-            original = source.get("surface_v3", source.get("surface_v2", source.get("surface_v1")))
+            original = source.get("surface_v4", source.get("surface_v3", source.get("surface_v2", source.get("surface_v1"))))
             if not _compatible_surface(surface, original):
                 continue
             supported = (surface is not None and original is not None
@@ -504,7 +517,8 @@ def teach_view(db, owner, word, mask, surface, evidence, *, approved=False, acce
             metadata={"semantic_analysis_performed": True, "analysis_origin": "human_supervisor",
                       **({"surface_v1": surface[:11]} if surface is not None else {}),
                       **({"surface_v2": surface[:16]} if surface is not None and len(surface) >= 16 else {}),
-                      **({"surface_v3": surface} if surface is not None and len(surface) in (25, 26) else {})},
+                      **({"surface_v3": surface[:26]} if surface is not None and len(surface) >= 25 else {}),
+                      **({"surface_v4": surface} if surface is not None and len(surface) == 27 else {})},
         )
         associate_word_with_observation(db, owner, word, observation["observation_id"], evidence)
         if accelerated and not db.execute("SELECT 1 FROM world_entities WHERE id=? AND user_id=?",

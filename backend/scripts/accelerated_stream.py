@@ -492,6 +492,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                         measure, metrics, "preview_" if preview else "decision_",
                         decide_live, workspace, turn_id, heard, visual_question,
                         usable_frame, captured_with_camera, teaching, perspectives=perspectives if frozen else None,
+                        previous_frame=frozen[0] if frozen else None,
                         reformulation=reformulation, live_preview=preview, perception=perception, immediate=immediate,
                     )
                     metrics["preview_ms" if preview else "storage_ms"] = round((perf_counter() - started) * 1000, 1)

@@ -250,6 +250,28 @@ async function sendTurn(teaching, teachMessage = false) {
   field("submit").disabled = field("teach").disabled = field("teach-message").disabled = true;
   result.textContent = "Chappie réfléchit…";
   try {
+    if (visual && pending.frame && /(?:que je viens de déplacer|qui (?:vient de bouger|a bougé))[ .!?]*$/iu.test(payload.message)) {
+      if (!pending.start) {
+        const pair = pending;
+        const source = stream;
+        result.textContent = "Déplace un seul objet maintenant, caméra fixe. Deuxième image dans 2 secondes.";
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        if (document.hidden || !stream || stream !== source || pending !== pair || field("message").value!==original) {
+          if (pair === pending) pending = null;
+          result.textContent = "Comparaison annulée. Reprends les deux vues.";
+          return;
+        }
+        pair.start = pair.frame;
+        pair.frame = sampleWrittenPreview();
+        if (!pair.frame) {
+          pending = null;
+          result.textContent = "Deuxième image absente. Reprends les deux vues.";
+          return;
+        }
+      }
+      payload.motion_start = pending.start;
+      payload.preview_frame = pending.frame;
+    }
     const started = performance.now();
     const response = await fetch("/recipe/chat", {
       method:"POST", credentials:"omit", cache:"no-store",
@@ -304,7 +326,8 @@ function visionLimit(queuedBytes = 0) {
 
 function wantsVisualTurn(message, aboutPreview) {
   const text = message.toLocaleLowerCase("fr").replaceAll("’", "'").trim();
-  return /^(?:(?:celui|celle) (?:de|à) (?:gauche|droite)|(?:celui|celle|le truc|l'objet) (?:dans ma main|que je tiens(?: dans ma main)?))[ .!?]*$/u.test(text) ||
+  return /(?:^| )(?:le plus (?:grand|petit)|la plus (?:grande|petite)|(?:celui|celle|le truc|l'objet) (?:rouge|verte?|bleue?|jaune|cyan|magenta|(?:derrière|devant) l'autre|que je viens de déplacer|qui (?:vient de bouger|a bougé))|(?:celui|celle)-(?:ci|là))[ .!?]*$/u.test(text) ||
+    /^(?:(?:celui|celle) (?:de|à) (?:gauche|droite)|(?:celui|celle|le truc|l'objet) (?:dans ma main|que je tiens(?: dans ma main)?))[ .!?]*$/u.test(text) ||
     /^(?:c'est quoi[,]? (?:ça|ca|ceci|cela|le truc|l'objet)|comment (?:ça |ca )?s'appelle|ça s'appelle comment)(?=[\s.,!?]|$)/u.test(text) ||
     /\b(?:cet objet|ceci|cela|ce dernier|cette dernière)(?=[\s.,!?]|$)/u.test(text) ||
     (/\b(?:celui|celle) de (?:gauche|droite)\b/u.test(text) && text.includes("?")) ||

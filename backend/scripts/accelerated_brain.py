@@ -1172,7 +1172,7 @@ def incomplete_utterance(text):
     return bool(re.search(r"(?:…|\.{2,}|[,;:]|\b(?:un|une|les|le|la|des|du|de|au|aux|avec|et|ou|que|à|pour|en|sur|dans|désigne|signifie|puis|mais|parce que|m['’]appelle|s['’]appelle|t['’]appelles)[.!]?)\s*$", text, re.I))
 
 
-def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None, live_preview=False, perception=None, immediate=False, perspectives=None):
+def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None, live_preview=False, perception=None, immediate=False, perspectives=None, previous_frame=None):
     """Decide from Chappie's own memory; the provider never supplies a reply or a label."""
     message = message.strip()
     if not written_visual and incomplete_utterance(message):
@@ -1263,6 +1263,23 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
             reply = "Je ne vois rien pour l’instant."
         elif frame_status == "missing":
             reply = "Je n’ai pas d’image récente. Montre-moi l’objet face à la caméra."
+        elif target and target.kind in {"size","motion","depth"}:
+            from learning.visual_perception import region_choice
+            earlier=[]
+            if target.kind=="motion" and previous_frame and frame[:2]==previous_frame[:2]:
+                earlier=separated_views(previous_frame[2:],*previous_frame[:2])
+            index=region_choice(views,target.subject,earlier)
+            recognition="ambiguous"
+            if index is None:
+                reply={"size":"Je ne distingue pas de différence de taille nette. Sépare les objets.",
+                       "depth":"Je ne peux pas établir la profondeur sur cette image. Montre-moi l’objet seul.",
+                       "motion":"Je ne distingue pas un déplacement unique. Garde la caméra fixe et déplace un seul objet."}[target.kind]
+            else:
+                match=recall_visual(workspace,*views[index])
+                candidate=match.get("candidate")
+                recognition="matched" if candidate else "ambiguous" if match["conflict"] else "unknown"
+                cue={"small":"La plus petite forme à l’image","large":"La plus grande forme à l’image","moved":"La forme qui semble avoir bougé"}[target.subject]
+                reply=cue+(f" ressemble à « {candidate} ». Je peux me tromper." if candidate else " ne me donne pas de nom fiable. Montre un autre angle.")
         elif target and target.kind == "hand":
             recognition = "ambiguous" if views else "unknown"
             reply = "Je ne peux pas isoler ce que tient ta main. Montre-moi l’objet seul."
@@ -1324,7 +1341,7 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
         teach_message=explicit and (not label or visual_lesson is not None),
         visual_lesson=visual_lesson, other_views=other_views, written_visual=written_visual,
         visual_reference=visual_reference,
-        preview_digest=hashlib.sha256(frame).hexdigest() if written_visual and frame else None,
+        preview_digest=hashlib.sha256((previous_frame or b"") + frame).hexdigest() if written_visual and frame else None,
         live_preview=live_preview, immediate=immediate,
     )
     if camera_active and (label or visual_question):

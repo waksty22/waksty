@@ -45,6 +45,7 @@ class Turn(BaseModel):
     teach_message: StrictBool = False
     immediate: StrictBool = False
     visual: StrictBool = False
+    motion_start: str | None = Field(default=None, max_length=196612)
     preview_frame: str | None = Field(default=None, max_length=196612)
 
 def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int | None = 1, stream=None, text_provider=None, text_limit=1, identity=False, version=None, hosted=False) -> FastAPI:
@@ -331,23 +332,32 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             if turn.immediate and (turn.local_speech or turn.use_assistance or turn.teach_message
                                    or turn.visual or lesson or not turn.request_id):
                 raise ValueError("Immediate learning is restricted to direct conversation")
-            if turn.preview_frame is not None and not turn.visual:
+            if (turn.preview_frame is not None or turn.motion_start is not None) and not turn.visual:
                 raise ValueError("A frame must be intentionally attached")
             if turn.visual:
                 if not turn.request_id or lesson or turn.previous is not None or turn.local_speech or turn.use_assistance or turn.teach_message:
                     raise ValueError("Visual chat is local and requires its own turn")
-                frame = None
-                if turn.preview_frame is not None:
+                def decode_frame(encoded):
+                    if encoded is None:
+                        return None
                     try:
-                        frame = base64.b64decode(turn.preview_frame, validate=True)
+                        frame = base64.b64decode(encoded, validate=True)
                     except (binascii.Error, ValueError):
                         raise ValueError("Invalid preview frame") from None
                     if (len(frame) < 2 or not (8 <= frame[0] <= 192 and 8 <= frame[1] <= 192)
                             or len(frame) != 2 + frame[0] * frame[1] * 4):
                         raise ValueError("Invalid preview frame")
+                    return frame
+                frame = decode_frame(turn.preview_frame)
+                earlier = decode_frame(turn.motion_start)
+                if earlier is not None:
+                    from learning.conversation_intents import visual_target
+                    target=visual_target(turn.message)
+                    if not target or target.kind!="motion" or not frame or earlier[:2]!=frame[:2]:
+                        raise ValueError("Invalid motion reference")
                 return brain.decide_live(
                     workspace, str(turn.request_id), turn.message, True, frame, True,
-                    written_visual=True,
+                    written_visual=True, previous_frame=earlier,
                 )
             if turn.local_speech and (not turn.request_id or lesson or turn.use_assistance):
                 raise ValueError("Local speech requires an independent unassisted turn")

@@ -104,7 +104,10 @@ async function microphone(owner, processor) {
   await ctx.resume();
   await ctx.audioWorklet.addModule("/recipe/live/worklet.js");
   if (owner !== current && owner !== capture) return;
-  const mic = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1, echoCancellation:true}});
+  const audio = owner.tone
+    ? {channelCount:1, echoCancellation:false, noiseSuppression:false, autoGainControl:false}
+    : {channelCount:1, echoCancellation:true};
+  const mic = await navigator.mediaDevices.getUserMedia({audio});
   if (owner !== current && owner !== capture) {
     mic.getTracks().forEach(track => track.stop());
     return;
@@ -683,8 +686,8 @@ async function listenTone(teaching) {
     const pcm = await new Promise((resolve,reject) => {
       owner.reject = reject;
       node.port.onmessage = ({data}) => {
-        // Keep only the last half-second after microphone startup.
-        const samples = data.captured.slice(-Math.floor(data.rate*(eventMode ? 0.9 : 0.5)));
+        const buffer = data.captured.subarray(-Math.floor(data.rate * 0.9));
+        const samples = eventMode ? buffer : steadyWindow(buffer, data.rate);
         resolve(downsamplePCM(samples, data.rate));
       };
       owner.timer = setTimeout(()=>node.port.postMessage("stop"),850);
@@ -704,6 +707,7 @@ async function listenTone(teaching) {
         "Échantillon refusé. Vérifie le type de son, son niveau et son nom.";
     } else {
       toneNotice.textContent = data.conflict ? "Plusieurs noms possibles." :
+        !eventMode && data.frequency_hz == null ? "Tonalité trop faible ou irrégulière. Réessaie avec un bip continu." :
         !data.candidate ? "Je ne reconnais pas ce son." :
         (teaching ? (data.learned ? "Son appris" : "Son déjà appris") : "Ressemblance possible") +
           " · " + data.candidate + (eventMode ? " · bruit bref" : " · " + Math.round(data.frequency_hz) + " Hz");

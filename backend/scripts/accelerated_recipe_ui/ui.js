@@ -786,6 +786,35 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
+// Keep a contiguous half-second. Prefer the least disrupted interval in
+// the authorised buffer, never splice, filter or synthesize missing audio.
+// A stable sinusoid obeys x[n] + x[n-2] = k*x[n-1] for a constant k.
+// This score only selects a window. The common brain still decides whether
+// it is a tone, and independently checks the frequency and ambiguity.
+function steadyWindow(samples, rate) {
+  const size = Math.floor(rate / 2);
+  if (samples.length <= size) return samples;
+  let best = samples.length - size;
+  let lowest = Infinity;
+  const hop = Math.max(1, Math.floor(rate / 40));
+  for (let start = best; start >= 0; start -= hop) {
+    let energy = 0, cross = 0, power = 0;
+    for (let i = start + 2; i < start + size; i++) {
+      const centre = samples[i - 1], adjacent = samples[i] + samples[i - 2];
+      energy += centre * centre;
+      cross += centre * adjacent;
+      power += adjacent * adjacent;
+    }
+    if (energy <= 0) continue;
+    const residual = Math.max(0, power - cross * cross / energy) / energy;
+    if (residual + 1e-12 < lowest) {
+      lowest = residual;
+      best = start;
+    }
+  }
+  return samples.subarray(best, best + size);
+}
+
 function downsamplePCM(samples, rate) {
   const size = Math.min(96000, Math.floor(samples.length * 16000 / rate));
   const result = new DataView(new ArrayBuffer(size * 2));

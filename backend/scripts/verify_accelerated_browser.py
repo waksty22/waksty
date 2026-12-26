@@ -264,7 +264,13 @@ def exercise(browser, url, token, mobile):
         say_by_text("Que vois-tu ?", "zibou")
         expect(page.locator("#vision-status")).to_contain_text("192 × 192 px · 1 zone")
         say_by_text("Regarde !", "zibou")
+        page.evaluate("Object.defineProperty(navigator,'connection',{configurable:true,value:{saveData:true}})")
         say_by_text("C’est quoi ça ?", "zibou")
+        expect(page.locator("#vision-status")).to_contain_text("128 × 128 px · 1 zone")
+        page.evaluate("delete navigator.connection")
+        assert page.evaluate("visionLimit(33000)") == 128
+        say_by_text("C’est quoi ça ?", "zibou")
+        expect(page.locator("#vision-status")).to_contain_text("192 × 192 px · 1 zone")
         assert written_posts[-1].get("preview_frame")
         assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
         say_by_text("Ça, ce sont des zibou.", "s’appelle zibou")
@@ -347,6 +353,15 @@ def exercise(browser, url, token, mobile):
         page.click("#camera-recall")
         expect(page.locator("#camera-result")).to_contain_text("meldori")
         page.click("#camera-stop")
+        assert page.evaluate("""() => {
+            const rate = 16000, data = new Float32Array(13600);
+            for (let i = 0; i < data.length; i++) data[i] = Math.sin(2*Math.PI*731*i/rate);
+            data.fill(0, 11000, 11500);
+            const view = steadyWindow(data,rate);
+            return view.length === 8000 && view.buffer === data.buffer &&
+                view.byteOffset / 4 + view.length <= 11000 &&
+                steadyWindow(new Float32Array(13600),rate).every(v=>v===0);
+        }""")
         page.click("#tones summary")
         page.fill("#tone-name", "tavrin")
         page.click("#tone-teach")

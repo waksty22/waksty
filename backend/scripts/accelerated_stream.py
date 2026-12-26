@@ -272,7 +272,8 @@ async def brain_directed_answer(ws, session, metrics, decide, recovery=None):
     raise ValueError("Incomplete turn")
 
 
-async def interruptible_answer(ws, session, metrics, control=None, *, decide=None, recovery=None):
+async def interruptible_answer(ws, session, metrics, control=None, *, decide=None):
+    recovery = {}
     task = (brain_directed_answer(ws, session, metrics, decide, recovery)
             if decide else answer(ws, session, metrics))
     response = asyncio.create_task(task)
@@ -291,7 +292,10 @@ async def interruptible_answer(ws, session, metrics, control=None, *, decide=Non
         )
         if cancelled in done:
             raise WebSocketDisconnect()
-        return response.result()
+        result = response.result()
+        if decide and result[0] is None and recovery:
+            return {"uncommitted": recovery}, False
+        return result
     finally:
         for task in (response, cancelled):
             task.cancel()
@@ -495,7 +499,10 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                 recovery = {}
                 async with asyncio.timeout(18):
                     receipt, spoken = await interruptible_answer(
-                        ws, session, metrics, control, decide=decide, recovery=recovery)
+                        ws, session, metrics, control, decide=decide)
+                if receipt and "uncommitted" in receipt:
+                    recovery = receipt["uncommitted"]
+                    receipt = None
                 metrics["completion_ms"] = round((perf_counter()-at_end)*1000,1)
                 vision = receipt.get("vision") if receipt else None
                 if vision is not None:

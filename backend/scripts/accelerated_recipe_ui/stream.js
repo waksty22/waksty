@@ -3,6 +3,27 @@ import {createLiveAudioActivityGate} from "./live-audio-vad.js";
 const start = field("start-stream"), stop = field("stop-stream");
 const status = field("stream-status");
 let current, capture;
+const review = field("review-phrase");
+let draft = "";
+function clearReview() {
+  draft = "";
+  review.hidden = true;
+}
+review.onclick = () => {
+  const box = field("message");
+  if (box.value.trim()) {
+    field("result").textContent = "Garde ton brouillon ou vide le champ avant de reprendre la phrase.";
+    return;
+  }
+  finish("Micro fermé pour la relecture.");
+  stopCamera();
+  field("assistance").checked = false;
+  box.value = draft;
+  clearReview();
+  box.focus();
+  field("result").textContent = "Vérifie la phrase avant de l’envoyer. Aucune image n’est associée.";
+};
+window.addEventListener("recipe-logout",clearReview);
 const skip = field("skip-reply"), retry = field("retry-voice");
 skip.onclick = () => {
   const active = current;
@@ -59,7 +80,7 @@ function sendEyes(active) {
   const bytes = Uint8Array.from(atob(canvas.toDataURL("image/jpeg",.7).split(",")[1]), c=>c.charCodeAt(0));
   if (bytes.length > 150000) return;
   const small = document.createElement("canvas");
-  const shrink = Math.min(1,128/Math.max(canvas.width,canvas.height));
+  const shrink = Math.min(1,192/Math.max(canvas.width,canvas.height));
   small.width = Math.max(8,Math.round(canvas.width*shrink));
   small.height = Math.max(8,Math.round(canvas.height*shrink));
   const ctx=small.getContext("2d");
@@ -158,6 +179,7 @@ async function openVoice(reconnected) {
   stopSpeech();
   clearDictation();
   resetLive();
+  clearReview();
   const active = current = {end:0,sources:new Set()};
   retry.disabled = reconnected;
   const watch = (ms,message) => {
@@ -228,6 +250,7 @@ async function openVoice(reconnected) {
           "décision finale hors SQL " + (m.decision_non_sql_ms ?? "—"),
           "lecture SQL " + (m.decision_read_ms ?? "—"), "écriture SQL " + (m.decision_write_ms ?? "—"),
           "transaction " + (m.decision_transaction_ms ?? "—"),
+          "fin d’envoi à la réponse complète " + (m.completion_ms ?? "—"),
           "total final " + (m.storage_ms ?? "—"),
           "fin de parole à la sortie estimée " + (active.output ?? "—"),
           "fin de parole à la lecture programmée " + (active.first ?? "—")
@@ -237,7 +260,24 @@ async function openVoice(reconnected) {
         visionReport(msg.vision);
         if (msg.saved && msg.spoken === false && msg.local_reply) localPlayback(active, msg.local_reply);
         field("result").textContent = msg.visual_learned ? "Nom et contour retenus ensemble." : msg.learned ? "Tes mots sont retenus. Aucun contour ajouté." : msg.saved ? (msg.spoken === false ? "La réponse de Chappie est disponible par écrit." : "") : "Transcription incomplète. Échange non enregistré.";
-        loadHistory().catch(()=>field("result").textContent="Historique indisponible.");
+        clearReview();
+        if (!msg.saved) {
+          field("result").textContent = ({
+            missing_input:"Aucune parole transcrite. Vérifie le micro et refais une phrase courte.",
+            incomplete_input:"Phrase incomplète. Rien enregistré.",
+            unconfirmed_input:"Fin de parole non confirmée. Rien enregistré."
+          })[msg.audio_reason] || "Aucune réponse confirmée. Rien enregistré.";
+          if (msg.review_draft) {
+            draft = msg.review_draft;
+            review.hidden = false;
+          }
+        } else {
+          if (!msg.spoken && msg.local_reply) field("result").textContent += " " + msg.local_reply;
+          loadHistory().catch(()=>{
+            if (current === active && lastRecipeTurn === msg.turn_id)
+              field("result").textContent = (msg.local_reply || "") + " Historique indisponible.";
+          });
+        }
       }
     };
     ws.onclose = event => {
@@ -287,6 +327,7 @@ async function openVoice(reconnected) {
           preroll = [...preroll.slice(-1),frame];
           return;
         }
+        clearReview();
         active.began = now;
         active.collect = field("spoken-views").checked && !!stream;
         field("spoken-views").checked = false;
@@ -344,6 +385,7 @@ async function openVoice(reconnected) {
   }
 };
 function suspend() {
+  clearReview();
   finish("Micro arrêté.");
   cancelCapture();
 }

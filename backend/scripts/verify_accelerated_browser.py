@@ -214,6 +214,9 @@ def exercise(browser, url, token, mobile):
         page.click("#submit")
         expect(history.locator("p").last).to_contain_text("J’ai retenu")
         assert written_posts[-1]["immediate"]
+        page.fill("#message", "Les jalons : orvi, telio, remna.")
+        page.click("#submit")
+        expect(history.locator("p").last).to_contain_text("dans cet ordre")
     else:
         def say_by_text(message, expected):
             page.fill("#message", message)
@@ -239,6 +242,9 @@ def exercise(browser, url, token, mobile):
         login()
         say_by_text("Comment tu t’appelles ?", "surnom « Néri »")
         say_by_text("Et moi ?", "prénom est « Malo »")
+        say_by_text("Et toi ?", "Néri")
+        say_by_text("Quel est le premier jalon ?", "orvi")
+        say_by_text("Et après ?", "telio")
         page.fill("#message", "Que veut dire zibou ?")
         page.click("#submit")
         expect(history.locator("p").last).to_contain_text("désigne un trésor")
@@ -256,8 +262,10 @@ def exercise(browser, url, token, mobile):
         say_by_text("Bonjour", "Salut")
         assert "preview_frame" not in written_posts[-1]
         say_by_text("Que vois-tu ?", "zibou")
-        expect(page.locator("#vision-status")).to_contain_text("128 × 128 px · 1 zone")
+        expect(page.locator("#vision-status")).to_contain_text("192 × 192 px · 1 zone")
         say_by_text("Regarde !", "zibou")
+        say_by_text("C’est quoi ça ?", "zibou")
+        assert written_posts[-1].get("preview_frame")
         assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
         say_by_text("Ça, ce sont des zibou.", "s’appelle zibou")
         assert written_posts[-1].get("preview_frame") and written_posts[-1]["visual"]
@@ -310,7 +318,17 @@ def exercise(browser, url, token, mobile):
         expect(page.locator("#retry-voice")).not_to_be_checked()
         assert page.evaluate("voiceSockets.length") == 2
         assert len(completions)==6
-        page.click("#stop-stream")
+        page.evaluate("pulse()")
+        expect(page.locator("#review-phrase")).to_be_visible()
+        assert len(completions)==7 and not completions[-1]["saved"]
+        page.fill("#message","Brouillon initial")
+        page.click("#review-phrase")
+        expect(page.locator("#message")).to_have_value("Brouillon initial")
+        page.fill("#message","")
+        page.click("#review-phrase")
+        expect(page.locator("#message")).to_have_value("Je m’appelle")
+        expect(page.locator("#review-phrase")).not_to_be_visible()
+        page.fill("#message","")
         expect(page.locator("#start-stream")).to_be_visible()
         sent_before_local = frames.count("eyes")
         page.click("#camera-start")
@@ -618,6 +636,11 @@ def run(root):
 
         async def receive(self):
             calls.append(1)
+            if len(calls)==7:
+                yield SimpleNamespace(data=None,tool_call=None,server_content=SimpleNamespace(
+                    interrupted=False,turn_complete=True,output_transcription=None,
+                    input_transcription=SimpleNamespace(text="Je m’appelle",finished=False)))
+                return
             call = SimpleNamespace(id="call", name="reponse_de_chappie", args={"vision": len(calls) == 1})
             yield SimpleNamespace(
                 data=None, tool_call=SimpleNamespace(function_calls=[call]),
@@ -675,7 +698,7 @@ def run(root):
         finally:
             server.should_exit = True
             thread.join(5)
-    assert len(memories) >= 2 and len(calls) == 6 and events.count("video") >= 1
+    assert len(memories) >= 2 and len(calls) == 7 and events.count("video") >= 1
     assert VOICE_LESSON in memories[1]["taught_facts"]
     assert sorted(memories[0]["personal_definitions"], key=lambda item: item["word"]) == [
         {"word": "mélune", "meaning": "une poche cousue"},
@@ -683,7 +706,7 @@ def run(root):
     ]
     assert memories[0]["personal_visual_labels"] == ["zibou"]
     print(
-        "OK · desktop + mobile viewport, shared history, correction, camera, six simulated Live turns, independent camera and voice switches"
+        "OK · desktop + mobile viewport, shared history, correction, camera, six simulated Live turns + one interrupted transcription, independent camera and voice switches"
     )
 
 

@@ -45,7 +45,7 @@ class Turn(BaseModel):
     teach_message: StrictBool = False
     immediate: StrictBool = False
     visual: StrictBool = False
-    preview_frame: str | None = Field(default=None, max_length=87384)
+    preview_frame: str | None = Field(default=None, max_length=196612)
 
 def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int | None = 1, stream=None, text_provider=None, text_limit=1, identity=False, version=None, hosted=False) -> FastAPI:
     if ((live_turn_limit is None and (not stream or live_turn))
@@ -170,19 +170,19 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
         return await run_in_threadpool(perceive, frames[0], width, height)
 
     @app.post("/recipe/camera/inspect")
-    async def inspect_image(request: Request, width: int = Query(ge=8, le=128),
-                            height: int = Query(ge=8, le=128), authorization: str = Header(default="")):
+    async def inspect_image(request: Request, width: int = Query(ge=8, le=192),
+                            height: int = Query(ge=8, le=192), authorization: str = Header(default="")):
         require_recipe_token(authorization)
         try:
             mask, _ = await visual_frame(request, width, height)
         except UnusableSilhouette as exc:
             raise HTTPException(422, detail={"silhouette_reason": exc.reason}) from None
         return {"analyzed": True, "learned": False,
-                "percent": round(100 * sum(row.count("1") for row in mask)/(width*height), 1)}
+                "percent": round(100 * sum(row.count("1") for row in mask)/(len(mask)*len(mask[0])), 1)}
 
     @app.post("/recipe/camera/teach")
-    async def teach_image(request: Request, width: int = Query(ge=8, le=128),
-                          height: int = Query(ge=8, le=128), confirmed: bool = False,
+    async def teach_image(request: Request, width: int = Query(ge=8, le=192),
+                          height: int = Query(ge=8, le=192), confirmed: bool = False,
                           views: int = Query(default=1, ge=1, le=4),
                           x_recipe_object: str = Header(default="", max_length=480),
                           authorization: str = Header(default="")):
@@ -202,8 +202,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             raise HTTPException(status_code=422, detail="Invalid visual label") from None
 
     @app.post("/recipe/camera/recall")
-    async def recall_image(request: Request, width: int = Query(ge=8, le=128),
-                           height: int = Query(ge=8, le=128),
+    async def recall_image(request: Request, width: int = Query(ge=8, le=192),
+                           height: int = Query(ge=8, le=192),
                            scene: bool = False, authorization: str = Header(default="")):
         require_recipe_token(authorization)
         frame, = await read_visual_frames(request, width, height)
@@ -342,7 +342,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
                         frame = base64.b64decode(turn.preview_frame, validate=True)
                     except (binascii.Error, ValueError):
                         raise ValueError("Invalid preview frame") from None
-                    if (len(frame) < 2 or not (8 <= frame[0] <= 128 and 8 <= frame[1] <= 128)
+                    if (len(frame) < 2 or not (8 <= frame[0] <= 192 and 8 <= frame[1] <= 192)
                             or len(frame) != 2 + frame[0] * frame[1] * 4):
                         raise ValueError("Invalid preview frame")
                 return brain.decide_live(

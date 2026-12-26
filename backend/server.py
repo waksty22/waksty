@@ -1897,7 +1897,7 @@ def reset_chappie_life(user_id: str) -> dict[str, Any]:
         # are now disabled. Only clear known experience tables, never profiles.
         for table in (
             "conversation_finalization_outbox", "cognitive_cycle_events",
-            "cognitive_cycle_runs", "personal_vocabulary_history", "object_property_history",
+            "cognitive_cycle_runs", "personal_vocabulary_history", "object_property_history", "concept_sequences",
         ):
             if table in tables:
                 db.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
@@ -6628,9 +6628,9 @@ def api_recognize_shape(payload: ShapeSample, auth=Depends(require_auth)):
 
 class ObjectView(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    width: StrictInt = Field(ge=8, le=128)
-    height: StrictInt = Field(ge=8, le=128)
-    rgba_base64: str = Field(min_length=1, max_length=87384)
+    width: StrictInt = Field(ge=8, le=192)
+    height: StrictInt = Field(ge=8, le=192)
+    rgba_base64: str = Field(min_length=1, max_length=196612)
     supervisor_approved: StrictBool = False
 
 
@@ -7334,6 +7334,48 @@ def api_sentence_exercise(payload: SentenceExercise, auth=Depends(require_auth))
             return practice_sentence(db, owner, payload.text)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class SequenceLesson(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=600)
+    evidence: str = Field(min_length=20, max_length=500)
+    supervisor_approved: StrictBool = False
+
+
+@app.post("/api/language/sequences")
+def api_teach_sequence(payload: SequenceLesson, auth=Depends(require_auth)):
+    """Two distinct supervised observations. No client-selectable acceleration."""
+    from learning import conversation_intents, ordered_concepts
+    owner = _authenticated_user(auth)
+    if not payload.supervisor_approved:
+        raise HTTPException(403, "Accord du superviseur requis.")
+    act = conversation_intents.parse(payload.text)
+    if not act or act.kind != "teach" or not act.values or len(payload.evidence.strip()) < 20:
+        raise HTTPException(422, "Indique un titre, une liste et une observation complète.")
+    try:
+        with db_connection() as db:
+            ordered_concepts.init(db)
+            db.execute("BEGIN IMMEDIATE")
+            state = ordered_concepts.learn(db, owner, act.subject, act.values,
+                                           payload.evidence.strip(), approved=True)
+            if state == "conflict":
+                raise HTTPException(409, "La séquence contredit une observation précédente.")
+            db.commit()
+            return {"result":state}
+    except ValueError as exc:
+        raise HTTPException(422, "Leçon invalide ou observation déjà utilisée.") from exc
+
+
+@app.get("/api/language/sequences")
+def api_sequence(title: str, auth=Depends(require_auth)):
+    from learning import ordered_concepts
+    owner = _authenticated_user(auth)
+    with db_connection() as db:
+        ordered_concepts.init(db)
+        seq = ordered_concepts.recall(db, owner, title)
+        return {"state":seq.state if seq else None,
+                "members":list(seq.members) if seq and seq.state=="usable" else []}
 
 
 @app.post("/api/language/teach")

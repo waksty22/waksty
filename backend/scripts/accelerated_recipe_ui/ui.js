@@ -132,6 +132,11 @@ async function knowledge() {
   const labels = document.createElement("p");
   labels.textContent = data.objects.length ? "Objets montrés · "+data.objects.join(", ") : "Aucune silhouette apprise.";
   box.append(labels);
+  for (const entry of data.sequences || []) {
+    const row = document.createElement("p");
+    row.textContent = "Liste · " + entry.title + " — " + entry.members.join(" → ");
+    box.append(row);
+  }
   for (const pref of data.preferences || []) {
     const row = document.createElement("p");
     row.textContent = "Ta préférence · "+pref.topic+" — "+pref.value;
@@ -293,7 +298,8 @@ async function sendTurn(teaching, teachMessage = false) {
 let writtenVisualContext = false;
 function wantsVisualTurn(message, aboutPreview) {
   const text = message.toLocaleLowerCase("fr").replaceAll("’", "'").trim();
-  return /\b(?:cet objet|ceci|cela|ce dernier|cette dernière)(?=[\s.,!?]|$)/u.test(text) ||
+  return /^(?:c'est quoi[,]? (?:ça|ca|ceci|cela|le truc|l'objet)|comment (?:ça |ca )?s'appelle|ça s'appelle comment)(?=[\s.,!?]|$)/u.test(text) ||
+    /\b(?:cet objet|ceci|cela|ce dernier|cette dernière)(?=[\s.,!?]|$)/u.test(text) ||
     (/\b(?:celui|celle) de (?:gauche|droite)\b/u.test(text) && text.includes("?")) ||
     /(?:^|[\s,])(?:tu vois|vois-tu|tu reconnais|reconnais-tu|ce que tu vois|regarde|je te montre|sur l'image|devant toi)\b/u.test(text) ||
     /^(?:(?:et +)?(?:ça|ceci)\s*[,!?]?$|(?:ça s'appelle|ceci est|qu'est-ce que c'est|comment ça s'appelle)\b)/u.test(text) ||
@@ -322,7 +328,7 @@ function currentView() {
 function cameraPixels() {
   if (!currentView() || !camera.srcObject || !camera.videoWidth || !camera.videoHeight) return null;
   try {
-    const scale = Math.min(1, 128 / Math.max(camera.videoWidth, camera.videoHeight));
+    const scale = Math.min(1, 192 / Math.max(camera.videoWidth, camera.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(8, Math.round(camera.videoWidth * scale));
     canvas.height = Math.max(8, Math.round(camera.videoHeight * scale));
@@ -519,7 +525,7 @@ async function sendFrame(mode) {
   allowCameraActions(false);
   cameraResult.textContent = "Envoi de l’image de test…";
   try {
-    const limit = 128;
+    const limit = 192;
     const scale = Math.min(1, limit / Math.max(camera.videoWidth, camera.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(camera.videoWidth * scale));

@@ -10,7 +10,7 @@
 <label for="token">Clé de la recette mobile</label>
 <input id="token" type="password" autocomplete="current-password" required placeholder="Clé d’accès de la recette">
 <label><input id="immediate" type="checkbox"> Apprendre dès la première explication</label>
-<p class="hint">J’autorise Chappie à retenir directement les prénoms fictifs, surnoms, préférences fictives et définitions explicites dans le chat et Gemini Live pour cette session. Les changements de nom restent à confirmer. Aucun profil vocal ou facial n’est créé.</p>
+<p class="hint">J’autorise Chappie à retenir directement les prénoms fictifs, surnoms, préférences fictives, listes ordonnées et définitions explicites dans le chat et Gemini Live pour cette session. Les changements de nom restent à confirmer. Aucun profil vocal ou facial n’est créé.</p>
 <button class="primary">Ouvrir la conversation</button><p role="status" id="login-status"></p>
 <small>Espace de test partagé par les détenteurs de cette clé. Utilise des exemples fictifs. La recette hébergée repart à vide au redémarrage. Sur PC, les acquis restent dans le dossier de recette.</small>
 </form>
@@ -43,6 +43,7 @@
 <div id="conversation" role="log" tabindex="0" aria-label="Historique" aria-live="polite" aria-relevant="additions"></div>
 <form id="turn" autocomplete="off">
 <p id="result" role="status"></p>
+<button type="button" id="review-phrase" hidden>Relire et compléter ma phrase par écrit</button>
 <div id="assist-box" hidden><label><input id="assistance" type="checkbox"> Pour ce message, partager avec Gemini les acquis et huit messages récents (crédits).</label></div>
 <div class="composer"><textarea aria-label="Ton message" rows="2" id="message" maxlength="1000" placeholder="Écris à Chappie…"></textarea>
 <button id="submit" class="primary" type="submit">Envoyer</button></div>

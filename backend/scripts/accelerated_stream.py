@@ -142,7 +142,15 @@ def _speech_tokens(text):
     return re.findall(r"[^\W_]+", unicodedata.normalize("NFC", text).casefold())
 
 
-async def brain_directed_answer(ws, session, metrics, decide):
+def _fragment(current, incoming):
+    # Some transcripts repeat a cumulative prefix on the final event.
+    # Do not strip arbitrary suffixes: repeated words can be meaningful.
+    if len(current.strip()) >= 8 and incoming.startswith(current) and not current.endswith(" "):
+        return incoming
+    return current + incoming
+
+
+async def brain_directed_answer(ws, session, metrics, decide, recovery=None):
     """Only play audio that renders the brain's exact approved answer."""
     from google.genai import types
 
@@ -184,7 +192,7 @@ async def brain_directed_answer(ws, session, metrics, decide):
                 output_pending = True
             if getattr(content.input_transcription, "text", "") or finished is True:
                 metrics["transcription_ms"] = round((perf_counter() - ended) * 1000, 1)
-            heard += getattr(content.input_transcription, "text", "") or ""
+            heard = _fragment(heard, getattr(content.input_transcription, "text", "") or "")
             said += getattr(content.output_transcription, "text", "") or ""
             if max(len(heard), len(said)) > 4000:
                 raise ValueError("Transcript too long")
@@ -248,6 +256,13 @@ async def brain_directed_answer(ws, session, metrics, decide):
                 )
                 if receipt:
                     receipt = {**receipt, "audio_reason": reason}
+                elif recovery is not None:
+                    # Only the initiating client can elect to edit its transcript.
+                    # Never log, replay or feed this draft to the next decision.
+                    recovery["reason"] = ("missing_input" if not heard.strip() else
+                                          "incomplete_input" if input_pending else "unconfirmed_input")
+                    if 0 < len(heard.strip()) <= 1000:
+                        recovery["draft"] = heard.strip()
                 _LOG.info("Chappie recipe voice not played: %s tool_called=%s input_chars=%d output_chars=%d audio_bytes=%d", reason, called, len(heard.strip()), len(said.strip()), len(audio))
             if spoken:
                 metrics["first_pcm_ms"] = round((perf_counter() - ended) * 1000, 1)
@@ -257,8 +272,8 @@ async def brain_directed_answer(ws, session, metrics, decide):
     raise ValueError("Incomplete turn")
 
 
-async def interruptible_answer(ws, session, metrics, control=None, *, decide=None):
-    task = (brain_directed_answer(ws, session, metrics, decide)
+async def interruptible_answer(ws, session, metrics, control=None, *, decide=None, recovery=None):
+    task = (brain_directed_answer(ws, session, metrics, decide, recovery)
             if decide else answer(ws, session, metrics))
     response = asyncio.create_task(task)
     async def wait_for_stop():
@@ -329,7 +344,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                 return True
             if signal == "local-view" and recording and brain_directed:
                 raw = await asyncio.wait_for(ws.receive_bytes(), 3)
-                if (len(raw) < 2 or not (8 <= raw[0] <= 128 and 8 <= raw[1] <= 128)
+                if (len(raw) < 2 or not (8 <= raw[0] <= 192 and 8 <= raw[1] <= 192)
                         or len(raw) != 2 + raw[0]*raw[1]*4):
                     raise ValueError("Invalid local view")
                 if len(local_frames) >= (3 if multiview else 1):
@@ -343,7 +358,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
             photo = await asyncio.wait_for(ws.receive_bytes(), 3)
             anchor = await asyncio.wait_for(ws.receive_bytes(), 3)
             if (not photo.startswith(b"\xff\xd8") or not photo.endswith(b"\xff\xd9")
-                    or len(photo) > 150000 or not 2 <= len(anchor) <= 2 + 128 * 128 * 4):
+                    or len(photo) > 150000 or not 2 <= len(anchor) <= 2 + 192 * 192 * 4):
                 raise ValueError("Invalid live frame")
             now = perf_counter()
             if now - last_frame_at < 1.0:
@@ -385,7 +400,7 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                         raise ValueError("Invalid photo")
                     if teaching:
                         frame = await ws.receive_bytes()
-                        if not 2 <= len(frame) <= 2 + 128 * 128 * 4:
+                        if not 2 <= len(frame) <= 2 + 192 * 192 * 4:
                             raise ValueError("Invalid teaching frame")
                         try:
                             outline = silhouette(frame[2:], frame[0], frame[1])
@@ -477,16 +492,19 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                     metrics["preview_ms" if preview else "storage_ms"] = round((perf_counter() - started) * 1000, 1)
                     return result
 
+                recovery = {}
                 async with asyncio.timeout(18):
-                    receipt, spoken = await interruptible_answer(ws, session, metrics, control, decide=decide)
+                    receipt, spoken = await interruptible_answer(
+                        ws, session, metrics, control, decide=decide, recovery=recovery)
+                metrics["completion_ms"] = round((perf_counter()-at_end)*1000,1)
                 vision = receipt.get("vision") if receipt else None
                 if vision is not None:
                     vision["frame_age_ms"] = round((at_end-captured_at)*1000) if latest else None
-                reason = receipt.get("audio_reason") if receipt else "incomplete_or_missing_input"
+                reason = receipt.get("audio_reason") if receipt else recovery.get("reason", "no_brain_reply")
                 _LOG.info("Recipe turn=%s audio=%s vision=%s learned=%s", turn_id,
                           reason or "verified", vision, bool(receipt and receipt["personal_learning"]))
                 await ws.send_json({
-                    "vision": vision, "audio_reason": reason,
+                    "vision": vision, "audio_reason": reason, "review_draft": recovery.get("draft"),
                     "local_reply": receipt["reply"] if receipt and not spoken else None,
                     "type": "complete", "turn_id": turn_id, "saved": receipt is not None, "spoken": spoken,
                     "learned": bool(receipt and receipt["personal_learning"]),

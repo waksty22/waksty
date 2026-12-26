@@ -21,7 +21,9 @@ from accelerated_confirmed_teaching import teach_in_transaction
 from accelerated_recipe_environment import build_environment
 
 from cognition import affect, development
-from learning import causal_learning
+from learning import causal_learning, ordered_concepts, conversation_intents
+import accelerated_sequences
+from learning.visual_perception import matching_regions
 from cognition.shared_brain import get_shared_episodes
 from learning.language import (
     correct_word_definition,
@@ -55,7 +57,7 @@ def database(workspace):
             """SELECT name FROM sqlite_master WHERE type IN ('table','index')
                AND name IN ('recipe_turns','object_property_history','recipe_first',
                'recipe_last','recipe_visual_receipts','recipe_conversational_names',
-               'memories_v19','affective_history','preference_evidence','causal_experiments','recipe_associations')"""
+               'concept_sequences','memories_v19','affective_history','preference_evidence','causal_experiments','recipe_associations')"""
         )}
         if "recipe_turns" not in schema:
             init_language_tables(db)
@@ -92,6 +94,8 @@ def database(workspace):
                 name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
                 source_key TEXT NOT NULL REFERENCES recipe_turns(request_id)
                     DEFERRABLE INITIALLY DEFERRED)""")
+        if "concept_sequences" not in schema:
+            ordered_concepts.init(db)
         if "memories_v19" not in schema:
             initialize_teaching_memory(db)
         if not {"affective_history", "preference_evidence"}.issubset(schema):
@@ -188,6 +192,9 @@ def knowledge(workspace, query):
                 GROUP BY domain
             ) ORDER BY id DESC LIMIT 100""", (OWNER,)).fetchall()
         return {"definitions":[dict(row) for row in definitions],
+                "sequences":[{"title":s.title,"members":s.members}
+                             for s in ordered_concepts.collections(db, OWNER)
+                             if query.casefold() in " ".join((s.title,*s.members))],
                 "preferences":[{"topic":r[0].split("/",1)[1],"value":r[1]} for r in preferences
                                if query.casefold() in " ".join(r).casefold()],
                 "objects":[row[0] for row in visual], "views":visual_references(db,query)}
@@ -334,7 +341,10 @@ def _previous_name_offer(db, limit=1):
     if not rows or rows[0]["channel"] not in {"chat", "voice"}:
         return None
     last = rows[0]
-    claim = _name_claim(last["message"])
+    split = conversation_intents.split_name_turn(last["message"])
+    claim = _name_claim(split or last["message"])
+    if split and claim and claim[0]=="user" and last["reply"] == _own_name(db)+" "+_name_prompt(*claim):
+        return claim
     if claim is None and len(rows) == 2 and rows[1]["channel"] in {"chat", "voice"}:
         claim = _bare_name_after_question(last["message"], rows[1])
         if claim is None and _identity_text(last["message"]) in (
@@ -509,7 +519,45 @@ def _preference_turn(db, key, message, teach):
     return f"J’ai retenu ta préférence pour « {name} » — « {new} ».", True
 
 
+def _own_name(db):
+    row = db.execute("SELECT name FROM recipe_conversational_names WHERE role='assistant'").fetchone()
+    return (f"Tu m’as donné le surnom « {row[0]} »." if row else
+            "Mon nom de départ est Chappie. Tu ne m’as pas encore donné de surnom.")
+
+
 def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_reference=None):
+    text = _identity_text(message)
+    split = conversation_intents.split_name_turn(message)
+    if split:
+        name = _name_claim(split)
+        if name and name[0]=="user":
+            if not can_teach:
+                return _own_name(db), False
+            response = _immediate_lesson(db,key,split) if immediate else None
+            answer, learned = response or (_name_prompt(*name),False)
+            return _own_name(db)+" "+answer,learned
+    if text in {"tu es chappie","c'est toi chappie","tu t'appelles chappie"}:
+        return "Oui, je suis Chappie. " + _own_name(db),False
+    if text in {"et toi","et vous","et toi alors","lequel","laquelle","pourquoi","et après","et ensuite"}:
+        recent = _recent_identity_turns(db,1)
+        previous = recent[0] if recent and recent[0]["channel"] in {"chat","voice"} else None
+        if previous and text.startswith(("et toi","et vous")) and (
+                _name_claim(previous["message"]) or "ton prénom" in previous["reply"]
+                or previous["reply"]==_ASK_SPEAKER_NAME):
+            return _own_name(db),False
+        if previous and text=="pourquoi" and previous["reply"].startswith("Selon ton enseignement"):
+            return "Je me base sur la règle que tu m’as enseignée. "+previous["reply"],False
+        if previous and text in {"lequel","laquelle","pourquoi"} and previous["reply"].startswith("Dans « "):
+            return "D’après l’ordre que tu as donné. "+previous["reply"],False
+        if text not in {"et après","et ensuite"}:
+            return "À quel sujet de notre conversation fais-tu référence ?",False
+    seq = accelerated_sequences.respond(db, OWNER, key, message, immediate and can_teach, _recent_identity_turns)
+    if seq:
+        return seq
+    if text in {"et après","et ensuite"}:
+        return "Après quel élément ou quelle action ?",False
+    if conversation_intents.visual_target(message) is not None:
+        return "Montre-moi l’objet avec la caméra activée pour que je puisse le comparer.",False
     preference = _preference_turn(db, key, message, immediate and can_teach)
     if preference:
         return preference
@@ -553,6 +601,9 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
             return _name_prompt(*claim), False
         if text in ("j'ai décidé de t'appeler comme ça", "j'ai décidé de t'appeler comme sa",
             "j'ai décidé de t'appeller comme ça", "j'ai décidé de t'appeller comme sa"):
+            last = _recent_identity_turns(db,1)
+            if last and last[0]["reply"].startswith("Oui, je suis Chappie. "):
+                return _own_name(db), False
             candidate = _previous_name_offer(db)
             if candidate and candidate[0] == "assistant":
                 return _name_prompt(*candidate), False
@@ -569,9 +620,7 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
         "quel est ton prénom", "quel est ton nom", "c est quoi ton prénom",
         "c est quoi ton nom", "tu t appelles comment", "quel est ton surnom",
     }:
-        row = db.execute("SELECT name FROM recipe_conversational_names WHERE role='assistant'").fetchone()
-        return ((f"Tu m’as donné le surnom « {row[0]} »." if row else
-                 "Mon nom de départ est Chappie. Tu ne m’as pas encore donné de surnom."), False)
+        return _own_name(db),False
     if intent in {
         "qui suis je", "comment je m appelle", "comment est ce que je m appelle",
         "quel est mon prénom", "quel est mon nom", "et moi", "connais tu mon prénom",
@@ -1044,8 +1093,12 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
         )
     )
     side = re.search(r"\b(?:celui|celle) de (gauche|droite)\b",message.casefold()) if camera_active and "?" in message else None
-    if side or visual_claim:
+    target = conversation_intents.visual_target(message)
+    if target or side or visual_claim:
         visual_question = True
+    if target:
+        visual_claim = False
+        label = None
     relation = associations.interpret(message) if not label else None
     outline = surface = None
     views = []
@@ -1110,6 +1163,18 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
             reply = "Je ne vois rien pour l’instant."
         elif frame_status == "missing":
             reply = "Je n’ai pas d’image récente. Montre-moi l’objet face à la caméra."
+        elif target and target.kind=="select" and not side:
+            regions = views or ([(outline,surface)] if outline else [])
+            selected = matching_regions(regions,target.subject)
+            if len(selected)==1:
+                match = recall_visual(workspace,*regions[selected[0]])
+                candidate = match.get("candidate")
+                recognition = "matched" if candidate else "ambiguous" if match["conflict"] else "unknown"
+                reply = (f"La forme de cette couleur ressemble à « {candidate} ». Je peux me tromper."
+                         if candidate else "Je distingue la couleur, mais pas de nom fiable. Montre un autre angle.")
+            else:
+                recognition = "ambiguous" if selected else "unknown"
+                reply = "Je ne peux pas isoler cet objet avec cet indice. Montre-le seul sous un autre angle."
         elif views:
             candidates = [r["candidate"] for r in recall_views(workspace, views)]
             recognition = "multiple_views"
@@ -1147,7 +1212,7 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                   "recognition": recognition, "views_learned": 1 + len(other_views) if visual_lesson else 0}
     stored = converse(
         workspace, key, message, vision=vision, live_reply=reply, live_query=query,
-        live_identity=bool(visual_claim) or not (written_visual or teaching or label or relation or side),
+        live_identity=bool(visual_claim) or not (written_visual or teaching or label or relation or side or target),
         teach_message=explicit and (not label or visual_lesson is not None),
         visual_lesson=visual_lesson, other_views=other_views, written_visual=written_visual,
         visual_reference=visual_reference,

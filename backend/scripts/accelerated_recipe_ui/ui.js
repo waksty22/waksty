@@ -296,9 +296,16 @@ async function sendTurn(teaching, teachMessage = false) {
 }
 
 let writtenVisualContext = false;
+// Cap raw RGBA on metered networks or when audio is already queued.
+function visionLimit(queuedBytes = 0) {
+  const net = navigator.connection;
+  return net?.saveData || ["slow-2g", "2g"].includes(net?.effectiveType) || queuedBytes > 32000 ? 128 : 192;
+}
+
 function wantsVisualTurn(message, aboutPreview) {
   const text = message.toLocaleLowerCase("fr").replaceAll("’", "'").trim();
-  return /^(?:c'est quoi[,]? (?:ça|ca|ceci|cela|le truc|l'objet)|comment (?:ça |ca )?s'appelle|ça s'appelle comment)(?=[\s.,!?]|$)/u.test(text) ||
+  return /^(?:(?:celui|celle) (?:de|à) (?:gauche|droite)|(?:celui|celle|le truc|l'objet) (?:dans ma main|que je tiens(?: dans ma main)?))[ .!?]*$/u.test(text) ||
+    /^(?:c'est quoi[,]? (?:ça|ca|ceci|cela|le truc|l'objet)|comment (?:ça |ca )?s'appelle|ça s'appelle comment)(?=[\s.,!?]|$)/u.test(text) ||
     /\b(?:cet objet|ceci|cela|ce dernier|cette dernière)(?=[\s.,!?]|$)/u.test(text) ||
     (/\b(?:celui|celle) de (?:gauche|droite)\b/u.test(text) && text.includes("?")) ||
     /(?:^|[\s,])(?:tu vois|vois-tu|tu reconnais|reconnais-tu|ce que tu vois|regarde|je te montre|sur l'image|devant toi)\b/u.test(text) ||
@@ -328,7 +335,7 @@ function currentView() {
 function cameraPixels() {
   if (!currentView() || !camera.srcObject || !camera.videoWidth || !camera.videoHeight) return null;
   try {
-    const scale = Math.min(1, 192 / Math.max(camera.videoWidth, camera.videoHeight));
+    const scale = Math.min(1, visionLimit() / Math.max(camera.videoWidth, camera.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(8, Math.round(camera.videoWidth * scale));
     canvas.height = Math.max(8, Math.round(camera.videoHeight * scale));
@@ -525,7 +532,7 @@ async function sendFrame(mode) {
   allowCameraActions(false);
   cameraResult.textContent = "Envoi de l’image de test…";
   try {
-    const limit = 192;
+    const limit = visionLimit();
     const scale = Math.min(1, limit / Math.max(camera.videoWidth, camera.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(camera.videoWidth * scale));

@@ -96,6 +96,12 @@ def parse(message):
 def visual_target(message):
     """Return a visual reference, never an object label."""
     text = clean(message).rstrip(" ?!.")
+    if re.fullmatch(r"(?:(?:tu reconnais|tu vois|regarde|montre-moi) )?(?:celui|celle) (?:de|à) (?:gauche|droite)", text):
+        return Act("side", text.split()[-1])
+    if re.fullmatch(r"(?:(?:tu reconnais|c'est quoi|comment (?:ça )?s'appelle) )?(?:l'objet|celui|celle|le truc) (?:dans ma main|que je tiens(?: dans ma main)?)", text):
+        return Act("hand")
+    if re.fullmatch(r"(?:(?:tu te rappelles|tu reconnais|comment s'appelle) )?(?:celui|celle|l'objet|le truc) que je viens de te montrer", text):
+        return Act("recent")
     if text in {"c'est quoi ça", "c'est quoi ca", "c'est quoi ceci","c'est quoi cela",
                 "qu'est-ce que c'est", "qu'est ce que c'est", "ça s'appelle comment", "c'est quoi, ça"}:
         return Act("point")

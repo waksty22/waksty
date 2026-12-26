@@ -86,8 +86,15 @@ def _border_palette(image):
     if max(np.abs(a-b).max() for a in centers for b in centers)<48:
         return None
     pixels=image.astype(np.int16)
-    diff=np.minimum.reduce([np.abs(pixels-c).max(axis=2) for c in centers])
-    mask=(diff>=46).astype(np.uint8)
+    # Model each swatch's observed spread separately. A narrow, uniform
+    # swatch should not swallow darker attachments with different chroma.
+    mask = np.ones((h, w), np.uint8)
+    for group, center in zip(common, centers):
+        spread = int(np.max(np.abs(border[ids == group] - center)))
+        margin = max(28, spread + 20)
+        background = cv2.inRange(pixels, tuple(map(int, center - margin)),
+                                 tuple(map(int, center + margin)))
+        mask[background != 0] = 0
     if np.any(np.concatenate((mask[0],mask[-1],mask[:,0],mask[:,-1]))):
         return None
     return cv2.morphologyEx(mask,cv2.MORPH_OPEN,np.ones((3,3),np.uint8))
@@ -181,7 +188,9 @@ def _dominant_mask(foreground, width, height, reason):
         raise UnusableSilhouette(reason)
     mask = [bytes(row).decode("ascii") for row in selected.astype(np.uint8)+48]
     try:
-        validate_mask(_canonical(mask, None)[0])
+        # Larger masks are validated once on the canonical grid by the caller.
+        if max(width, height) <= 128:
+            validate_mask(mask)
     except ValueError:
         raise UnusableSilhouette(reason) from None
     return mask

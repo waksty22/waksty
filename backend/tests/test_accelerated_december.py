@@ -172,3 +172,57 @@ def test_explicit_category_edges_and_followups(ws):
     assert not say(ws,"Non, les sylves : virane, bival.")["personal_learning"]
     assert say(ws,"Correction : les sylves : virane, bival.")["personal_learning"]
     assert "déduis" not in say(ws,"Davir fait partie des trellises ?")["reply"]
+
+
+def article(packet=False, angle=0, size=192):
+    """Two distinct synthetic articles on a recurring patterned background."""
+    import cv2
+    y,x=np.indices((192,192))
+    frame=np.full((192,192,4),255,np.uint8)
+    frame[:,:,:3]=np.where(((x//16+y//16)%2)[:,:,None],190,90)
+    layer=np.zeros_like(frame)
+    if packet:
+        layer[38:155,54:139]=(25,45,180,255)
+        layer[55:60,54:139]=(247,228,151,255)
+        layer[110:139,62:131]=(235,235,245,255)
+    else:
+        layer[57:158,76:115]=(202,30,18,255)
+        layer[39:57,76:102]=(45,55,72,255)
+        layer[51:57,102:115]=(235,111,12,255)
+        layer[35:42,91:101]=(28,40,52,255)
+    layer=cv2.warpAffine(layer,cv2.getRotationMatrix2D((96,96),angle,1),(192,192),flags=cv2.INTER_NEAREST)
+    visible=layer[:,:,3]>0
+    frame[visible]=layer[visible]
+    return bytes([size,size])+cv2.resize(frame,(size,size),interpolation=cv2.INTER_NEAREST).tobytes()
+
+
+def test_recent_teaching_is_not_a_new_detection(ws):
+    def see(text,frame):
+        return decide_live(ws,str(uuid4()),text,True,frame,True,immediate=True)
+    assert see("Ça s’appelle un briquet.",article(size=128))["visual_learned"]
+    assert "briquet" in say(ws,"Celui que je viens de te montrer.")["reply"]
+    assert "briquet" not in say(ws,"Celui que je viens de te montrer.")["reply"]
+    assert "briquet" in see("C'est quoi ça ?",article(angle=12))["reply"]
+    assert "briquet" not in see("C’est quoi ça ?",article(True))["reply"]
+    assert see("Ça s'appelle un paquet de cigarettes.",article(True))["visual_learned"]
+    assert "paquet" in see("C’est quoi ça ?",article(True,angle=-9))["reply"]
+    assert "tiens" in see("L'objet dans ma main.",article(True))["reply"]
+    pair=np.concatenate([np.frombuffer(article(p,size=96)[2:],np.uint8).reshape(96,96,4) for p in (False,True)],axis=1)
+    frame=bytes([192,96])+pair.tobytes()
+    assert "briquet" in see("Celui de gauche.",frame)["reply"]
+    assert "paquet" in see("Celle à droite.",frame)["reply"]
+    assert see("Celui que je tiens",frame)["vision"]["recognition"]=="ambiguous"
+
+
+def test_reversed_colour_marking_is_not_alignment_evidence(ws):
+    original=article()
+    assert decide_live(ws,"first","Ceci est un nérivo.",True,original,True,immediate=True)["visual_learned"]
+    for angle in (0,12,30):
+        data=article(angle=angle)
+        rgba=np.frombuffer(data[2:],np.uint8).reshape(192,192,4).copy()
+        cap=rgba[:,:,0]==45
+        body=rgba[:,:,0]==202
+        rgba[cap,:3]=(202,30,18)
+        rgba[body & (np.indices(body.shape)[0]<101),:3]=(45,55,72)
+        reply=decide_live(ws,str(uuid4()),"C'est quoi ça ?",True,data[:2]+rgba.tobytes(),True)
+        assert not reply["personal_learning"] and reply["vision"]["recognition"]=="unknown"

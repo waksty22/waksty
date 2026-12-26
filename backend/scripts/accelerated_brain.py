@@ -556,7 +556,13 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
         return seq
     if text in {"et après","et ensuite"}:
         return "Après quel élément ou quelle action ?",False
-    if conversation_intents.visual_target(message) is not None:
+    target = conversation_intents.visual_target(message)
+    if target and target.kind == "recent":
+        name = _recent_object(db, "cet objet", None)
+        if name:
+            return f"Tu viens de m’enseigner le nom « {name} ». Je parle de cette leçon, sans identifier l’image actuelle.", False
+        return "Je n’ai pas de leçon visuelle assez récente. Peux-tu me le montrer à nouveau ?", False
+    if target:
         return "Montre-moi l’objet avec la caméra activée pour que je puisse le comparer.",False
     preference = _preference_turn(db, key, message, immediate and can_teach)
     if preference:
@@ -1094,12 +1100,14 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
     )
     side = re.search(r"\b(?:celui|celle) de (gauche|droite)\b",message.casefold()) if camera_active and "?" in message else None
     target = conversation_intents.visual_target(message)
+    if target and target.kind == "side":
+        side = re.search(r"(gauche|droite)", target.subject)
     if target or side or visual_claim:
         visual_question = True
     if target:
         visual_claim = False
         label = None
-    relation = associations.interpret(message) if not label else None
+    relation = associations.interpret(message) if not label and not target else None
     outline = surface = None
     views = []
     frame_status = "inactive"
@@ -1163,6 +1171,14 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
             reply = "Je ne vois rien pour l’instant."
         elif frame_status == "missing":
             reply = "Je n’ai pas d’image récente. Montre-moi l’objet face à la caméra."
+        elif target and target.kind == "hand":
+            recognition = "ambiguous" if views else "unknown"
+            reply = "Je ne peux pas isoler ce que tient ta main. Montre-moi l’objet seul."
+            if outline and not views:
+                candidate = recall_visual(workspace, outline, surface).get("candidate")
+                if candidate:
+                    recognition = "matched"
+                    reply = f"La seule forme visible ressemble à « {candidate} ». Je ne peux pas vérifier si tu la tiens."
         elif target and target.kind=="select" and not side:
             regions = views or ([(outline,surface)] if outline else [])
             selected = matching_regions(regions,target.subject)
@@ -1212,7 +1228,7 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                   "recognition": recognition, "views_learned": 1 + len(other_views) if visual_lesson else 0}
     stored = converse(
         workspace, key, message, vision=vision, live_reply=reply, live_query=query,
-        live_identity=bool(visual_claim) or not (written_visual or teaching or label or relation or side or target),
+        live_identity=bool(visual_claim or (target and target.kind == "recent")) or not (written_visual or teaching or label or relation or side or target),
         teach_message=explicit and (not label or visual_lesson is not None),
         visual_lesson=visual_lesson, other_views=other_views, written_visual=written_visual,
         visual_reference=visual_reference,

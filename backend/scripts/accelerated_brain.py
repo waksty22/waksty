@@ -354,6 +354,16 @@ def _previous_name_offer(db, limit=1):
     claim = _name_claim(split or last["message"])
     if split and claim and claim[0]=="user" and last["reply"] == _own_name(db)+" "+_name_prompt(*claim):
         return claim
+    if claim is None:
+        # Only accept a single parsed naming act, not arbitrary quoted text
+        # echoed in the answer. Reject multiple simultaneous pending changes.
+        parts = dialogue_plan.plan(last["message"])
+        if len(parts) > 1:
+            offers = [_name_claim(conversation_intents.split_name_turn(p.surface) or p.surface) for p in parts]
+            prompts = [proposal for proposal in offers if proposal and _name_prompt(*proposal) in last["reply"]]
+            if len(prompts) == 1 and last["reply"].count("Réponds « je confirme »") == 1:
+                return prompts[0]
+            return None
     if claim is None and len(rows) == 2 and rows[1]["channel"] in {"chat", "voice"}:
         claim = _bare_name_after_question(last["message"], rows[1])
         if claim is None and _identity_text(last["message"]) in (
@@ -448,7 +458,7 @@ def _event_dialogue(db, message, teach):
     return f"J’ai retenu ton observation. Quand {event}, {lesson[2]}.",True
 
 
-def _recent_object(db, reference, visual_reference):
+def _recent_object(db, reference, visual_reference, *, read_only=False):
     """Stop at a topic change. Only naming receipts and their committed properties count."""
     previous = bool(re.fullmatch(PREVIOUS_OBJECT, reference, re.I))
     pending = []
@@ -465,7 +475,7 @@ def _recent_object(db, reference, visual_reference):
             break
         text = row["content"]
         if not json.loads(row["diagnostic"] or "{}").get("views_learned"):
-            if current or not re.search(rf"\b{CURRENT_OBJECT}\b", text, re.I):
+            if (not visual_reference and not read_only) or current or not re.search(rf"\b{CURRENT_OBJECT}\b", text, re.I):
                 break
             pending.append(text)
             continue
@@ -613,6 +623,7 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
     # A compound lesson is one transaction, including all references and dialogue state.
     # Preserve the original guards for quotations, reported speech and uncertain assertions.
     names={}
+    meanings={}
     topics=[]
     for part in clauses:
         value=part.surface
@@ -620,6 +631,9 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
         if name:
             if names.setdefault(name[0],name[1].casefold())!=name[1].casefold():
                 return "J’entends deux noms différents pour la même personne. Lequel veux-tu retenir ?",False
+        definition=_lesson_offer(value)
+        if definition and meanings.setdefault(definition[0],definition[1]) != definition[1]:
+            return "Je vois deux définitions différentes du même mot. Peux-tu préciser le sens à retenir ?",False
         act=conversation_intents.parse(value)
         if act and act.kind in {"teach","replace","bind"}:
             topics.append(ordered_concepts.topic_key(act.subject))
@@ -627,7 +641,7 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
             return "Les titres ne correspondent pas. Peux-tu préciser la liste ?",False
     if len(topics)>1:
         return "Donne une seule version de chaque liste dans un message séparé.",False
-    if not any(c.question for c in clauses) and not topics and not names:
+    if not any(c.question for c in clauses) and not topics and not names and not meanings:
         return _one_reply(db,key,message,can_teach=can_teach,immediate=immediate)
     answers=[]
     learned=False
@@ -648,6 +662,9 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
                 return f"Je ne suis pas sûr de la partie {index+1}. Sépare les demandes. Je n’ai rien enregistré comme leçon.",False
             answers.append(result[0])
             learned |= result[1]
+        if sum("Réponds « je confirme »" in answer for answer in answers)>1:
+            db.execute("ROLLBACK TO compound_turn")
+            return "Plusieurs confirmations sont nécessaires. Donne chaque changement dans un message séparé.",False
         if sum(map(len,answers))+len(answers)>3900:
             db.execute("ROLLBACK TO compound_turn")
             return "La réponse serait trop longue. Peux-tu séparer tes demandes ?",False
@@ -734,7 +751,7 @@ def _one_reply(db, key, message, *, can_teach, immediate=False, visual_reference
     # Pronouns can retrieve properties of a recent object but cannot teach
     # a new property without an unambiguous noun or visual reference.
     if "?" in message and re.fullmatch(r"(?:il|elle|ça|celui-ci|celle-ci|celui-là|celle-là) (?:sert à quoi|est de quelle couleur)",text):
-        word=_recent_object(db,"cet objet",visual_reference)
+        word=_recent_object(db,"cet objet",visual_reference,read_only=True)
         if not word:
             return "De quel objet parles-tu ? Peux-tu donner son nom ?",False
         return object_turn(db,word+" "+text.split(" ",1)[1]+" ?",can_teach=False)

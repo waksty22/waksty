@@ -106,3 +106,48 @@ def test_pronoun_needs_confirmed_visual_reference(ws):
     assert "tracer" in say(ws, "Elle sert à quoi ?")["reply"]
     say(ws, "Comment tu t’appelles ?")
     assert "tracer" not in say(ws, "Ça sert à quoi ?")["reply"]
+
+
+def test_mixed_confirmation_commit_and_reopen(ws, tmp_path):
+    from .test_accelerated_archive import client_at, EXPORT, restore_fresh, PASSWORD
+
+    assert say(
+        ws, "Je m'appelle Léna. Tu t'appelles Rivine. Quel est ton surnom ? Et moi ?"
+    )["personal_learning"]
+    assert not say(ws, "Je m'appelle Dorin. Tu t'appelles Mivor.")["personal_learning"]
+    assert not say(ws, "Je confirme")["personal_learning"]
+    assert "Léna" in say(ws, "Comment je m'appelle ?")["reply"]
+    response = say(ws, "Je m'appelle Dorin. Quel est ton nom ?")
+    assert not response["personal_learning"] and "Rivine" in response["reply"]
+    assert say(ws, "Je confirme")["personal_learning"]
+    assert not say(ws, "Zinar signifie un arbre. Zinar signifie un disque.")[
+        "personal_learning"
+    ]
+    assert (
+        say(
+            ws,
+            "Zinar signifie un lierre imaginaire. Quel est mon prénom ? Que veut dire zinar ?",
+        )["reply"].count("lierre")
+        == 2
+    )
+    assert say(ws, "Les caps : tira, luven. Quel est le premier cap ?")[
+        "personal_learning"
+    ]
+    assert (
+        "position 1 — « luven »"
+        in say(
+            ws, "Corrige les caps : luven, tira. Quel est le premier élément des caps ?"
+        )["reply"]
+    )
+    with client_at(ws) as client:
+        blob = client.post(
+            EXPORT, headers={"x-recipe-export": "encrypted"}, content=PASSWORD
+        )
+        blob.raise_for_status()
+    path = tmp_path / "backup"
+    path.write_bytes(blob.content)
+    target = tmp_path / "restored"
+    restore_fresh(path, PASSWORD, target)
+    assert "Dorin" in say(target, "Comment je m’appelle ?")["reply"]
+    assert "lierre" in say(target, "Que signifie zinar ?")["reply"]
+    assert "luven" in say(target, "Quel est le premier cap ?")["reply"]

@@ -145,7 +145,7 @@ def _speech_tokens(text):
 def _fragment(current, incoming):
     # Some transcripts repeat a cumulative prefix on the final event.
     # Do not strip arbitrary suffixes: repeated words can be meaningful.
-    if len(current.strip()) >= 8 and incoming.startswith(current) and not current.endswith(" "):
+    if len(current.strip()) >= 8 and incoming.startswith(current):
         return incoming
     return current + incoming
 
@@ -259,8 +259,9 @@ async def brain_directed_answer(ws, session, metrics, decide, recovery=None):
                 elif recovery is not None:
                     # Only the initiating client can elect to edit its transcript.
                     # Never log, replay or feed this draft to the next decision.
-                    recovery["reason"] = ("missing_input" if not heard.strip() else
-                                          "incomplete_input" if input_pending else "unconfirmed_input")
+                    reason = ("missing_input" if not heard.strip() else
+                              "incomplete_input" if input_pending else "unconfirmed_input")
+                    recovery["reason"] = reason
                     if 0 < len(heard.strip()) <= 1000:
                         recovery["draft"] = heard.strip()
                 _LOG.info("Chappie recipe voice not played: %s tool_called=%s input_chars=%d output_chars=%d audio_bytes=%d", reason, called, len(heard.strip()), len(said.strip()), len(audio))

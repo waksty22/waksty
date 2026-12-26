@@ -377,3 +377,55 @@ def test_aborted_voice_cursor_cannot_redirect_history(ws):
     with database(ws) as db:
         db.execute("UPDATE conversations SET created_at=datetime('now','-1 hour')")
     assert "pâle" not in say(ws, "Et après ?")["reply"]
+
+
+@pytest.mark.parametrize(
+    "final", ["Je m'appelle Solina", "Je m'appelle Solina mais", "Je m'appelle "]
+)
+def test_cumulative_voice_fragment_has_only_one_owner(ws, final):
+    heard = []
+
+    class Provider:
+        async def send_tool_response(self, **kw):
+            pass
+
+        async def receive(self):
+            for text, done in [("Je m'appelle ", False), (final, True)]:
+                call = Event(
+                    function_calls=[
+                        Event(
+                            id="say", name="reponse_de_chappie", args={"vision": False}
+                        )
+                    ]
+                )
+                yield Event(
+                    data=None,
+                    tool_call=call if done else None,
+                    server_content=Event(
+                        interrupted=False,
+                        turn_complete=done,
+                        output_transcription=None,
+                        input_transcription=Event(text=text, finished=done),
+                    ),
+                )
+
+    async def decide(text, vision, reformulation=None, preview=False):
+        if not preview:
+            heard.append(text)
+        return decide_live(
+            ws, "turn", text, vision, None, False, immediate=True, live_preview=preview
+        )
+
+    recovery = {}
+    receipt, spoken = asyncio.run(
+        brain_directed_answer(Event(), Provider(), {}, decide, recovery)
+    )
+    assert not spoken
+    if final.endswith("Solina"):
+        assert (
+            heard == [final] and receipt["personal_learning"] and len(history(ws)) == 2
+        )
+        assert "Solina" in say(ws, "Quel est mon prénom ?")["reply"]
+    else:
+        assert receipt is None and not heard and not history(ws)
+        assert recovery["reason"] == "incomplete_input"

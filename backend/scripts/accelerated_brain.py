@@ -1084,7 +1084,7 @@ def read_only_reply(workspace, heard, visual, reformulation=None):
 
 def incomplete_utterance(text):
     """Turn completion alone does not complete an interrupted French lesson."""
-    return bool(re.search(r"(?:…|\.{2,}|[,;:]|\b(?:un|une|les|le|la|des|du|de|au|aux|avec|et|ou|que|à|pour|en|sur|dans|désigne|signifie)[.!]?)\s*$", text, re.I))
+    return bool(re.search(r"(?:…|\.{2,}|[,;:]|\b(?:un|une|les|le|la|des|du|de|au|aux|avec|et|ou|que|à|pour|en|sur|dans|désigne|signifie|puis|mais|parce que|m['’]appelle|s['’]appelle|t['’]appelles)[.!]?)\s*$", text, re.I))
 
 
 def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None, live_preview=False, perception=None, immediate=False, perspectives=None):

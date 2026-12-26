@@ -21,7 +21,7 @@ from accelerated_confirmed_teaching import teach_in_transaction
 from accelerated_recipe_environment import build_environment
 
 from cognition import affect, development
-from learning import causal_learning, ordered_concepts, conversation_intents
+from learning import causal_learning, ordered_concepts, conversation_intents, dialogue_plan
 import accelerated_sequences
 from learning.visual_perception import matching_regions
 from cognition.shared_brain import get_shared_episodes
@@ -534,8 +534,93 @@ def _own_name(db):
             "Mon nom de départ est Chappie. Tu ne m’as pas encore donné de surnom.")
 
 
+def _past_presentation(db, text):
+    # A name recalled from a lesson is not a recognition of the current frame.
+    when = re.fullmatch(r"(?:tu te souviens de |te souviens-tu de |rappelle-moi )?ce que je t'ai montré (hier|aujourd'hui|avant-hier)",text)
+    if not when:
+        return None
+    day = {"hier":"-1 day","aujourd'hui":"0 days","avant-hier":"-2 days"}[when[1]]
+    rows=db.execute("""SELECT c.content,v.diagnostic FROM recipe_visual_receipts v
+        JOIN recipe_turns t ON v.request_id=t.request_id JOIN conversations c ON t.first_id=c.id
+        WHERE c.user_id=? AND t.learned=1 AND date(c.created_at)=date('now',?)
+        ORDER BY t.last_id DESC LIMIT 20""",(OWNER,day))
+    labels=[]
+    for row in rows:
+        if json.loads(row["diagnostic"]).get("views_learned"):
+            label=spoken_object_label(row["content"])
+            if label and label not in labels:
+                labels.append(label)
+    if not labels:
+        return f"Je ne retrouve pas de leçon visuelle pour {when[1]} (UTC).",False
+    return f"Dans les leçons visuelles de ce jour (UTC), tu as nommé {', '.join(labels)}.",False
+
+
 def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_reference=None):
+    clauses=dialogue_plan.plan(message)
+    if not clauses:
+        return "Peux-tu séparer ces demandes en deux messages ?",False
+    if len(clauses)==1 or visual_reference is not None or conversation_intents.lesson_and_question(message):
+        return _one_reply(db,key,clauses[0].surface if len(clauses)==1 else message,
+                          can_teach=can_teach,immediate=immediate,visual_reference=visual_reference)
+    # A compound lesson is one transaction, including all references and dialogue state.
+    # Preserve the original guards for quotations, reported speech and uncertain assertions.
+    names={}
+    topics=[]
+    for part in clauses:
+        value=part.surface
+        name=_name_claim(conversation_intents.split_name_turn(value) or value)
+        if name:
+            if names.setdefault(name[0],name[1].casefold())!=name[1].casefold():
+                return "J’entends deux noms différents pour la même personne. Lequel veux-tu retenir ?",False
+        act=conversation_intents.parse(value)
+        if act and act.kind in {"teach","replace","bind"}:
+            topics.append(ordered_concepts.topic_key(act.subject))
+        elif topics and act and act.kind=="rank" and ordered_concepts.topic_key(act.subject)!=topics[-1]:
+            return "Les titres ne correspondent pas. Peux-tu préciser la liste ?",False
+    if len(topics)>1:
+        return "Donne une seule version de chaque liste dans un message séparé.",False
+    if not any(c.question for c in clauses) and not topics and not names:
+        return _one_reply(db,key,message,can_teach=can_teach,immediate=immediate)
+    answers=[]
+    learned=False
+    db.execute("SAVEPOINT compound_turn")
+    try:
+        for index,part in enumerate(clauses):
+            text=part.surface
+            if _identity_text(text) in _NAME_CONFIRM:
+                db.execute("ROLLBACK TO compound_turn")
+                return "Confirme séparément la leçon à retenir.",False
+            result=_one_reply(db,key,text,can_teach=can_teach,immediate=immediate)
+            if result is None and part.question:
+                result=(_local_reply(text,_context(db,text)),False)
+            if result is None and _identity_text(text) in {"bonjour","salut","merci","coucou","bonsoir"}:
+                continue
+            if not result:
+                db.execute("ROLLBACK TO compound_turn")
+                return f"Je ne suis pas sûr de la partie {index+1}. Sépare les demandes. Je n’ai rien enregistré comme leçon.",False
+            answers.append(result[0])
+            learned |= result[1]
+        if sum(map(len,answers))+len(answers)>3900:
+            db.execute("ROLLBACK TO compound_turn")
+            return "La réponse serait trop longue. Peux-tu séparer tes demandes ?",False
+    finally:
+        db.execute("RELEASE compound_turn")
+    return " ".join(answers),learned
+
+
+def _one_reply(db, key, message, *, can_teach, immediate=False, visual_reference=None):
     text = _identity_text(message)
+    past=_past_presentation(db,text)
+    if past:
+        return past
+    chain=re.fullmatch(r"(?:que se passe-t-il ensuite|quelles sont les conséquences) (?:quand|lorsque) (.+)",text)
+    if chain:
+        path,ambiguous=dialogue_plan.trace_cause(db,OWNER,chain[1])
+        if ambiguous:
+            return "Les règles se contredisent ou forment une boucle. Peux-tu préciser les conditions ?",False
+        if len(path)==1:
+            return "Je n’ai pas de conséquence enseignée pour cette action.",False
+        return "D’après tes règles, je déduis cette suite possible, sans l’avoir observée moi-même. "+" → ".join(path)+".",False
     split = conversation_intents.split_name_turn(message)
     if split:
         name = _name_claim(split)
@@ -549,7 +634,7 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
         return "Oui, je suis Chappie. " + _own_name(db),False
     if text in {"et toi","et vous","et toi alors","lequel","laquelle","pourquoi","et après","et ensuite"}:
         recent = _recent_identity_turns(db,1)
-        previous = recent[0] if recent and recent[0]["channel"] in {"chat","voice"} else None
+        previous = recent[0] if recent and recent[0]["channel"] in {"chat","voice"} and recent[0]["age"] is not None and -1 <= recent[0]["age"] <= 180 else None
         if previous and text.startswith(("et toi","et vous")) and (
                 _name_claim(previous["message"]) or "ton prénom" in previous["reply"]
                 or previous["reply"]==_ASK_SPEAKER_NAME):

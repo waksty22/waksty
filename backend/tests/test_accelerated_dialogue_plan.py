@@ -1,0 +1,71 @@
+"""Single-transaction multi-intent turns, grounded ellipses and unknowns."""
+
+from .test_accelerated_december import ws, say, article, decide_live, converse
+
+
+def test_compound_introduction_and_visual_journal(ws):
+    message = (
+        "Je m’appelle Solan, et toi ? Tu te souviens de ce que je t’ai montré hier ?"
+    )
+    result = converse(ws, "once", message, immediate=True)
+    assert result["personal_learning"] and all(
+        w in result["reply"] for w in ("Solan", "Chappie", "hier")
+    )
+    assert converse(ws, "once", message, immediate=True)["reply"] == result["reply"]
+    assert "Solan" in say(ws, "Tu pourrais me rappeler comment je m apelle ?")["reply"]
+    assert decide_live(
+        ws, "item", "Ça s’appelle un fanal.", True, article(), True, immediate=True
+    )["visual_learned"]
+    assert (
+        "fanal"
+        in say(ws, "Te souviens-tu de ce que je t'ai montré aujourd'hui ?")["reply"]
+    )
+    assert (
+        "fanal"
+        not in say(ws, "Te souviens-tu de ce que je t'ai montré hier ?")["reply"]
+    )
+
+
+def test_ambiguous_or_unparsed_turn_does_not_commit(ws):
+    for message in (
+        "Je m’appelle Anor. Je m’appelle Tinol. Qui suis-je ?",
+        "Je m’appelle Anor. Xqv.",
+        "N’apprends pas. Je m’appelle Anor.",
+        "Je m’appelle Anor. Oui.",
+    ):
+        assert not say(ws, message)["personal_learning"]
+        assert "Anor" not in say(ws, "Comment je m’appelle ?")["reply"]
+
+
+def test_ellipses_across_modalities(ws):
+    result = say(
+        ws,
+        "Les caps : sil, zuno, vala. Quel est le deuxième élément des caps ? Et après ?",
+    )
+    assert (
+        result["personal_learning"]
+        and "position 2" in result["reply"]
+        and "position 3" in result["reply"]
+    )
+    assert "UTC" in say(ws, "C'était quand ?")["reply"]
+    assert (
+        "vala" in decide_live(ws, "voice", "Tu es sûr ?", False, None, False)["reply"]
+    )
+    assert "Plusieurs" in say(ws, "Et l'autre ?")["reply"]
+    assert say(ws, "Est-ce que sil vient après vala ?")["reply"].startswith("Non")
+    assert "sil" in say(ws, "Comment tu le sais ?")["reply"]
+    assert say(ws, "Corrige les caps : dina, sil.")["personal_learning"]
+    assert "dina" in say(ws, "Quel est le premier cap ?")["reply"]
+    assert "dina" in say(ws, "Elle fait partie des caps ?")["reply"]
+    assert "sil" in say(ws, "Et l'autre ?")["reply"]
+    say(ws, "Tu es Chappie.")
+    assert "sil" not in say(ws, "Et l'autre ?")["reply"]
+
+
+def test_teaching_is_not_observation(ws):
+    assert say(ws, "Quand la manette pivote, le fanal clignote.")["personal_learning"]
+    assert say(ws, "Quand le fanal clignote, la porte s’ouvre.")["personal_learning"]
+    r = say(ws, "Que se passe-t-il ensuite quand la manette pivote ?")
+    assert (
+        not r["personal_learning"] and "déduis" in r["reply"] and "porte" in r["reply"]
+    )

@@ -1,7 +1,7 @@
 """Resolve a linguistic act against confirmed, owner-scoped knowledge."""
 
 import re
-from learning import ordered_concepts as memory
+from learning import ordered_concepts as memory, dialogue_plan
 from learning.conversation_intents import parse, elements, lesson_and_question
 
 
@@ -17,11 +17,20 @@ def respond(db, owner, key, message, teach, recent):
     def remember(kind, title, offset=None, member=None):
         if key:
             db.execute(
-                "INSERT INTO recipe_sequence_focus VALUES (?,?,?,?,?)",
+                """INSERT INTO recipe_sequence_focus VALUES (?,?,?,?,?)
+                   ON CONFLICT(request_id) DO UPDATE SET kind=excluded.kind, title=excluded.title,
+                   offset=excluded.offset, member=excluded.member""",
                 (key, kind, title, offset, member),
             )
 
     def last():
+        if key:
+            current = db.execute(
+                "SELECT kind AS focus,title,offset,member FROM recipe_sequence_focus WHERE request_id=?",
+                (key,),
+            ).fetchone()
+            if current and current["focus"] == "position":
+                return current
         rows = recent(db, 1)
         if rows and rows[0]["channel"] in {"voice", "chat"}:
             age = rows[0]["age"]
@@ -36,7 +45,85 @@ def respond(db, owner, key, message, teach, recent):
 
     combined = lesson_and_question(message)
     act, query = combined or (parse(message), None)
-    plain = memory.clean(message).rstrip(".!")
+    plain = memory.clean(message).rstrip(" .!?")
+    operation = dialogue_plan.focus_intent(plain)
+    compare = re.fullmatch(
+        r"(?:est-ce que )?(.+?) (?:est|vient|passe) (avant|après) (.+)", plain
+    )
+    if compare and not act and ("?" in message or plain.startswith("est-ce que ")):
+        relation = dialogue_plan.order_answer(
+            db, owner, compare[1], compare[3], compare[2]
+        )
+        if not relation:
+            return "Dans quelle liste veux-tu comparer ces deux éléments ?", False
+        seq, a, b, agrees = relation
+        remember("position", seq.title, a, seq.members[a])
+        return (
+            ("Oui" if agrees else "Non")
+            + f", je le déduis de « {seq.title} ». {compare[1]} occupe la position {a + 1} et {compare[3]} la position {b + 1}."
+        ), False
+    pronoun = (
+        act
+        and act.kind in {"member", "neighbor"}
+        and act.values[0]
+        in {
+            "il",
+            "elle",
+            "ça",
+            "celui-ci",
+            "celle-ci",
+            "celui-là",
+            "celle-là",
+            "ceci",
+            "cela",
+        }
+    )
+    if operation or pronoun:
+        focus = last()
+        if focus and focus["focus"] == "position":
+            seq = memory.recall(db, owner, focus["title"])
+            offset = focus["offset"]
+            if (
+                not seq
+                or seq.state != "usable"
+                or not 0 <= offset < len(seq.members)
+                or seq.members[offset] != focus["member"]
+            ):
+                return "La liste a changé. De quel élément veux-tu repartir ?", False
+            if pronoun:
+                from dataclasses import replace
+
+                act = replace(act, values=(seq.members[offset],))
+            elif operation == "other":
+                if len(seq.members) != 2:
+                    return "Plusieurs éléments sont possibles. Lequel veux-tu ?", False
+                return position(seq, 1 - offset), False
+            elif isinstance(operation, int):
+                return position(
+                    seq, len(seq.members) - 1 if operation == -1 else operation - 1
+                ), False
+            else:
+                result = position(seq, offset)
+                if operation == "source":
+                    return (
+                        "D’après l’ordre que tu as donné, sans vérification extérieure. "
+                        + result,
+                        False,
+                    )
+                if operation == "date":
+                    stamp = db.execute(
+                        """SELECT recorded_at FROM concept_sequences WHERE user_id=? AND topic=?
+                                         ORDER BY id DESC LIMIT 1""",
+                        (owner, memory.topic_key(seq.title)),
+                    ).fetchone()
+                    return (
+                        f"Cette version de la liste a été enregistrée le {stamp[0]} UTC. "
+                        + result,
+                        False,
+                    )
+                return result, False
+        elif pronoun or operation in ("other", "source", "date"):
+            return "À quel sujet de notre conversation fais-tu référence ?", False
     if not act:
         if "?" in message or len(plain.split()) < 2:
             return None

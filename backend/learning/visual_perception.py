@@ -12,7 +12,7 @@ class UnusableSilhouette(ValueError):
 
 def _matte(rgba: bytes, width: int, height: int):
     """Segment one contrasting object against a matte, uniform border."""
-    if not (8 <= width <= 128 and 8 <= height <= 128 and len(rgba) == width * height * 4):
+    if not (8 <= width <= 192 and 8 <= height <= 192 and len(rgba) == width * height * 4):
         raise UnusableSilhouette("invalid_frame")
     import cv2
     import numpy as np
@@ -59,6 +59,69 @@ def _uniform_silhouette(rgba, width, height):
     return [bytes(row).decode("ascii") for row in (labels == index).astype(np.uint8)+48]
 
 
+def _border_palette(image):
+    """Require two to four recurring background colours visible on opposite edges."""
+    import numpy as np
+    import cv2
+    h,w=image.shape[:2]
+    if min(h,w)<40:
+        return None
+    # Fixed quantization bounds memory and avoids stochastic clustering.
+    edges=(image[0],image[-1],image[:,0],image[:,-1])
+    border=np.concatenate(edges).astype(np.int16)
+    def bins(x):
+        return (x.astype(np.int16)//32) @ np.array([64,8,1],np.int16)
+    ids=bins(border)
+    counts=np.bincount(ids,minlength=512)
+    common=np.flatnonzero(counts>=len(ids)*.08)
+    if not 2<=len(common)<=4 or counts[common].sum()<.9*len(ids):
+        return None
+    edge_bins=[set(bins(e)) for e in edges]
+    centers=[]
+    for group in common:
+        if not ((group in edge_bins[0] and group in edge_bins[1]) or
+                (group in edge_bins[2] and group in edge_bins[3])):
+            return None
+        centers.append(np.median(border[ids==group],axis=0).astype(np.int16))
+    if max(np.abs(a-b).max() for a in centers for b in centers)<48:
+        return None
+    pixels=image.astype(np.int16)
+    # Model each swatch's observed spread separately. A narrow, uniform
+    # swatch should not swallow darker attachments with different chroma.
+    mask = np.ones((h, w), np.uint8)
+    for group, center in zip(common, centers):
+        spread = int(np.max(np.abs(border[ids == group] - center)))
+        margin = max(28, spread + 20)
+        background = cv2.inRange(pixels, tuple(map(int, center - margin)),
+                                 tuple(map(int, center + margin)))
+        mask[background != 0] = 0
+    if np.any(np.concatenate((mask[0],mask[-1],mask[:,0],mask[:,-1]))):
+        return None
+    return cv2.morphologyEx(mask,cv2.MORPH_OPEN,np.ones((3,3),np.uint8))
+
+
+def _canonical(mask, rgba):
+    """Segment at acquisition resolution. Normalize to the existing memory grid afterwards."""
+    import numpy as np
+    import cv2
+    h,w=len(mask),len(mask[0])
+    if max(h,w)<=128:
+        return mask,rgba
+    scale=128/max(h,w)
+    size=(max(4,round(w*scale)),max(4,round(h*scale)))
+    binary=np.frombuffer("".join(mask).encode(),np.uint8).reshape(h,w)-48
+    reduced=cv2.resize(binary*255,size,interpolation=cv2.INTER_AREA)>=128
+    rows=[bytes(row).decode("ascii") for row in reduced.astype(np.uint8)+48]
+    try:
+        validate_mask(rows)
+    except ValueError:
+        raise UnusableSilhouette("object_too_small") from None
+    if rgba is not None:
+        pixels=np.frombuffer(rgba,np.uint8).reshape(h,w,4)
+        rgba=cv2.resize(pixels,size,interpolation=cv2.INTER_AREA).tobytes()
+    return rows,rgba
+
+
 def separated_views(rgba, width, height):
     """Two to four detached objects on a plain or smoothly lit background, from left to right."""
     import cv2
@@ -70,6 +133,8 @@ def separated_views(rgba, width, height):
             return []
         image = np.frombuffer(rgba, np.uint8).reshape(height, width, 4)
         gradient = _gradient_background(image[:, :, :3], width, height)
+        if gradient is None:
+            gradient = _border_palette(image[:,:,:3])
         if gradient is None:
             return []
         binary = gradient.astype(np.uint8)
@@ -93,7 +158,11 @@ def separated_views(rgba, width, height):
         if x == 0 or y == 0 or x+w == width or y+h == height or min(w,h) < 5:
             return []
         rows = [bytes(row).decode("ascii") for row in (labels == i).astype(np.uint8)+48]
-        views.append((rows, describe_surface(rows, rgba)))
+        try:
+            rows, pixels = _canonical(rows, rgba)
+        except UnusableSilhouette:
+            return []
+        views.append((rows, describe_surface(rows, pixels)))
     return views
 
 
@@ -119,7 +188,9 @@ def _dominant_mask(foreground, width, height, reason):
         raise UnusableSilhouette(reason)
     mask = [bytes(row).decode("ascii") for row in selected.astype(np.uint8)+48]
     try:
-        validate_mask(mask)
+        # Larger masks are validated once on the canonical grid by the caller.
+        if max(width, height) <= 128:
+            validate_mask(mask)
     except ValueError:
         raise UnusableSilhouette(reason) from None
     return mask
@@ -148,7 +219,7 @@ def _gradient_background(image, width, height):
     return residual >= max(32, 3*np.quantile(errors,.9))
 
 
-def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
+def _segment(rgba: bytes, width: int, height: int) -> list[str]:
     """Keep the exact uniform-background path; try conservative foreground segmentation otherwise."""
     try:
         return _uniform_silhouette(rgba, width, height)
@@ -172,6 +243,10 @@ def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
             except UnusableSilhouette as exc:
                 if exc.reason in {"multiple_shapes", "object_clipped"}:
                     raise
+    if original_reason == "busy_border":
+        palette = _border_palette(image)
+        if palette is not None:
+            return _dominant_mask(palette,width,height,original_reason)
     margin = max(2, min(width, height) // 24)
     labels = np.zeros((height, width), dtype=np.uint8)
     try:
@@ -189,6 +264,21 @@ def silhouette(rgba: bytes, width: int, height: int) -> list[str]:
     return mask
 
 
+def silhouette(rgba, width, height):
+    return _canonical(_segment(rgba,width,height),None)[0]
+
+
 def perceive(rgba, width, height):
-    mask = silhouette(rgba, width, height)
+    mask, rgba = _canonical(_segment(rgba,width,height),rgba)
     return mask, describe_surface(mask, rgba)
+
+
+def matching_regions(views, colour):
+    """Filter candidates by dominant measured hue, never by a predicted identity."""
+    channels = {"rouge":0,"verte":1,"vert":1,"bleue":2,"bleu":2,
+                "cyan":3,"magenta":4,"jaune":5}
+    index = channels.get(colour)
+    if index is None:
+        return []
+    return [i for i,(_,surface) in enumerate(views)
+            if surface and surface[4+index]>=166 and surface[10]<80]

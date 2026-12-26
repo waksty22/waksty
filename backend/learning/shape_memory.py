@@ -348,6 +348,25 @@ def _detailed_agreement(current, original):
 
 
 
+def _matching_bands(current, original):
+    """Independent alignment evidence for smooth objects with coloured markings.
+
+    Require two distinct hues and the same centre-to-edge colour profile.
+    A uniform patch, old signature or simple change in brightness cannot
+    authorize axis alignment. The strict contour overlap still applies.
+    """
+    if current is None or original is None or min(len(current), len(original)) < 25:
+        return False
+    for sample in (current, original):
+        if sum(v >= 20 for v in sample[4:10]) < 2:
+            return False
+        if max(abs(a - b) for a, b in zip(sample[16:19], sample[22:25])) < 45:
+            return False
+    return (sum(abs(a-b) for a,b in zip(current[4:11], original[4:11])) <= 24
+            and max(abs(a-b) for a,b in zip(current[16:25], original[16:25])) <= 12
+            and _texture_distance(current, original) <= 55)
+
+
 def _new_hue(current, original):
     # The seven buckets store R,G,B,C,M,Y and neutral on a 255-point scale.
     # A new saturated region covering roughly 1/16 of the object can be a
@@ -446,7 +465,7 @@ def recognize_shape(db, user_id, mask, *, surface=None):
                     or meta.get("object_id") != "object:" + word
                     or meta.get("supervisor_approved") is not True
                     or not isinstance(meta.get("evidence"), str) or not meta["evidence"].strip()
-                    or not _similar(descriptor, meta, supported=supported or detailed, aligned=detailed)):
+                    or not _similar(descriptor, meta, supported=supported or detailed, aligned=detailed or (supported and _matching_bands(surface, original)))):
                 continue
             if result["candidate"] and word != result["candidate"]:
                 return dict(result, conflict=True, candidate=None, observation_id=None)

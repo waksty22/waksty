@@ -4,9 +4,8 @@ from .perception_fusion import observation_digest, observation_session
 from .object_learning import _require_known_object
 from .sensory import _load_strict_metadata, _require_user_id, record_observation
 
-from .visual_alignment import SIZE as MARKED_SIZE
+from .visual_alignment import LEGACY_SIZE as MARKED_SIZE, SIZE as FINE_SIZE
 
-FINE_SIZE = MARKED_SIZE + 5
 SOURCE = "supervised_silhouette_v1"
 
 
@@ -492,7 +491,7 @@ def recognize_shape(db, user_id, mask, *, surface=None):
                     or meta.get("supervisor_approved") is not True
                     or not isinstance(meta.get("evidence"), str) or not meta["evidence"].strip()
                     or not (_similar(descriptor, meta, supported=supported or detailed, aligned=detailed or (supported and _matching_bands(surface, original)))
-                            or aligned(surface and surface[:MARKED_SIZE], original and original[:MARKED_SIZE], descriptor, meta))):
+                            or aligned(surface, original, descriptor, meta))):
                 continue
             if result["candidate"] and word != result["candidate"]:
                 return dict(result, conflict=True, candidate=None, observation_id=None)

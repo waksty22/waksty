@@ -2,7 +2,8 @@
 
 CELLS = 12
 PREFIX = 27
-SIZE = PREFIX + 2 * CELLS**2
+LEGACY_SIZE = PREFIX + 2 * CELLS**2
+SIZE = LEGACY_SIZE + 5
 
 
 def marker_grid(x, y, samples):
@@ -75,7 +76,12 @@ def marker_grid(x, y, samples):
 
 
 def aligned(current, reference, first, second):
-    if not current or not reference or len(current) != SIZE or len(reference) != SIZE:
+    if (
+        not current
+        or not reference
+        or len(current) not in (LEGACY_SIZE, SIZE)
+        or len(reference) not in (LEGACY_SIZE, SIZE)
+    ):
         return False
     if max(abs(x - y) for x, y in zip(current[:11], reference[:11])) > 20:
         return False
@@ -91,7 +97,7 @@ def aligned(current, reference, first, second):
     import cv2
 
     measured, known = (
-        np.asarray(item[PREFIX:], dtype=np.float32).reshape(2, CELLS, CELLS)
+        np.asarray(item[PREFIX:LEGACY_SIZE], dtype=np.float32).reshape(2, CELLS, CELLS)
         for item in (current, reference)
     )
 

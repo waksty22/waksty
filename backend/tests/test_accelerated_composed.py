@@ -71,6 +71,10 @@ def test_correction_invalidates_conclusion(ws):
     )["personal_learning"]
     q = "Que se passe-t-il quand la pale tourne ?"
     assert "tinte" in say(ws, q)["reply"]
+    proof = say(ws, "Comment tu le sais ?")["reply"]
+    assert "folli" in proof and "position" in proof
+    date = say(ws, "C’était quand ?")["reply"]
+    assert "None" not in date and "date de l’événement" in date
     assert say(ws, "Corrige les relais : murko, folli.")["personal_learning"]
     assert "tinte" not in say(ws, q)["reply"]
     assert "tinte" not in decide_live(ws, "q", q, False, None, False)["reply"]
@@ -118,3 +122,14 @@ def test_adjacent_description_preview_and_recall(ws):
     )
     assert not response["visual_learned"]
     assert "balise bleue" in say(ws, "À quoi sert la norvile ?")["reply"]
+
+
+def test_third_party_is_a_list_entry_not_an_identity(ws):
+    assert "De qui" in say(ws, "Qui est-elle ?")["reply"]
+    say(ws, "Les relais : nelvo, zoriel.")
+    assert "position 2" in say(ws, "Qui est Zoriel ?")["reply"]
+    assert "zoriel" in decide_live(ws, "who", "Et elle ?", False, None, False)["reply"]
+    say(ws, "Les guides : zoriel, ornane.")
+    assert "plusieurs listes" in say(ws, "Qui est Zoriel ?")["reply"]
+    assert "De qui" in say(ws, "Qui est-il ?")["reply"]
+    assert "zoriel" not in say(ws, "Comment je m'appelle ?")["reply"]

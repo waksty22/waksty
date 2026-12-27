@@ -600,15 +600,22 @@ def _recent_source(db, text):
             break
         rule=re.fullmatch(r"(?:que se passe-t-il(?: ensuite)?|quelles sont les conséquences|qu'est-ce qui arrive) (?:quand|lorsque) (.+)",question)
         if rule:
-            chain,uncertain=dialogue_plan.trace_cause(db,OWNER,rule[1])
-            if uncertain or len(chain)<2:
+            proofs = []
+            chain, uncertain = dialogue_plan.trace_cause(db, OWNER, rule[1], proofs=proofs)
+            if uncertain or len(chain) < 2:
                 break
-            if operation=="date":
-                stamp=db.execute("""SELECT MIN(created_at) FROM causal_observations
-                    WHERE user_id=? AND event=? AND outcome=? AND context='' AND source_type='taught'""",
-                    (OWNER,chain[0],chain[1])).fetchone()[0]
-                return f"La première règle a été enregistrée le {stamp}. Je ne connais pas la date de l’événement.",False
-            return "C’est une déduction conditionnelle à partir de tes règles, sans observation directe. "+" → ".join(chain)+".",False
+            if operation == "date":
+                from learning.grounded_conditions import PREFIX, support
+                rows = db.execute("""SELECT context, MIN(created_at) FROM causal_observations
+                    WHERE user_id=? AND event=? AND outcome=? AND source_type='taught'
+                    GROUP BY context""", (OWNER, chain[0], chain[1]))
+                stamps = [stamp for condition, stamp in rows if not condition or (
+                    condition.startswith(PREFIX) and support(db, OWNER, condition[len(PREFIX):]))]
+                if not stamps:
+                    break
+                return f"La première règle a été enregistrée le {min(stamps)}. Je ne connais pas la date de l’événement.", False
+            premises = " Conditions vérifiées dans " + " / ".join(proofs) + "." if proofs else ""
+            return "C’est une déduction conditionnelle à partir de tes règles, sans observation directe. "+" → ".join(chain)+"."+premises,False
         claim=_name_claim(utterance)
         if claim:
             role=claim[0]

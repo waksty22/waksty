@@ -43,6 +43,44 @@ def respond(db, owner, key, message, teach, recent, *, explicit_sequence=None):
             remember("position", seq.title, index, seq.members[index])
         return _position(seq, index)
 
+    # Resolve a third party by an explicitly taught name only. An occurrence
+    # in a list is never proof of identity, gender, consent or a social role.
+    query = memory.clean(message).rstrip(" .?!")
+    named = re.fullmatch(
+        r"(?:qui est|où as-tu vu le nom de|dans quelle liste figure) ([^\W\d_]+(?:[- ][^\W\d_]+){0,2})",
+        query,
+    )
+    if (
+        named
+        and "?" in message
+        and named[1].split()[0]
+        not in {"mon", "ma", "ton", "ta", "le", "la", "ce", "cette"}
+    ):
+        item = named[1]
+        scopes = [seq for seq in memory.collections(db, owner) if item in seq.members]
+        if len(scopes) == 1:
+            scoped = scopes[0]
+            return "Je connais ce nom seulement par ta liste. " + position(
+                scoped, scoped.members.index(item)
+            ), False
+        if scopes:
+            return "Ce nom figure dans plusieurs listes. De laquelle parles-tu ?", False
+    if query in {"qui est-elle", "qui est-il", "et lui", "et elle"}:
+        focus = last()
+        if focus and focus["focus"] == "position":
+            referenced = memory.recall(db, owner, focus["title"])
+            offset = focus["offset"]
+            if (
+                referenced
+                and referenced.state == "usable"
+                and 0 <= offset < len(referenced.members)
+                and referenced.members[offset] == focus["member"]
+            ):
+                return "Je peux seulement rappeler ta liste. " + position(
+                    referenced, offset
+                ), False
+        return "De qui parles-tu ? Peux-tu donner le nom ou la liste ?", False
+
     scope = dialogue_plan.resume_reference(message)
     if scope:
         title, follow = scope

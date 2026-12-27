@@ -258,3 +258,23 @@ def test_quiet_gradient_recovers_modest_contrast_without_inventing_shape():
     # The gradient model itself must not promote a tiny lighting difference.
     from learning.visual_perception import _gradient_background
     assert not _gradient_background(image, 128, 128).any()
+
+
+def test_quiet_gradient_two_objects_remain_separate():
+    import pytest
+    from learning.visual_perception import separated_views
+    y, x = np.indices((128, 128))
+    background = np.repeat((120 + x // 8 + y // 16).astype(np.uint8)[:, :, None], 3, axis=2)
+    image = background.copy()
+    image[35:85, 15:43] += 28
+    image[40:90, 80:108] += 29
+    data = cv2.cvtColor(image, cv2.COLOR_RGB2RGBA).tobytes()
+    with pytest.raises(UnusableSilhouette, match="multiple_shapes"):
+        perceive(data, 128, 128)
+    views = separated_views(data, 128, 128)
+    assert len(views) == 2
+    for (rows, _), (left, right) in zip(views, ((15, 43), (80, 108))):
+        mask = np.array([list(row) for row in rows]) == "1"
+        assert mask.sum() >= 1300
+        assert not mask[:, :left].any()
+        assert not mask[:, right:].any()

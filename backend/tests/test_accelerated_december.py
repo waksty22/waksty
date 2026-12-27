@@ -429,3 +429,16 @@ def test_cumulative_voice_fragment_has_only_one_owner(ws, final):
     else:
         assert receipt is None and not heard and not history(ws)
         assert recovery["reason"] == "incomplete_input"
+
+
+def test_spoken_duplicate_perspectives_report_only_one_view(ws):
+    frame = article()
+    descriptor = perceive(frame[2:], *frame[:2])
+    result = decide_live(ws, "duplicate-perspectives", "Ceci est un norivo.", True,
+                         frame, True, immediate=True,
+                         perspectives=lambda: [descriptor, descriptor])
+    assert result["visual_learned"]
+    assert result["vision"]["views_learned"] == 1
+    assert "une vue distincte" in result["reply"]
+    assert "norivo" in decide_live(ws, "recall-norivo", "C'est quoi ça ?", True,
+                                  frame, True, immediate=True)["reply"]

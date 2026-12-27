@@ -218,3 +218,14 @@ def test_nested_directional_questions_use_learned_order(ws):
     assert not result["personal_learning"]
     assert "tavik" in say(ws, "Après le nivole après zira, comment c'est ?")["reply"]
     assert "fola" not in say(ws, "Avant le nivole avant zira, comment c'est ?")["reply"]
+
+
+def test_implicit_numeric_rank_follows_active_sequence(ws):
+    assert say(ws, "Les nivoles : zira, polen, tavik.")["personal_learning"]
+    assert say(ws, "Les ravoles : nera, fola, sivak.")["personal_learning"]
+    assert "zira" in say(ws, "Quel est le premier nivole ?")["reply"]
+    assert "tavik" in decide_live(ws, "implicit-rank", "Et en position 3 ?", False, None, False)["reply"]
+    assert "nera" in say(ws, "Quel est le premier ravole ?")["reply"]
+    result = say(ws, "Et à la position 2 ?")
+    assert "fola" in result["reply"] and "polen" not in result["reply"]
+    assert not result["personal_learning"]

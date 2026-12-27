@@ -411,44 +411,46 @@ def _irregular_background(image):
     """
     import numpy as np
     import cv2
-    h,w=image.shape[:2]
-    if min(h,w)<64:
+
+    h, w = image.shape[:2]
+    if min(h, w) < 64:
         return None
-    samples=cv2.medianBlur(image,3)
+    samples = cv2.medianBlur(image, 3)
     # Opposite margins vote in quantized RGB space. Illumination changes
     # approximately preserve hue, so allow small gains on each swatch.
-    shifts=np.array([256,16,1],np.int32)
-    tables=[]
-    for edge in (samples[:3],samples[-3:],samples[:,:3],samples[:,-3:]):
-        table=np.zeros((16,16,16),np.uint8)
-        colors=edge.reshape(-1,3)
-        for gain in (.82,1.,1.16):
-            indices=(colors*gain/16).astype(np.int32).clip(0,15)
-            table[tuple(indices.T)]=1
+    shifts = np.array([256, 16, 1], np.int32)
+    tables = []
+    for edge in (samples[:3], samples[-3:], samples[:, :3], samples[:, -3:]):
+        table = np.zeros((16, 16, 16), np.uint8)
+        colors = edge.reshape(-1, 3)
+        for gain in (0.82, 1.0, 1.16):
+            indices = (colors * gain / 16).astype(np.int32).clip(0, 15)
+            table[tuple(indices.T)] = 1
         # Expand by one bin along each axis, without wrapping at the edges.
         for axis in range(3):
-            view=np.moveaxis(table,axis,0)
-            orig=view.copy()
+            view = np.moveaxis(table, axis, 0)
+            orig = view.copy()
             view[1:] |= orig[:-1]
             view[:-1] |= orig[1:]
         tables.append(table)
-    support=(tables[0]&tables[1]) | (tables[2]&tables[3])
-    if support.sum()>1400:
+    support = (tables[0] & tables[1]) | (tables[2] & tables[3])
+    if support.sum() > 1400:
         return None
-    mask=1-support.ravel()[(samples//16)@shifts]
-    edge=np.concatenate((mask[0],mask[-1],mask[:,0],mask[:,-1]))
-    if edge.mean()>.01 or mask.mean()>.65:
+    mask = 1 - support.ravel()[(samples // 16) @ shifts]
+    edge = np.concatenate((mask[0], mask[-1], mask[:, 0], mask[:, -1]))
+    if edge.mean() > 0.01 or mask.mean() > 0.65:
         return None
-    kernel=np.ones((3,3),np.uint8)
-    clean=cv2.morphologyEx(mask,cv2.MORPH_OPEN,kernel)
+    kernel = np.ones((3, 3), np.uint8)
+    clean = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     if not clean.any():
         return None
-    return cv2.morphologyEx(clean,cv2.MORPH_CLOSE,kernel)
+    return cv2.morphologyEx(clean, cv2.MORPH_CLOSE, kernel)
 
 
 def neighbouring_region(views, colour, anchor, direction):
     """Select by projected gap only, with a unique landmark and a margin."""
     import numpy as np
+
     landmarks = matching_regions(views, anchor)
     if len(landmarks) != 1:
         return None
@@ -456,8 +458,10 @@ def neighbouring_region(views, colour, anchor, direction):
     def box(index):
         rows = views[index][0]
         h, w = len(rows), len(rows[0])
-        y, x = np.where(np.frombuffer("".join(rows).encode(), np.uint8).reshape(h, w) == 49)
-        return x.min()/w, (x.max()+1)/w, y.min()/h, (y.max()+1)/h
+        y, x = np.where(
+            np.frombuffer("".join(rows).encode(), np.uint8).reshape(h, w) == 49
+        )
+        return x.min() / w, (x.max() + 1) / w, y.min() / h, (y.max() + 1) / h
 
     j = landmarks[0]
     left, right, top, bottom = box(j)
@@ -468,15 +472,15 @@ def neighbouring_region(views, colour, anchor, direction):
         x, x2, y, y2 = box(i)
         if direction == "gauche" and x2 > left or direction == "droite" and x < right:
             continue
-        dx = max(0, left-x2, x-right)
-        dy = max(0, top-y2, y-bottom)
+        dx = max(0, left - x2, x - right)
+        dy = max(0, top - y2, y - bottom)
         if dx == dy == 0:
             return None
         ranked.append((np.hypot(dx, dy), i))
     ranked.sort()
-    if not ranked or ranked[0][0] > .25:
+    if not ranked or ranked[0][0] > 0.25:
         return None
-    if len(ranked) > 1 and ranked[1][0]-ranked[0][0] < .075:
+    if len(ranked) > 1 and ranked[1][0] - ranked[0][0] < 0.075:
         return None
     return ranked[0][1]
 
@@ -491,27 +495,128 @@ def fragment_proposal(views, rgba, width, height):
         return None
     import cv2
     import numpy as np
+
     (first, a), (second, b) = views
-    if (not a or not b or max(a[4:10]) < 160
-            or sum(abs(i-j) for i,j in zip(a[4:11], b[4:11])) > 55
-            or max(abs(i-j) for i,j in zip(a[:3], b[:3])) > 30):
+    if (
+        not a
+        or not b
+        or max(a[4:10]) < 160
+        or sum(abs(i - j) for i, j in zip(a[4:11], b[4:11])) > 55
+        or max(abs(i - j) for i, j in zip(a[:3], b[:3])) > 30
+    ):
         return None
     h, w = len(first), len(first[0])
+
     def mask(rows):
-        return np.frombuffer("".join(rows).encode(), np.uint8).reshape(h,w)-48
+        return np.frombuffer("".join(rows).encode(), np.uint8).reshape(h, w) - 48
+
     left, right = mask(first), mask(second)
     small, large = sorted((left.sum(), right.sum()))
-    if small > .7 * large or small < .15 * large:
+    if small > 0.7 * large or small < 0.15 * large:
         return None
     visible = left | right
-    radius = max(1, round(.02*min(w,h)))
-    joined = cv2.morphologyEx(visible, cv2.MORPH_CLOSE, np.ones((2*radius+1,)*2, np.uint8),
-                              borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    radius = max(1, round(0.02 * min(w, h)))
+    joined = cv2.morphologyEx(
+        visible,
+        cv2.MORPH_CLOSE,
+        np.ones((2 * radius + 1,) * 2, np.uint8),
+        borderType=cv2.BORDER_CONSTANT,
+        borderValue=0,
+    )
     added = np.count_nonzero(joined > visible)
-    if not 6 <= added <= .06*visible.sum() or cv2.connectedComponents(joined)[0] != 2:
+    if (
+        not 6 <= added <= 0.06 * visible.sum()
+        or cv2.connectedComponents(joined)[0] != 2
+    ):
         return None
     rows = [bytes(row).decode("ascii") for row in visible + 48]
     pixels = np.frombuffer(rgba, np.uint8).reshape(height, width, 4)
-    if (width,height) != (w,h):
-        pixels = cv2.resize(pixels, (w,h), interpolation=cv2.INTER_AREA)
+    if (width, height) != (w, h):
+        pixels = cv2.resize(pixels, (w, h), interpolation=cv2.INTER_AREA)
     return rows, describe_surface(rows, pixels.tobytes())
+
+
+def moving_support(previous, current, width, height):
+    """Locate a co-moving region attached to a support from below, not a person.
+
+    For a supervised horizontal displacement, identify two corresponding contact
+    patches on the lower margin. Compare pixels both in camera coordinates and
+    in the translated frame. Stationary neighbouring objects cannot vote.
+    """
+    import cv2
+    import numpy as np
+
+    if not (
+        64 <= min(width, height)
+        and max(width, height) <= 192
+        and len(previous) == len(current) == 4 * width * height
+    ):
+        return None
+    a, b = (
+        np.frombuffer(item, np.uint8)
+        .reshape(height, width, 4)[:, :, :3]
+        .astype(np.int16)
+        for item in (previous, current)
+    )
+
+    def distance(x, y):
+        return np.max(np.abs(x - y), axis=-1)
+
+    change = distance(a, b) > 38
+    if (
+        change.mean() > 0.48
+        or change[:5].mean() > 0.04
+        or change[:, [0, -1]].mean() > 0.03
+    ):
+        return None
+    # Require two disjoint contact positions. Reject small or uncertain motions.
+    edge = (change[-4:].mean(axis=0) > 0.7).astype(np.int8)
+    steps = np.diff(np.pad(edge, 1))
+    spans = list(zip(np.flatnonzero(steps == 1), np.flatnonzero(steps == -1)))
+    if len(spans) != 2:
+        return None
+    proposals = []
+    for (x, y), (u, v) in (spans, spans[::-1]):
+        if (
+            not 0.06 * width <= y - x <= 0.28 * width
+            or abs((y - x) - (v - u)) > 0.02 * width
+        ):
+            continue
+        dx = round((u + v - x - y) / 2)
+        if not 0.14 * width <= abs(dx) <= 0.47 * width:
+            continue
+        patch = np.concatenate((a[-4:, x:y].reshape(-1, 3), b[-4:, u:v].reshape(-1, 3)))
+        color = np.median(patch, axis=0)
+        if np.quantile(distance(patch, color), 0.9) > 28:
+            continue
+        aligned = np.roll(a, dx, axis=1)
+        evidence = (distance(aligned, b) < 26) & (change | np.roll(change, dx, axis=1))
+        if dx > 0:
+            evidence[:, :dx] = False
+        else:
+            evidence[:, dx:] = False
+        handle = (distance(b, color) < 37) & evidence
+        _, groups = cv2.connectedComponents(handle.astype(np.uint8))
+        group = groups[-2, (u + v) // 2]
+        if not group or (groups == group).mean() < 0.018:
+            continue
+        # Reject the inverse displacement on uniform backgrounds, where
+        # previously hidden tabletop pixels can also match across the gap.
+        body = (evidence & ~handle).astype(np.uint8)
+        kernel = np.ones((3, 3), np.uint8)
+        body = cv2.morphologyEx(body, cv2.MORPH_OPEN, kernel)
+        body = cv2.morphologyEx(body, cv2.MORPH_CLOSE, kernel)
+        if (
+            np.count_nonzero(
+                cv2.dilate((groups == group).astype(np.uint8), kernel) & body
+            )
+            < 0.05 * width
+        ):
+            continue
+        try:
+            rows = _dominant_mask(body, width, height, "uncertain_motion")
+            rows, pixels = _canonical(rows, current)
+            proposals.append((rows, describe_surface(rows, pixels)))
+        except UnusableSilhouette:
+            continue
+    return proposals[0] if len(proposals) == 1 else None

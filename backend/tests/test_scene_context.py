@@ -110,3 +110,25 @@ def test_neighbour_is_unique_in_projection():
     assert neighbouring_region(pair, "bleu", "rouge", "gauche") is None
     assert neighbouring_region(pair + [pair[0]], "rouge", "bleu", "near") is None
     assert neighbouring_region(pair + [pair[1]], "rouge", "bleu", "near") is None
+
+
+def carried(offset, seed=711, detached=False):
+    rng = np.random.default_rng(seed)
+    image = np.full((120, 144, 4), 255, np.uint8)
+    image[:, :, :3] = rng.integers(71, 181, (120, 144, 3))
+    image[16:80, 28 + offset : 67 + offset] = (195, 27, 13, 255)
+    image[20:34, 42 + offset : 51 + offset] = (215, 220, 17, 255)
+    image[88 if detached else 80 :, 36 + offset : 58 + offset] = (32, 51, 190, 255)
+    image[25:52, 121:141] = (193, 25, 11, 255)
+    return image.tobytes()
+
+
+def test_motion_requires_contact_and_stationary_camera():
+    from learning.visual_perception import moving_support
+
+    for start, end in ((0, 46), (46, 0)):
+        rows, details = moving_support(carried(start), carried(end), 144, 120)
+        assert rows[30][int((44 + end) * 128 / 144)] == "1"
+        assert rows[30][116] == "0" and details[4] > 180
+    for other in (carried(0), carried(4), carried(46, 740), carried(46, detached=True)):
+        assert moving_support(carried(0), other, 144, 120) is None

@@ -128,6 +128,12 @@ def parse(message):
     )
     if m and m[1] in RANK:
         return Act("rank", m[2], index=RANK[m[1]])
+    nested = re.fullmatch(
+        r"(avant|après) (?:le|la) (.+?) (avant|après) (.+?),? comment c'est", text
+    )
+    if nested and nested[1] == nested[3]:
+        return Act("neighbor", nested[2], (nested[4].rstrip(","),),
+                   -2 if nested[1] == "avant" else 2)
     m = re.fullmatch(
         r"(?:(?:quel(?:le)? (.+?)|qu'est-ce qui|qui) (?:vient|se trouve|est) |qu'y a-t-il |et )(?:juste )?(après|avant) (.+)",
         text,

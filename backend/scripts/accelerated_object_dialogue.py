@@ -120,9 +120,11 @@ def _side_reference(db, side):
         return pair[1] if side in pair[2] else pair[3]
 
 
-def object_turn(db, message, *, can_teach, referent=None):
+def object_turn(db, message, *, can_teach, referent=None, accepted_properties=None):
     """Only take lessons from the user's literal words about grounded objects."""
     text = " ".join(message.casefold().replace("’", "'").split()).rstrip(" .!?")
+    if referent and re.match(r"^(?:il|elle|ça) (?:sert|permet|est|fait|produit) ", text):
+        text = "cet objet " + text.split(" ", 1)[1]
     text = _normalize_objects(db,text)
     side = re.search(r"\b(?:celui|celle) de (gauche|droite)\b",text)
     if side:
@@ -254,7 +256,7 @@ def object_turn(db, message, *, can_teach, referent=None):
     colour = re.fullmatch(rf"{_OBJECT} est ({COLOURS})", text)
     if colour:
         text = f"la couleur de {colour[1]} est {colour[2]}"
-    usage = re.fullmatch(rf"{_OBJECT} (?:sert à|permet de|est utilisé[e]? pour) ({_VALUE}?)(?: au lieu de ({_VALUE}))?", text)
+    usage = re.fullmatch(rf"{_OBJECT} (?:sert à|sert de|permet de|est utilisé[e]? pour) ({_VALUE}?)(?: au lieu de ({_VALUE}))?", text)
     old = None
     noise = re.fullmatch(rf"(?:le (?:son|bruit) de {_OBJECT} est|{_OBJECT} (?:fait|produit) le (?:son|bruit)) ({_VALUE}?)(?: au lieu de ({_VALUE}))?", text)
     if noise:
@@ -285,6 +287,8 @@ def object_turn(db, message, *, can_teach, referent=None):
         return "La description semble incomplète. Peux-tu la terminer ?", False
     prior = _properties(db, word, key)
     if prior == [value]:
+        if accepted_properties is not None:
+            accepted_properties.append((word,key,value))
         return f"J’ai déjà retenu « {value} » pour « {word} ».", False
     if prior:
         if not old or prior != [old]:

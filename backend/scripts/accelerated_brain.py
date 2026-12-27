@@ -679,6 +679,22 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
                     for mask, details in perspectives:
                         teach_visual_in_transaction(db, visual[0], mask, details, keep_note=False)
                 result = reply, bool(visual)
+            elif (index and visual_actions and index-1 in visual_actions and visual_actions[index-1][1]
+                    and re.match(r"^(?:il|elle|ça|cet objet|ceci|cela) (?:sert|permet|est|fait|produit) ", text, re.I)):
+                # Bind only the immediately adjacent predicate to a successfully named view.
+                word = visual_actions[index-1][1][0]
+                unchanged = []
+                result = object_turn(db, text, can_teach=can_teach, referent=word, accepted_properties=unchanged)
+                if result and result[1]:
+                    # Keep just the literal teaching span, never a question or other clauses.
+                    start = message.replace("’", "'").find(prior)
+                    end = message.replace("’", "'").find(text, start+len(prior))
+                    if start >= 0 and end >= 0 and end+len(text)-start <= 1000:
+                        learn_once(db, user_message=message, literal_excerpt=message[start:end+len(text)],
+                                   channel="camera", teaching_intent=True)
+                elif not part.question and not unchanged:
+                    db.execute("ROLLBACK TO compound_turn")
+                    return "Je n’ai rien changé. Précise la description et sa valeur avant de recommencer.",False
             elif prior and _identity_text(text) in {"et toi","et vous","et toi alors"}:
                 claim=_name_claim(conversation_intents.split_name_turn(prior) or prior)
                 if (claim and claim[0]=="user") or _identity_text(prior) in {"comment je m'appelle","quel est mon prénom","qui suis-je","quel est mon nom","et moi"}:

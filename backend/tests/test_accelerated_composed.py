@@ -92,3 +92,29 @@ def test_named_resumption_does_not_replace_people(ws):
     assert "marl" in say(ws, "Pour revenir aux guides, le premier ?")["reply"]
     assert "élément" in say(ws, "Revenons aux guides, et l'autre ?")["reply"]
     assert "marl" not in say(ws, "Comment je m'appelle ?")["reply"]
+
+
+def test_adjacent_description_preview_and_recall(ws):
+    message = "Ça s’appelle une norvile. Elle sert de balise bleue."
+    for preview in (True, False):
+        result = decide_live(
+            ws, "name", message, True, article(), True, live_preview=preview
+        )
+        assert result["visual_learned"] != preview
+        assert (
+            "balise bleue" in say(ws, "À quoi sert la norvile ?")["reply"]
+        ) != preview
+    assert (
+        "balise bleue"
+        in say(ws, "Que t’ai-je appris à propos de la norvile ?")["reply"]
+    )
+    response = decide_live(
+        ws,
+        "other",
+        "Ceci est une norvile. Elle sert de marteau.",
+        True,
+        article(),
+        True,
+    )
+    assert not response["visual_learned"]
+    assert "balise bleue" in say(ws, "À quoi sert la norvile ?")["reply"]

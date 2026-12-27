@@ -301,3 +301,11 @@ def test_marker_grid_rejects_degenerate_direction():
     rgb[:180] = [30, 30, 220]
     with np.errstate(divide="raise", invalid="raise"):
         assert marker_grid(coordinates, coordinates, rgb) == []
+
+
+def test_marker_alignment_aspect_gate_is_symmetric():
+    from learning.visual_alignment import aligned, SIZE
+    signature = [1] * SIZE
+    for a, b, expected in ((2, 2.8, True), (2, 3.2, False), (2, .5, True), (2, .3, False)):
+        assert aligned(signature, signature, {"aspect": a}, {"aspect": b}) == expected
+        assert aligned(signature, signature, {"aspect": b}, {"aspect": a}) == expected

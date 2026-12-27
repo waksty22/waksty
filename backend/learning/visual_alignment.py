@@ -2,7 +2,8 @@
 
 CELLS = 12
 PREFIX = 27
-SIZE = PREFIX + 2 * CELLS**2
+LEGACY_SIZE = PREFIX + 2 * CELLS**2
+SIZE = LEGACY_SIZE + 5
 
 
 def marker_grid(x, y, samples):
@@ -33,7 +34,11 @@ def marker_grid(x, y, samples):
     p = np.column_stack([x - x.mean(), y - y.mean()])
     u = p[mark].mean(axis=0)
     norm = np.linalg.norm(u)
-    if not np.isfinite(norm) or norm <= 0 or norm < 0.28 * np.sqrt((p * p).sum() / len(x)):
+    if (
+        not np.isfinite(norm)
+        or norm <= 0
+        or norm < 0.28 * np.sqrt((p * p).sum() / len(x))
+    ):
         return []
     a, b = u / norm
     axes = p @ np.array([[a, -b], [b, a]])
@@ -71,7 +76,12 @@ def marker_grid(x, y, samples):
 
 
 def aligned(current, reference, first, second):
-    if not current or not reference or len(current) != SIZE or len(reference) != SIZE:
+    if (
+        not current
+        or not reference
+        or len(current) not in (LEGACY_SIZE, SIZE)
+        or len(reference) not in (LEGACY_SIZE, SIZE)
+    ):
         return False
     if max(abs(x - y) for x, y in zip(current[:11], reference[:11])) > 20:
         return False
@@ -79,7 +89,7 @@ def aligned(current, reference, first, second):
     if (
         type(b) not in (int, float)
         or not 1 / 32 <= b <= 32
-        or min(abs(a / b - 1), abs(a * b - 1)) > 0.45
+        or min(max(a / b, b / a), max(a * b, 1 / (a * b))) > 1.45
     ):
         return False
     # Extra constraints independent of the surface vetoes of earlier revisions.
@@ -87,7 +97,7 @@ def aligned(current, reference, first, second):
     import cv2
 
     measured, known = (
-        np.asarray(item[PREFIX:], dtype=np.float32).reshape(2, CELLS, CELLS)
+        np.asarray(item[PREFIX:LEGACY_SIZE], dtype=np.float32).reshape(2, CELLS, CELLS)
         for item in (current, reference)
     )
 
@@ -113,4 +123,25 @@ def aligned(current, reference, first, second):
             )
         ):
             return True
+    # Roll and foreshortening can shear the normalized axes. Estimate the
+    # residual shear from the second moment of the silhouette, independently
+    # of the mark. Allow only a small, area-preserving transformation and
+    # test the SAME transformation on the two grids at the usual thresholds.
+    y, x = np.indices((CELLS, CELLS), dtype=np.float32) - center[0]
+
+    def covariance(grid):
+        return (grid[0] * x * y).sum() / max(1, (grid[0] * x * x).sum())
+
+    shear = covariance(known) - covariance(measured)
+    if 0.015 < abs(shear) <= 0.24:
+        for horizontal in (True, False):
+            matrix = np.eye(2, 3, dtype=np.float32)
+            axis = int(horizontal)
+            matrix[axis, 1 - axis] = shear
+            matrix[axis, 2] = -center[0] * shear
+            warped = np.array(
+                [cv2.warpAffine(part, matrix, (CELLS, CELLS)) for part in measured]
+            )
+            if matches(warped):
+                return True
     return False

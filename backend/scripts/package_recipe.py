@@ -21,6 +21,7 @@ ASSETS = (
     "backend/static/chappie-hero.png",
     "backend/scripts/accelerated_revision.txt",
     "backend/docs/chappie_objectifs.json",
+    "backend/docs/CEUI_RECETTE_40.md",
     "backend/docs/RECETTE_ENFANT.md",
     "backend/docs/CEUI_CORRECTIFS_26.md",
     "backend/docs/RECETTE_AVANT_ROBOT.md",
@@ -30,6 +31,8 @@ ASSETS = (
     "backend/tests/test_sound_events.py",
     "backend/tests/test_scene_context.py",
     "backend/tests/test_dialogue_plan.py",
+    "backend/tests/test_sequence_questions.py",
+    "backend/tests/test_volunteer_features.py",
     "backend/requirements-accelerated-hosted.txt",
 )
 

@@ -72,12 +72,13 @@ def distinct_views(views):
                     and sum(abs(a-b) for a,b in zip(reference[4:11], surface[4:11])) > 180):
                 raise UnusableSilhouette("inconsistent_views")
         shape = describe_mask(mask)
-        if any(abs(shape["aspect"]/other["aspect"] - 1) < .045
+        if any(max(shape["aspect"]/other["aspect"], other["aspect"]/shape["aspect"]) < 1.045
                and sum(abs(x-y) for x,y in zip(shape["grid"], other["grid"])) < 40
                and sum(abs(x-y) for x,y in zip(surface[11:16], texture)) < 45
-               for other, texture in descriptors):
+               and sum(abs(x-y) for x,y in zip(surface[4:11], hues)) < 45
+               for other, texture, hues in descriptors):
             continue
-        descriptors.append((shape, surface[11:16]))
+        descriptors.append((shape, surface[11:16], surface[4:11]))
         unique.append((mask, surface))
     return unique
 
@@ -221,3 +222,14 @@ def recall_scene(workspace, views, rgba, width, height):
         if match["candidate"] and not match["conflict"]:
             scene["fragment_candidate"] = match["candidate"]
     return scene
+
+
+def visual_inventory(db, *, day=None, label=None):
+    """Count only live views, including manual lessons without a chat turn."""
+    return db.execute(
+        "SELECT a.word, COUNT(DISTINCT s.observation_id) " + _REFERENCE_LINK + """
+        AND length(trim(a.evidence)) > 0 AND (? IS NULL OR a.word=?)
+        AND (? IS NULL OR date(s.created_at)=date('now',?))
+        GROUP BY a.word ORDER BY MAX(s.created_at) DESC, a.word LIMIT 21""",
+        (OWNER, SOURCE, label, label, day, day),
+    ).fetchall()

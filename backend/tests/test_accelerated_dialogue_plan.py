@@ -182,3 +182,50 @@ def test_inverted_identity_questions_use_learned_memory(ws):
     assert "Novika" in say(ws, "Tu sais comment m'appelle-t-on ?")["reply"]
     assert "Chappie" in say(ws, "Comment t appelles tu ?")["reply"]
     assert "Novika" in say(ws, "Comment je m'appelle ?")["reply"]
+
+
+def test_immediate_contextual_predecessor_across_modalities(ws):
+    assert say(ws, "Les nivoles : zira, polen, tavik.")["personal_learning"]
+    assert "tavik" in say(ws, "Quel est le dernier nivole ?")["reply"]
+    assert "polen" in decide_live(ws, "prev-nivole", "Et juste avant ?", False, None, False)["reply"]
+    assert "zira" in say(ws, "Et juste avant ?")["reply"]
+    assert "polen" in say(ws, "Et juste après ?")["reply"]
+
+
+def test_explicit_immediate_neighbor_grammar():
+    from learning.conversation_intents import parse
+    before = parse("Quel nivole vient juste avant tavik ?")
+    after = parse("Quel nivole vient juste après zira ?")
+    assert (before.kind, before.subject, before.values, before.index) == ("neighbor", "nivole", ("tavik",), -1)
+    assert (after.kind, after.subject, after.values, after.index) == ("neighbor", "nivole", ("zira",), 1)
+
+
+def test_numeric_position_question_uses_learned_sequence(ws):
+    assert say(ws, "Les nivoles : zira, polen, tavik.")["personal_learning"]
+    assert say(ws, "Les ravoles : nera, fola, sivak.")["personal_learning"]
+    result = decide_live(ws, "numeric-rank", "Quel nivole est en position 3 ?", False, None, False)
+    assert "tavik" in result["reply"]
+    assert "sivak" not in result["reply"]
+    assert not result["personal_learning"]
+    assert "fola" in say(ws, "Quel ravole se trouve à la position 2 ?")["reply"]
+    assert "tavik" not in say(ws, "Quel nivole est en position 4 ?")["reply"]
+
+
+def test_nested_directional_questions_use_learned_order(ws):
+    assert say(ws, "Les nivoles : zira, polen, tavik, nera, fola.")["personal_learning"]
+    result = decide_live(ws, "nested-before", "Avant le nivole avant fola, comment c'est ?", False, None, False)
+    assert "tavik" in result["reply"]
+    assert not result["personal_learning"]
+    assert "tavik" in say(ws, "Après le nivole après zira, comment c'est ?")["reply"]
+    assert "fola" not in say(ws, "Avant le nivole avant zira, comment c'est ?")["reply"]
+
+
+def test_implicit_numeric_rank_follows_active_sequence(ws):
+    assert say(ws, "Les nivoles : zira, polen, tavik.")["personal_learning"]
+    assert say(ws, "Les ravoles : nera, fola, sivak.")["personal_learning"]
+    assert "zira" in say(ws, "Quel est le premier nivole ?")["reply"]
+    assert "tavik" in decide_live(ws, "implicit-rank", "Et en position 3 ?", False, None, False)["reply"]
+    assert "nera" in say(ws, "Quel est le premier ravole ?")["reply"]
+    result = say(ws, "Et à la position 2 ?")
+    assert "fola" in result["reply"] and "polen" not in result["reply"]
+    assert not result["personal_learning"]

@@ -401,6 +401,7 @@ const voiceStatus = field("camera-voice-status");
 let lastVisualResult = "";
 let utterance = null;
 const silhouetteHints = new Map([
+  ["blurred", "L’image est floue. Stabilise la caméra et attends la mise au point."],
   ["busy_border", "Le fond touche le contour. Éloigne l’objet des bords et choisis un fond uni."],
   ["low_contrast", "Je ne distingue pas l’objet du fond. Essaie un fond d’une autre couleur."],
   ["multiple_shapes", "Je vois plusieurs formes séparées. Montre un seul objet."],

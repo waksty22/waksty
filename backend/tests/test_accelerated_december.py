@@ -429,3 +429,79 @@ def test_cumulative_voice_fragment_has_only_one_owner(ws, final):
     else:
         assert receipt is None and not heard and not history(ws)
         assert recovery["reason"] == "incomplete_input"
+
+
+def test_spoken_duplicate_perspectives_report_only_one_view(ws):
+    frame = article()
+    descriptor = perceive(frame[2:], *frame[:2])
+    result = decide_live(ws, "duplicate-perspectives", "Ceci est un norivo.", True,
+                         frame, True, immediate=True,
+                         perspectives=lambda: [descriptor, descriptor])
+    assert result["visual_learned"]
+    assert result["vision"]["views_learned"] == 1
+    assert "une vue distincte" in result["reply"]
+    assert "norivo" in decide_live(ws, "recall-norivo", "C'est quoi ça ?", True,
+                                  frame, True, immediate=True)["reply"]
+
+
+def test_spoken_distinct_perspectives_survive_archive_restore(ws, tmp_path):
+    frames = [article(angle=angle) for angle in (0, 90)]
+    extra = perceive(frames[1][2:], *frames[1][:2])
+    result = decide_live(ws, "distinct-perspectives", "Ceci est un talivo.", True,
+                         frames[0], True, immediate=True, perspectives=lambda: [extra])
+    assert result["visual_learned"]
+    assert result["vision"]["views_learned"] == 2
+    assert "2 vues distinctes" in result["reply"]
+    with client_at(ws) as client:
+        blob = client.post(EXPORT, headers={"x-recipe-export": "encrypted"},
+                           content="secret de test synthétique")
+        assert blob.status_code == 200
+    path = tmp_path / "multiview.ceui"
+    path.write_bytes(blob.content)
+    target = tmp_path / "restored-views"
+    restore_fresh(path, "secret de test synthétique", target)
+    for i, frame in enumerate(frames):
+        reply = decide_live(target, f"recall-view-{i}", "C'est quoi ça ?", True,
+                            frame, True, immediate=True)
+        assert "talivo" in reply["reply"]
+
+
+def test_distinct_views_preserve_changed_hue_distribution():
+    from accelerated_visual_recipe import distinct_views
+    frame = article()
+    mask, surface = perceive(frame[2:], *frame[:2])
+    changed = list(surface)
+    source = max(range(4, 11), key=lambda i: changed[i])
+    target = min(range(4, 11), key=lambda i: changed[i])
+    assert changed[source] >= 30 and changed[target] <= 225
+    changed[source] -= 30
+    changed[target] += 30
+    assert len(distinct_views([(mask, surface), (mask, surface)])) == 1
+    assert len(distinct_views([(mask, surface), (mask, changed)])) == 2
+    assert len(distinct_views([(mask, changed), (mask, surface)])) == 2
+
+
+def test_distinct_views_ignore_small_hue_histogram_jitter():
+    from accelerated_visual_recipe import distinct_views
+    frame = article()
+    mask, surface = perceive(frame[2:], *frame[:2])
+    changed = list(surface)
+    source = max(range(4, 11), key=lambda i: changed[i])
+    target = min(range(4, 11), key=lambda i: changed[i])
+    changed[source] -= 10
+    changed[target] += 10
+    assert len(distinct_views([(mask, surface), (mask, changed)])) == 1
+    assert len(distinct_views([(mask, changed), (mask, surface)])) == 1
+
+
+def test_learned_article_under_moderate_uniform_light_change(ws):
+    frame = article()
+    assert decide_live(ws, "light-lesson", "Ceci est un lorivo.", True, frame, True,
+                       immediate=True)["visual_learned"]
+    for i, gain in enumerate((0.85, 1.12)):
+        pixels = np.frombuffer(frame[2:], np.uint8).reshape(192, 192, 4).copy()
+        pixels[:, :, :3] = np.clip(pixels[:, :, :3].astype(float) * gain, 0, 255).astype(np.uint8)
+        changed = frame[:2] + pixels.tobytes()
+        result = decide_live(ws, f"light-recall-{i}", "C'est quoi ça ?", True, changed, True, immediate=True)
+        assert "lorivo" in result["reply"]
+        assert not result["visual_learned"]

@@ -276,7 +276,8 @@ def test_identity_consent_separation_revocation_restart(env, monkeypatch):
     assert api.get("/recipe/history").json()["messages"] == []
 
 
-def test_real_sdk_wire_contract_offline(env, monkeypatch):
+@pytest.mark.parametrize("silent",[False,True])
+def test_real_sdk_wire_contract_offline(env, monkeypatch, silent):
     """Use the installed SDK including serializers, replacing only its socket."""
     import json
 
@@ -299,7 +300,7 @@ def test_real_sdk_wire_contract_offline(env, monkeypatch):
                             {
                                 "inlineData": {
                                     "mimeType": "audio/pcm;rate=24000",
-                                    "data": "AAAAAA==",
+                                    "data": "AAAAAA==" if silent else "AAUA+w==",
                                 }
                             }
                         ]
@@ -334,9 +335,13 @@ def test_real_sdk_wire_contract_offline(env, monkeypatch):
         ws.send_bytes(b"\xff\xd8synthetic\xff\xd9")
         ws.send_bytes(bytes(6400))
         ws.send_text("end")
-        assert ws.receive_bytes() == bytes(4)
+        if not silent:
+            assert ws.receive_bytes() == bytes([0,5,0,251])
         complete = ws.receive_json()
-        assert complete["saved"] and complete["spoken"]
+        assert complete["saved"] and complete["spoken"] == (not silent)
+        if silent:
+            assert complete["audio_reason"] == "provider_silent_audio"
+            assert complete["local_reply"].startswith("Salut")
     setup = sent[0]["setup"]
     realtime = setup["realtimeInputConfig"]
     assert realtime.get(

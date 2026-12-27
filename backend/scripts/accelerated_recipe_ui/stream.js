@@ -317,6 +317,8 @@ async function openVoice(reconnected) {
         clearReview();
         if (!msg.saved) {
           field("result").textContent = ({
+            brain_declined:msg.local_reply || "Demande à préciser. Aucun enregistrement.",
+            provider_ended:"Liaison vocale interrompue. Rien enregistré. Relis le brouillon ou reprends la parole.",
             missing_input:"Aucune parole transcrite. Vérifie le micro et refais une phrase courte.",
             incomplete_input:"Phrase incomplète. Rien enregistré.",
             unconfirmed_input:"Fin de parole non confirmée. Rien enregistré."
@@ -385,6 +387,7 @@ async function openVoice(reconnected) {
         clearReview();
         active.began = now;
         active.pendingTurn = active.receipt;
+        // Keep the explicit multi-view consent; capture more frequently during short lessons.
         active.collect = field("spoken-views").checked && !!stream;
         field("spoken-views").checked = false;
         active.scenes = [];
@@ -401,7 +404,7 @@ async function openVoice(reconnected) {
           if (active.scenes.length === 3) active.scenes.splice(1,1);
           active.scenes.push({view, at:now});
         }
-        active.nextScene = now + (active.collect ? 550 : 280);
+        active.nextScene = now + (active.collect ? 350 : 280);
       }
       if (!silence || size < 3200) {
         const chunk = frame.slice(0,192000-size);

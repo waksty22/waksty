@@ -3,6 +3,40 @@ No profile store, lookup by identity or authentication.
 """
 
 
+def _roll(patch):
+    """Estimate modest roll from the current patch alone, before comparison.
+
+    Reject unstable or asymmetric evidence. Neither a template nor a person's
+    label participates in the choice of orientation.
+    """
+    import cv2
+    import numpy as np
+
+    gray = cv2.resize(patch, (64, 64), interpolation=cv2.INTER_AREA).astype(np.float32)
+    detail = gray - cv2.GaussianBlur(gray, (0, 0), 3)
+
+    def score(angle):
+        sample = cv2.warpAffine(
+            detail, cv2.getRotationMatrix2D((31.5, 31.5), angle, 1), (64, 64)
+        )
+        left = sample[12:51, 11:29]
+        best = 0.0
+        for center in range(28, 37):
+            right = sample[12:51, 2 * center - 29 : 2 * center - 11][:, ::-1]
+            best = max(
+                best,
+                float((left * right).sum())
+                / max(1.0, float(np.linalg.norm(left) * np.linalg.norm(right))),
+            )
+        return best
+
+    scores = {angle: score(angle) for angle in range(-18, 19, 2)}
+    best = max(scores, key=scores.get)
+    if 4 <= abs(best) <= 16 and scores[best] > 0.75 and scores[best] - scores[0] > 0.15:
+        return best
+    return 0
+
+
 def face_patch(image):
     import cv2
 
@@ -13,7 +47,29 @@ def face_patch(image):
     if len(faces) != 1:
         raise ValueError("One face required")
     x, y, w, h = faces[0]
-    return image[y : y + h, x : x + w]
+    patch = image[y : y + h, x : x + w]
+    angle = _roll(patch)
+    if not angle:
+        return patch
+    height, width = image.shape
+    upright = cv2.warpAffine(
+        image,
+        cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1),
+        (width, height),
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    found = detector.detectMultiScale(upright, 1.1, 5, minSize=(72, 72))
+    if len(found) != 1:
+        raise ValueError("Unstable face region")
+    a, b, c, d = found[0]
+    if (
+        abs(c - w) > 0.2 * w
+        or abs(d - h) > 0.2 * h
+        or abs(a - x) > 0.25 * w
+        or abs(b - y) > 0.25 * h
+    ):
+        raise ValueError("Unstable face region")
+    return upright[b : b + d, a : a + c]
 
 
 def _face(raw, detect):
@@ -55,7 +111,8 @@ def _voice(raw, version, require_speech):
         # A sine wave is a valid tone experiment, never a private speaker reference.
         if (
             np.mean(abs(signal) > 0.995) > 0.01
-            or np.median((power > 0.02 * power.max(axis=1, keepdims=True)).sum(axis=1)) < 6
+            or np.median((power > 0.02 * power.max(axis=1, keepdims=True)).sum(axis=1))
+            < 6
             or np.median((mel > 0.02 * mel.max(axis=1, keepdims=True)).sum(axis=1)) < 3
         ):
             raise ValueError("Clipping or narrow-band signal")

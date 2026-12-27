@@ -144,7 +144,7 @@ def test_single_voice_turn_also_requires_the_brain(tmp_path, monkeypatch, output
                 input_transcription=Record(text=" la", finished=False) if output=="late" else None,
                 output_transcription=Record(text="réponse différente" if output=="invention" else approved[0],
                                             finished=output!="partial"),
-                interrupted=False, turn_complete=True), tool_call=None, data=bytes(2400))
+                interrupted=False, turn_complete=True), tool_call=None, data=b"\x00\x05\x00\xfb"*600)
 
     @asynccontextmanager
     async def connect(context):

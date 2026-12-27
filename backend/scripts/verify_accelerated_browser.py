@@ -682,7 +682,7 @@ def run(root):
                 ),
             )
             yield SimpleNamespace(
-                data=bytes(96000 if len(calls)==1 else 4800), tool_call=None,
+                data=b"\x00\x05\x00\xfb"*(24000 if len(calls)==1 else 1200), tool_call=None,
                 server_content=SimpleNamespace(
                     interrupted=False, turn_complete=True,
                     input_transcription=None, output_transcription=SimpleNamespace(text=self.script),

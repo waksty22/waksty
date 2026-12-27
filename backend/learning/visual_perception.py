@@ -479,3 +479,39 @@ def neighbouring_region(views, colour, anchor, direction):
     if len(ranked) > 1 and ranked[1][0]-ranked[0][0] < .075:
         return None
     return ranked[0][1]
+
+
+def fragment_proposal(views, rgba, width, height):
+    """Read-only alternative for a narrow occlusion. Preserve both regions.
+
+    A pair of similar-sized objects or distinct hues must stay separate.
+    Closing measures how narrow the break is, but we describe only visible pixels.
+    """
+    if len(views) != 2:
+        return None
+    import cv2
+    import numpy as np
+    (first, a), (second, b) = views
+    if (not a or not b or max(a[4:10]) < 160
+            or sum(abs(i-j) for i,j in zip(a[4:11], b[4:11])) > 55
+            or max(abs(i-j) for i,j in zip(a[:3], b[:3])) > 30):
+        return None
+    h, w = len(first), len(first[0])
+    def mask(rows):
+        return np.frombuffer("".join(rows).encode(), np.uint8).reshape(h,w)-48
+    left, right = mask(first), mask(second)
+    small, large = sorted((left.sum(), right.sum()))
+    if small > .7 * large or small < .15 * large:
+        return None
+    visible = left | right
+    radius = max(1, round(.02*min(w,h)))
+    joined = cv2.morphologyEx(visible, cv2.MORPH_CLOSE, np.ones((2*radius+1,)*2, np.uint8),
+                              borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    added = np.count_nonzero(joined > visible)
+    if not 6 <= added <= .06*visible.sum() or cv2.connectedComponents(joined)[0] != 2:
+        return None
+    rows = [bytes(row).decode("ascii") for row in visible + 48]
+    pixels = np.frombuffer(rgba, np.uint8).reshape(height, width, 4)
+    if (width,height) != (w,h):
+        pixels = cv2.resize(pixels, (w,h), interpolation=cv2.INTER_AREA)
+    return rows, describe_surface(rows, pixels.tobytes())

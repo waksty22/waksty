@@ -21,7 +21,7 @@ from accelerated_runtime_guard import validate_runtime_environment
 from accelerated_dialogue import respond
 from accelerated_dialogue_context import personal_context
 from accelerated_live_turn import MAX_INPUT, wav_bytes
-from accelerated_visual_recipe import forget_view, UnusableSilhouette, recall_visual, recall_views, separated_views, perceive, teach_visual, teach_visual_views
+from accelerated_visual_recipe import forget_view, UnusableSilhouette, recall_visual, recall_scene, separated_views, perceive, teach_visual, teach_visual_views
 
 class Lesson(BaseModel):
     word: str = Field(min_length=1, max_length=100)
@@ -215,7 +215,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             if scene and exc.reason == "multiple_shapes":
                 views = await run_in_threadpool(separated_views, frame, width, height)
                 if views:
-                    return {"regions": await run_in_threadpool(recall_views, workspace, views)}
+                    return await run_in_threadpool(recall_scene, workspace, views, frame, width, height)
             raise HTTPException(status_code=422, detail={"silhouette_reason": exc.reason}) from None
 
 

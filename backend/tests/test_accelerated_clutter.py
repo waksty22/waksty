@@ -148,3 +148,46 @@ def test_projected_tool_on_irregular_surface(ws):
     results = run_bank(ws)
     assert results["original"].count("zomira") >= 4, results
     assert all("zomira" not in results[k] for k in ("body", "badge", "empty")), results
+
+
+def test_gap_is_never_an_automatic_merge(ws):
+    import pytest
+    from accelerated_visual_recipe import recall_scene, separated_views
+    from accelerated_brain import decide_live
+
+    # Cut a thin seam in the shaft of a machined silhouette.
+    image = np.full((128, 128, 3), 202, np.uint8)
+    gold = (176, 117, 43)
+    cv2.circle(image, (35, 61), 21, gold, -1)
+    cv2.circle(image, (32, 61), 9, (202, 202, 202), -1)
+    cv2.rectangle(image, (47, 53), (111, 64), gold, -1)
+    cv2.line(image, (48, 56), (108, 56), (74, 45, 24), 2)
+    for x, h in [(63, 11), (72, 9), (83, 14), (93, 8), (103, 12)]:
+        cv2.rectangle(image, (x, 64), (x + 6, 64 + h), gold, -1)
+
+    def frame(gap):
+        copy = image.copy()
+        copy[:, 71 : 71 + gap] = 202
+        return cv2.cvtColor(copy, cv2.COLOR_RGB2RGBA).tobytes()
+
+    from accelerated_visual_recipe import teach_visual
+
+    mask, surface = perceive(frame(0), 128, 128)
+    teach_visual(ws, "brisane", mask, confirmed=True, surface=surface)
+    for gap in (1, 12):
+        data = frame(gap)
+        with pytest.raises(UnusableSilhouette):
+            perceive(data, 128, 128)
+        views = separated_views(data, 128, 128)
+        result = recall_scene(ws, views, data, 128, 128)
+        assert len(result["regions"]) == 2
+        assert result.get("fragment_candidate") == ("brisane" if gap == 1 else None)
+        answer = decide_live(
+            ws, str(gap), "C'est quoi ça ?", True, bytes([128, 128]) + data, True
+        )
+        assert not answer["personal_learning"]
+        if gap == 1:
+            assert (
+                answer["vision"]["recognition"] == "ambiguous"
+                and "brisane" in answer["reply"]
+            )

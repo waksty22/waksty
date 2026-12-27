@@ -1530,12 +1530,19 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                 recognition = "ambiguous" if selected or target.kind == "neighbour" else "unknown"
                 reply = "Je ne peux pas isoler cet objet avec cet indice. Montre-le seul sous un autre angle."
         elif views:
-            candidates = [r["candidate"] for r in recall_views(workspace, views)]
+            from accelerated_visual_recipe import recall_scene
+            scene = recall_scene(workspace, views, frame[2:], *frame[:2])
+            candidates = [r["candidate"] for r in scene["regions"]]
+            fragment = scene.get("fragment_candidate")
             recognition = "multiple_views"
             if side:
                 word=candidates[0 if side[1]=="gauche" else -1]
                 reply=(f"À {side[1]}, je vois une ressemblance avec « {word} ». Je ne peux pas confirmer son identité."
                        if word else f"Je ne reconnais pas la forme à {side[1]}.")
+            elif fragment:
+                recognition = "ambiguous"
+                reply = (f"Les deux formes ensemble évoquent « {fragment} ». "
+                         "Je ne sais pas si c’est un objet masqué ou deux objets. Montre un autre angle.")
             else:
                 reply = "De gauche à droite, je distingue des formes — " + ", ".join(
                     f"ressemblance avec « {word} »" if word else "forme inconnue" for word in candidates

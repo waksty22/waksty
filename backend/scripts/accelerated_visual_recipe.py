@@ -208,3 +208,16 @@ def forget_view(db, reference):
     db.execute("DELETE FROM sensory_observations WHERE user_id=? AND observation_id IN (?,?)",
                (OWNER,reference,pair[0]))
     return True
+
+
+def recall_scene(workspace, views, rgba, width, height):
+    from learning.visual_perception import fragment_proposal
+    proposal = fragment_proposal(views, rgba, width, height)
+    results = recall_views(workspace, [*views, proposal] if proposal else views)
+    regions = results[:len(views)]
+    scene = {"regions": regions}
+    if proposal and not any(r["candidate"] or r["conflict"] for r in regions):
+        match = results[-1]
+        if match["candidate"] and not match["conflict"]:
+            scene["fragment_candidate"] = match["candidate"]
+    return scene

@@ -613,6 +613,10 @@ async function sendFrame(mode) {
     }
     if (mode === "recall") {
       if (result.regions) {
+        if (result.fragment_candidate) {
+          visualResult("Deux formes distinctes ou « " + result.fragment_candidate + " » partiellement masqué ? Montre un autre angle.");
+          return;
+        }
         const labels = result.regions.map(r => r.candidate ? "ressemblance avec « " + r.candidate + " »" :
           r.conflict ? "plusieurs possibilités" : "objet inconnu");
         visualResult("De gauche à droite · " + labels.join(" · ") + ". À confirmer.");

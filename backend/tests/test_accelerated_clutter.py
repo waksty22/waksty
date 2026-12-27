@@ -278,3 +278,17 @@ def test_quiet_gradient_two_objects_remain_separate():
         assert mask.sum() >= 1300
         assert not mask[:, :left].any()
         assert not mask[:, right:].any()
+
+
+def test_marker_grid_extreme_projection_stays_bounded():
+    import numpy as np
+    from learning.visual_alignment import marker_grid, CELLS
+    y, x = np.indices((30, 30))
+    x, y = x.ravel(), y.ravel()
+    x = np.concatenate((x, [110]))
+    y = np.concatenate((y, [110]))
+    rgb = np.tile([220, 30, 30], (len(x), 1))
+    rgb[(x < 7)] = [30, 30, 220]
+    result = marker_grid(x, y, rgb)
+    assert len(result) == 2 * CELLS**2
+    assert all(0 <= value <= 255 for value in result)

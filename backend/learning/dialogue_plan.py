@@ -136,20 +136,19 @@ def order_answer(db, owner, first, second, relation):
     return seq, a, b, (a < b if relation == "avant" else a > b)
 
 
-def trace_cause(db, owner, event, limit=6):
+def trace_cause(db, owner, event, limit=6, *, proofs=None):
     """Taught rules only. Branches, cycles and depth limits block a conclusion."""
     chain = [event]
     for _ in range(limit):
-        results = db.execute(
-            """SELECT DISTINCT outcome FROM causal_observations
-            WHERE user_id=? AND event=? AND source_type='taught' AND context='' LIMIT 2""",
-            (owner, chain[-1]),
-        ).fetchall()
-        if not results:
-            return tuple(chain), False
-        if len(results) > 1 or results[0][0] in chain:
+        from .grounded_conditions import resolve
+        effect, support, conflict = resolve(db, owner, chain[-1])
+        if conflict or effect in chain:
             return tuple(chain), True
-        chain.append(results[0][0])
+        if not effect:
+            return tuple(chain), False
+        if proofs is not None:
+            proofs.extend(support)
+        chain.append(effect)
     return tuple(chain), True
 
 
@@ -201,9 +200,11 @@ def infer(db, owner, text):
         query,
     )
     if cause:
-        path, ambiguous = trace_cause(db, owner, cause[1])
+        proofs = []
+        path, ambiguous = trace_cause(db, owner, cause[1], proofs=proofs)
         return {
             "kind": "cause",
+            **({"premises":proofs} if proofs and not ambiguous else {}),
             "status": "ambiguous"
             if ambiguous
             else "inferred"

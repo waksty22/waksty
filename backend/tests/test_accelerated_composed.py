@@ -62,3 +62,15 @@ def test_compound_written(ws):
         r = client.post("/recipe/chat", json=body).json()
         assert "Zavil" in r["reply"] and r["vision"]["recognition"] == "unknown", r
         assert r == client.post("/recipe/chat", json=body).json()
+
+
+def test_correction_invalidates_conclusion(ws):
+    assert say(ws, "Les relais : folli, murko.")["personal_learning"]
+    assert say(
+        ws, "Quand la pale tourne, si folli vient avant murko, la sirène tinte."
+    )["personal_learning"]
+    q = "Que se passe-t-il quand la pale tourne ?"
+    assert "tinte" in say(ws, q)["reply"]
+    assert say(ws, "Corrige les relais : murko, folli.")["personal_learning"]
+    assert "tinte" not in say(ws, q)["reply"]
+    assert "tinte" not in decide_live(ws, "q", q, False, None, False)["reply"]

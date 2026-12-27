@@ -430,6 +430,10 @@ def _event_dialogue(db, message, teach):
     """Distinguish a reported outcome from a prediction or a proposed experiment."""
     if len(message)>500:
         return None
+    from learning import grounded_conditions
+    conditional = grounded_conditions.lesson(db, OWNER, message, approved=teach)
+    if conditional:
+        return conditional
     text=_identity_text(message)
     phrase=r"[\w'-]+(?: [\w'-]+){1,16}"
     ask=re.fullmatch(rf"(?:que se passe-t-il|qu'est-ce qui (?:arrive|se passe)) (?:quand|lorsque) ({phrase})",text)
@@ -444,6 +448,11 @@ def _event_dialogue(db, message, teach):
            WHERE user_id=? AND event=? AND source_type='taught' AND context='' LIMIT 2""",
         (OWNER,event))}
     if ask:
+        effect, premises, conflict = grounded_conditions.resolve(db, OWNER, event)
+        if conflict:
+            return "Plusieurs effets sont possibles dans ces conditions. Peux-tu préciser ?",False
+        if effect and premises:
+            return f"D’après la règle enseignée et {' / '.join(premises)}, je déduis que {effect}.",False
         if len(outcomes)==1:
             return f"Selon ton enseignement, quand {event}, {next(iter(outcomes))}.",False
         if outcomes:
@@ -731,7 +740,8 @@ def _one_reply(db, key, message, *, can_teach, immediate=False, visual_reference
             return "Les règles se contredisent ou forment une boucle. Peux-tu préciser les conditions ?",False
         if not inference["path"]:
             return "Je n’ai pas de conséquence enseignée pour cette action.",False
-        return "D’après tes règles, je déduis cette suite possible, sans l’avoir observée moi-même. "+" → ".join(inference["path"])+".",False
+        proof = (" Condition vérifiée dans " + " / ".join(inference["premises"]) + ".") if inference.get("premises") else ""
+        return "D’après tes règles, je déduis cette suite possible, sans l’avoir observée moi-même. "+" → ".join(inference["path"])+"."+proof,False
     source=_recent_source(db,text)
     if source:
         return source

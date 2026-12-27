@@ -172,6 +172,16 @@ def exercise(profile, sha):
     evidence(db, owner, "Rotation fictive", "Trait déplacé", source_type="taught")
     for n in range(3):
         record_affective_snapshot(db, owner, {"curiosity": 60 + n, "fear": 10})
+    sequences = Path("backend/learning/ordered_concepts.py").exists()
+    if sequences:
+        from learning import ordered_concepts, conversation_intents
+        ordered_concepts.init(db)
+        lesson=conversation_intents.parse("Les balises : vala, terme, jivo")
+        for index in range(2):
+            stage=ordered_concepts.learn(db,owner,lesson.subject,lesson.values,str(index),
+                                         approved=True,accelerated=profile=="recette")
+            if index==0:
+                assert stage==("usable" if profile=="recette" else "heard")
     extended = Path("backend/learning/spatial_order.py").exists()
     if extended:
         from learning.sound_events import sound_event
@@ -237,6 +247,11 @@ def exercise(profile, sha):
             assert score=="similar"
             extra={"event_after_restart":event["candidate"],"taught_order":order,
                    "synthetic_audio_features":score}
+            if sequences:
+                seq=ordered_concepts.recall(db,owner,"balise")
+                assert seq.state=="usable" and seq.neighbor("terme",1)=="jivo"
+                assert not ordered_concepts.recall(db,"other","balise")
+                extra["sequence_after_restart"]=list(seq.members)
             if "près de" in INVERSE:
                 height=relative_position(db,owner,"deliro","veloro","au-dessus de")
                 assert height == {"relation":"au-dessous de","steps":2,"uncertain":False}
@@ -280,6 +295,22 @@ def exercise(profile, sha):
         assert updated["status"] == "uncertain" and updated["evidence_count"] == 2
         causal = {"source": obs["source_type"], "mixed_results": updated["status"],
                   "trials": len(after["experiments"]), "private": True}
+    if Path("backend/learning/grounded_conditions.py").exists():
+        from learning import dialogue_plan, grounded_conditions
+        # The condition uses the already consolidated order and two taught spatial links.
+        with sqlite3.connect("file:comparison.db?mode=rw", uri=True) as db:
+            db.row_factory = sqlite3.Row
+            for line in ("Quand le signal sonne, si vala vient avant jivo, le loquet tourne.",
+                         "Quand le loquet tourne, si veloro est devant deliro, la grille coulisse."):
+                assert grounded_conditions.lesson(db, owner, line, approved=True)[1]
+        with sqlite3.connect("file:comparison.db?mode=ro", uri=True) as db:
+            db.row_factory = sqlite3.Row
+            query = "Que se passe-t-il ensuite quand le signal sonne ?"
+            result = dialogue_plan.infer(db, owner, query)
+            assert result["path"] == ["le signal sonne","le loquet tourne","la grille coulisse"]
+            assert len(result["premises"]) == 2
+            assert dialogue_plan.infer(db, "other", query)["status"] == "unknown"
+            extra["conditional_inference"] = result
     print(
         json.dumps(
             {

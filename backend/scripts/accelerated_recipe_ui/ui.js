@@ -132,6 +132,11 @@ async function knowledge() {
   const labels = document.createElement("p");
   labels.textContent = data.objects.length ? "Objets montrés · "+data.objects.join(", ") : "Aucune silhouette apprise.";
   box.append(labels);
+  for (const entry of data.sequences || []) {
+    const row = document.createElement("p");
+    row.textContent = "Liste · " + entry.title + " — " + entry.members.join(" → ");
+    box.append(row);
+  }
   for (const pref of data.preferences || []) {
     const row = document.createElement("p");
     row.textContent = "Ta préférence · "+pref.topic+" — "+pref.value;
@@ -235,7 +240,7 @@ async function sendTurn(teaching, teachMessage = false) {
   const visual = !teaching && !teachMessage && !payload.use_assistance &&
     !cameraStop.disabled && wantsVisualTurn(payload.message, writtenVisualContext);
   if (visual) payload.visual = true;
-  else if (!teaching && !teachMessage && !payload.use_assistance && field("immediate").checked) payload.immediate = true;
+  if (!teaching && !teachMessage && !payload.use_assistance && field("immediate").checked && (!visual || /[.!?;]\s+\S/u.test(payload.message))) payload.immediate = true;
   const key = JSON.stringify(payload);
   if (pending?.key !== key) pending = {
     key, id:crypto.randomUUID(), frame:visual ? sampleWrittenPreview() : null
@@ -245,6 +250,29 @@ async function sendTurn(teaching, teachMessage = false) {
   field("submit").disabled = field("teach").disabled = field("teach-message").disabled = true;
   result.textContent = "Chappie réfléchit…";
   try {
+    const holding = /^(?:(?:tu reconnais|c'est quoi|comment (?:ça )?s'appelle) )?(?:l'objet|celui|celle|le truc) (?:dans ma main|que je tiens(?: dans ma main)?)[ .!?]*$/iu.test(payload.message.replaceAll("’", "'"));
+    if (visual && pending.frame && (holding || /^(?:(?:tu reconnais|tu vois|c'est quoi|comment (?:ça )?s'appelle|montre-moi|regarde) )?(?:celui|celle|l'objet|le truc) (?:que je viens de déplacer|qui (?:vient de bouger|a bougé))[ .!?]*$/iu.test(payload.message.replaceAll("’", "'")))) {
+      if (!pending.start) {
+        const pair = pending;
+        const source = stream;
+        result.textContent = holding ? "Caméra fixe. Déplace la main et l’objet ensemble vers le côté, d’un tiers de l’écran en 2 secondes." : "Déplace un seul objet maintenant, caméra fixe. Deuxième image dans 2 secondes.";
+        await new Promise(resolve=>setTimeout(resolve,2000));
+        if (document.hidden || !stream || stream !== source || pending !== pair || field("message").value!==original) {
+          if (pair === pending) pending = null;
+          result.textContent = "Comparaison annulée. Reprends les deux vues.";
+          return;
+        }
+        pair.start = pair.frame;
+        pair.frame = sampleWrittenPreview();
+        if (!pair.frame) {
+          pending = null;
+          result.textContent = "Deuxième image absente. Reprends les deux vues.";
+          return;
+        }
+      }
+      payload.motion_start = pending.start;
+      payload.preview_frame = pending.frame;
+    }
     const started = performance.now();
     const response = await fetch("/recipe/chat", {
       method:"POST", credentials:"omit", cache:"no-store",
@@ -291,9 +319,20 @@ async function sendTurn(teaching, teachMessage = false) {
 }
 
 let writtenVisualContext = false;
+// Cap raw RGBA on metered networks or when audio is already queued.
+function visionLimit(queuedBytes = 0) {
+  const net = navigator.connection;
+  return net?.saveData || ["slow-2g", "2g"].includes(net?.effectiveType) || queuedBytes > 32000 ? 128 : 192;
+}
+
 function wantsVisualTurn(message, aboutPreview) {
   const text = message.toLocaleLowerCase("fr").replaceAll("’", "'").trim();
-  return /\b(?:cet objet|ceci|cela|ce dernier|cette dernière)(?=[\s.,!?]|$)/u.test(text) ||
+  if (/[.!?;]\s+\S/u.test(text) && text.split(/(?<=[.!?;])\s+/u).some(part => wantsVisualTurn(part, false))) return true;
+  if (/(?:^| )(?:ce que je viens de te montrer|(?:rouge|verte?|bleue?|jaune|cyan|magenta) (?:à (?:côté|gauche|droite)|près) (?:du|de la|de l'objet|du truc) (?:rouge|verte?|bleue?|jaune|cyan|magenta))[ .!?]*$/u.test(text)) return true;
+  return /(?:^| )(?:le plus (?:grand|petit)|la plus (?:grande|petite)|(?:celui|celle|le truc|l'objet) (?:rouge|verte?|bleue?|jaune|cyan|magenta|(?:derrière|devant) l'autre|que je viens de déplacer|qui (?:vient de bouger|a bougé))|(?:celui|celle)-(?:ci|là))[ .!?]*$/u.test(text) ||
+    /^(?:(?:celui|celle) (?:de|à) (?:gauche|droite)|(?:celui|celle|le truc|l'objet) (?:dans ma main|que je tiens(?: dans ma main)?))[ .!?]*$/u.test(text) ||
+    /^(?:c'est quoi[,]? (?:ça|ca|ceci|cela|le truc|l'objet)|comment (?:ça |ca )?s'appelle|ça s'appelle comment)(?=[\s.,!?]|$)/u.test(text) ||
+    /\b(?:cet objet|ceci|cela|ce dernier|cette dernière)(?=[\s.,!?]|$)/u.test(text) ||
     (/\b(?:celui|celle) de (?:gauche|droite)\b/u.test(text) && text.includes("?")) ||
     /(?:^|[\s,])(?:tu vois|vois-tu|tu reconnais|reconnais-tu|ce que tu vois|regarde|je te montre|sur l'image|devant toi)\b/u.test(text) ||
     /^(?:(?:et +)?(?:ça|ceci)\s*[,!?]?$|(?:ça s'appelle|ceci est|qu'est-ce que c'est|comment ça s'appelle)\b)/u.test(text) ||
@@ -322,7 +361,7 @@ function currentView() {
 function cameraPixels() {
   if (!currentView() || !camera.srcObject || !camera.videoWidth || !camera.videoHeight) return null;
   try {
-    const scale = Math.min(1, 128 / Math.max(camera.videoWidth, camera.videoHeight));
+    const scale = Math.min(1, visionLimit() / Math.max(camera.videoWidth, camera.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(8, Math.round(camera.videoWidth * scale));
     canvas.height = Math.max(8, Math.round(camera.videoHeight * scale));
@@ -519,7 +558,7 @@ async function sendFrame(mode) {
   allowCameraActions(false);
   cameraResult.textContent = "Envoi de l’image de test…";
   try {
-    const limit = 128;
+    const limit = visionLimit();
     const scale = Math.min(1, limit / Math.max(camera.videoWidth, camera.videoHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(camera.videoWidth * scale));
@@ -575,6 +614,10 @@ async function sendFrame(mode) {
     }
     if (mode === "recall") {
       if (result.regions) {
+        if (result.fragment_candidate) {
+          visualResult("Deux formes distinctes ou « " + result.fragment_candidate + " » partiellement masqué ? Montre un autre angle.");
+          return;
+        }
         const labels = result.regions.map(r => r.candidate ? "ressemblance avec « " + r.candidate + " »" :
           r.conflict ? "plusieurs possibilités" : "objet inconnu");
         visualResult("De gauche à droite · " + labels.join(" · ") + ". À confirmer.");
@@ -772,6 +815,35 @@ document.addEventListener("visibilitychange", () => {
     resetLive("Vocal arrêté en quittant l’écran.");
   }
 });
+
+// Keep a contiguous half-second. Prefer the least disrupted interval in
+// the authorised buffer, never splice, filter or synthesize missing audio.
+// A stable sinusoid obeys x[n] + x[n-2] = k*x[n-1] for a constant k.
+// This score only selects a window. The common brain still decides whether
+// it is a tone, and independently checks the frequency and ambiguity.
+function steadyWindow(samples, rate) {
+  const size = Math.floor(rate / 2);
+  if (samples.length <= size) return samples;
+  let best = samples.length - size;
+  let lowest = Infinity;
+  const hop = Math.max(1, Math.floor(rate / 40));
+  for (let start = best; start >= 0; start -= hop) {
+    let energy = 0, cross = 0, power = 0;
+    for (let i = start + 2; i < start + size; i++) {
+      const centre = samples[i - 1], adjacent = samples[i] + samples[i - 2];
+      energy += centre * centre;
+      cross += centre * adjacent;
+      power += adjacent * adjacent;
+    }
+    if (energy <= 0) continue;
+    const residual = Math.max(0, power - cross * cross / energy) / energy;
+    if (residual + 1e-12 < lowest) {
+      lowest = residual;
+      best = start;
+    }
+  }
+  return samples.subarray(best, best + size);
+}
 
 function downsamplePCM(samples, rate) {
   const size = Math.min(96000, Math.floor(samples.length * 16000 / rate));

@@ -22,11 +22,14 @@ ASSETS = (
     "backend/scripts/accelerated_revision.txt",
     "backend/docs/chappie_objectifs.json",
     "backend/docs/RECETTE_ENFANT.md",
+    "backend/docs/CEUI_CORRECTIFS_26.md",
     "backend/docs/RECETTE_AVANT_ROBOT.md",
     "backend/docs/ACCELERATED_VALIDATION.md",
     "backend/docs/G4_OBSERVATION_LONGITUDINALE.md",
     "backend/tests/__init__.py",
     "backend/tests/test_sound_events.py",
+    "backend/tests/test_scene_context.py",
+    "backend/tests/test_dialogue_plan.py",
     "backend/requirements-accelerated-hosted.txt",
 )
 

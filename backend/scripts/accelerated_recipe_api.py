@@ -21,7 +21,7 @@ from accelerated_runtime_guard import validate_runtime_environment
 from accelerated_dialogue import respond
 from accelerated_dialogue_context import personal_context
 from accelerated_live_turn import MAX_INPUT, wav_bytes
-from accelerated_visual_recipe import forget_view, UnusableSilhouette, recall_visual, recall_views, separated_views, perceive, teach_visual, teach_visual_views
+from accelerated_visual_recipe import forget_view, UnusableSilhouette, recall_visual, recall_scene, separated_views, perceive, teach_visual, teach_visual_views
 
 class Lesson(BaseModel):
     word: str = Field(min_length=1, max_length=100)
@@ -45,7 +45,8 @@ class Turn(BaseModel):
     teach_message: StrictBool = False
     immediate: StrictBool = False
     visual: StrictBool = False
-    preview_frame: str | None = Field(default=None, max_length=87384)
+    motion_start: str | None = Field(default=None, max_length=196612)
+    preview_frame: str | None = Field(default=None, max_length=196612)
 
 def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=None, live_turn_limit: int | None = 1, stream=None, text_provider=None, text_limit=1, identity=False, version=None, hosted=False) -> FastAPI:
     if ((live_turn_limit is None and (not stream or live_turn))
@@ -170,19 +171,19 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
         return await run_in_threadpool(perceive, frames[0], width, height)
 
     @app.post("/recipe/camera/inspect")
-    async def inspect_image(request: Request, width: int = Query(ge=8, le=128),
-                            height: int = Query(ge=8, le=128), authorization: str = Header(default="")):
+    async def inspect_image(request: Request, width: int = Query(ge=8, le=192),
+                            height: int = Query(ge=8, le=192), authorization: str = Header(default="")):
         require_recipe_token(authorization)
         try:
             mask, _ = await visual_frame(request, width, height)
         except UnusableSilhouette as exc:
             raise HTTPException(422, detail={"silhouette_reason": exc.reason}) from None
         return {"analyzed": True, "learned": False,
-                "percent": round(100 * sum(row.count("1") for row in mask)/(width*height), 1)}
+                "percent": round(100 * sum(row.count("1") for row in mask)/(len(mask)*len(mask[0])), 1)}
 
     @app.post("/recipe/camera/teach")
-    async def teach_image(request: Request, width: int = Query(ge=8, le=128),
-                          height: int = Query(ge=8, le=128), confirmed: bool = False,
+    async def teach_image(request: Request, width: int = Query(ge=8, le=192),
+                          height: int = Query(ge=8, le=192), confirmed: bool = False,
                           views: int = Query(default=1, ge=1, le=4),
                           x_recipe_object: str = Header(default="", max_length=480),
                           authorization: str = Header(default="")):
@@ -202,8 +203,8 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             raise HTTPException(status_code=422, detail="Invalid visual label") from None
 
     @app.post("/recipe/camera/recall")
-    async def recall_image(request: Request, width: int = Query(ge=8, le=128),
-                           height: int = Query(ge=8, le=128),
+    async def recall_image(request: Request, width: int = Query(ge=8, le=192),
+                           height: int = Query(ge=8, le=192),
                            scene: bool = False, authorization: str = Header(default="")):
         require_recipe_token(authorization)
         frame, = await read_visual_frames(request, width, height)
@@ -214,7 +215,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
             if scene and exc.reason == "multiple_shapes":
                 views = await run_in_threadpool(separated_views, frame, width, height)
                 if views:
-                    return {"regions": await run_in_threadpool(recall_views, workspace, views)}
+                    return await run_in_threadpool(recall_scene, workspace, views, frame, width, height)
             raise HTTPException(status_code=422, detail={"silhouette_reason": exc.reason}) from None
 
 
@@ -298,6 +299,21 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
         brain.submit_observation(workspace, data.event, data.outcome)
         return brain.disposition(workspace)
 
+    @app.get("/recipe/voice-receipt/{turn_id}")
+    def receipt(turn_id: str, authorization: str = Header(default="")):
+        """A missing receipt is inconclusive while a commit is in flight."""
+        require_recipe_token(authorization)
+        if len(turn_id) == 32 and all(c in "0123456789abcdef" for c in turn_id):
+            with brain.database(workspace) as db:
+                row = db.execute("""
+                    SELECT c.content,t.learned FROM recipe_turns t
+                    JOIN conversations c ON c.id=t.last_id
+                    WHERE t.request_id=? AND t.channel='voice'
+                    AND c.role='assistant' AND c.user_id=?""",(turn_id,brain.OWNER)).fetchone()
+            if row:
+                return {"turn_id":turn_id, "reply":row[0], "learned":bool(row[1])}
+        raise HTTPException(404, "Aucun échange vocal confirmé.")
+
     @app.get("/recipe/history")
     def load(authorization: str = Header(default=""), before: int | None = Query(None, ge=1, le=2**63-1)):
         require_recipe_token(authorization)
@@ -329,25 +345,34 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
         lesson = (turn.lesson.word, turn.lesson.meaning) if turn.lesson else None
         try:
             if turn.immediate and (turn.local_speech or turn.use_assistance or turn.teach_message
-                                   or turn.visual or lesson or not turn.request_id):
+                                   or lesson or not turn.request_id):
                 raise ValueError("Immediate learning is restricted to direct conversation")
-            if turn.preview_frame is not None and not turn.visual:
+            if (turn.preview_frame is not None or turn.motion_start is not None) and not turn.visual:
                 raise ValueError("A frame must be intentionally attached")
             if turn.visual:
                 if not turn.request_id or lesson or turn.previous is not None or turn.local_speech or turn.use_assistance or turn.teach_message:
                     raise ValueError("Visual chat is local and requires its own turn")
-                frame = None
-                if turn.preview_frame is not None:
+                def decode_frame(encoded):
+                    if encoded is None:
+                        return None
                     try:
-                        frame = base64.b64decode(turn.preview_frame, validate=True)
+                        frame = base64.b64decode(encoded, validate=True)
                     except (binascii.Error, ValueError):
                         raise ValueError("Invalid preview frame") from None
-                    if (len(frame) < 2 or not (8 <= frame[0] <= 128 and 8 <= frame[1] <= 128)
+                    if (len(frame) < 2 or not (8 <= frame[0] <= 192 and 8 <= frame[1] <= 192)
                             or len(frame) != 2 + frame[0] * frame[1] * 4):
                         raise ValueError("Invalid preview frame")
+                    return frame
+                frame = decode_frame(turn.preview_frame)
+                earlier = decode_frame(turn.motion_start)
+                if earlier is not None:
+                    from learning.conversation_intents import visual_target
+                    target=visual_target(turn.message)
+                    if not target or target.kind not in {"hand","motion"} or not frame or earlier[:2]!=frame[:2]:
+                        raise ValueError("Invalid motion reference")
                 return brain.decide_live(
                     workspace, str(turn.request_id), turn.message, True, frame, True,
-                    written_visual=True,
+                    written_visual=True, previous_frame=earlier, immediate=turn.immediate,
                 )
             if turn.local_speech and (not turn.request_id or lesson or turn.use_assistance):
                 raise ValueError("Local speech requires an independent unassisted turn")

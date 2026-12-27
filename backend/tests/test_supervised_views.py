@@ -185,3 +185,23 @@ def test_multiview_and_sound_are_isolated_by_owner(tmp_path, monkeypatch):
         assert recognize_shape(db, "other", mask, surface=surface)["candidate"] is None
         from learning.sound_events import sound_event
         assert sound_event(db, "other", transient(), 16000, approved=True)["candidate"] is None
+
+
+def test_high_resolution_keeps_the_historical_grid(tmp_path, monkeypatch):
+    import server
+    monkeypatch.setattr(server, "DB_PATH", tmp_path / "resolution.sqlite")
+    monkeypatch.setenv("CHAPPIE_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setattr(server, "CHAPPIE_OWNER_ID", "creator")
+    with server.db_connection() as db:
+        for init in (init_language_tables, init_sensory_tables, init_world_tables):
+            init(db)
+        teach_object(db, "novika")
+        db.commit()
+    def sample(factor):
+        raw = np.frombuffer(image(), np.uint8).reshape(64, 64, 4)
+        pixels = raw.repeat(factor, 0).repeat(factor, 1).tobytes()
+        return dict(width=64*factor, height=64*factor, supervisor_approved=True,
+                    rgba_base64=base64.b64encode(pixels).decode())
+    lesson = server.ObjectViewLesson(**sample(2), word="novika", evidence="synthetic")
+    server.api_teach_view(lesson, auth="creator")
+    assert server.api_recognize_view(server.ObjectView(**sample(3)), auth="creator")["candidate"] == "novika"

@@ -44,8 +44,9 @@ LOCAL_ONLY = {13, 27, 28, 32, 36}
 Metric = Literal[
     "context_ms", "connect_ms", "transcription_ms", "capture_bridge_ms", "preview_ms",
     "provider_pcm_ms", "first_pcm_ms", "storage_ms", "perception_ms", "context_read_ms",
+    "decision_language_ms", "decision_inference_ms", "preview_language_ms", "preview_inference_ms",
     "decision_read_ms", "decision_write_ms", "decision_transaction_ms", "decision_non_sql_ms",
-    "speech_ms", "scheduled_ms", "estimated_output_ms", "roundtrip_ms", "server_ms",
+    "completion_ms", "speech_ms", "scheduled_ms", "estimated_output_ms", "roundtrip_ms", "server_ms",
 ]
 
 

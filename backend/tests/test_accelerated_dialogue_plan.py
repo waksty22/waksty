@@ -179,3 +179,6 @@ def test_inverted_identity_questions_use_learned_memory(ws):
     assert say(ws, "Je m'appelle Novika.")["personal_learning"]
     assert "Novika" in say(ws, "Comment m'appelle-je ?")["reply"]
     assert "Chappie" in say(ws, "Comment t'appelles-tu ?")["reply"]
+    assert "Novika" in say(ws, "Tu sais comment m'appelle-t-on ?")["reply"]
+    assert "Chappie" in say(ws, "Comment t appelles tu ?")["reply"]
+    assert "Novika" in say(ws, "Comment je m'appelle ?")["reply"]

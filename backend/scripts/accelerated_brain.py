@@ -1486,7 +1486,7 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
             if perspectives:
                 count = 1 + len(other_views)
                 reply += (f" J’ai mémorisé {count} vues distinctes." if count > 1 else
-                          " Je n’ai mémorisé qu’une vue distincte ; les autres étaient trop similaires.")
+                          " Je n’ai mémorisé qu’une vue distincte ; montre-moi un autre angle si nécessaire.")
         elif frame_reason == "inconsistent_views":
             reply = "Les vues ne concordent pas. Je n’ai rien appris. Montre le même objet sous chaque angle."
         elif frame_status == "missing":

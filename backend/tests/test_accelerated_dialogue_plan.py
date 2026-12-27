@@ -198,3 +198,14 @@ def test_explicit_immediate_neighbor_grammar():
     after = parse("Quel nivole vient juste après zira ?")
     assert (before.kind, before.subject, before.values, before.index) == ("neighbor", "nivole", ("tavik",), -1)
     assert (after.kind, after.subject, after.values, after.index) == ("neighbor", "nivole", ("zira",), 1)
+
+
+def test_numeric_position_question_uses_learned_sequence(ws):
+    assert say(ws, "Les nivoles : zira, polen, tavik.")["personal_learning"]
+    assert say(ws, "Les ravoles : nera, fola, sivak.")["personal_learning"]
+    result = decide_live(ws, "numeric-rank", "Quel nivole est en position 3 ?", False, None, False)
+    assert "tavik" in result["reply"]
+    assert "sivak" not in result["reply"]
+    assert not result["personal_learning"]
+    assert "fola" in say(ws, "Quel ravole se trouve à la position 2 ?")["reply"]
+    assert "tavik" not in say(ws, "Quel nivole est en position 4 ?")["reply"]

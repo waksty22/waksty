@@ -16,7 +16,7 @@ _RELATIVE = re.compile(
 )
 _TOPIC = re.compile(r"(?:le|la) (.+?) (?=(?:avant|après|qui |juste ))(.+)")
 _HEAD = re.compile(
-    r"(?:(?:qu'est-ce qui|qui|lequel|laquelle|quel(?:le)? (.+?)) (?:(?:vient|est|se trouve) )?|qu'y a-t-il )(.+)"
+    r"(?:(?:qu'est-ce qui|qui|lequel|laquelle|quel(?:le)? (.+?)(?= (?:vient|est|se trouve|suit|précède|avant|après) )) (?:(?:vient|est|se trouve) )?|qu'y a-t-il )(.+)"
 )
 _RANK = re.compile(
     r"(?:(?:quel(?:le)? est |qui est |qu'est-ce qui est |donne-moi )?(?:(?:le|la) |l'élément |au |à la |en ){0,2})"
@@ -71,17 +71,18 @@ def navigate(db, owner, query):
                 tail = re.sub(r"^qui (?:(?:vient|est|se trouve) )?", "", nested[2])
             else:
                 break
+        ordinal = (
+            RANK.get(tail.split(" ", 1)[1]) if tail.startswith(("le ", "la ")) else None
+        )
         if not steps or (
             len(steps) == 1
             and abs(steps[0]) == 1
             and op in {"avant", "après"}
+            and not ordinal
             and not relative
             and not nested
         ):
             return None
-        ordinal = (
-            RANK.get(tail.split(" ", 1)[1]) if tail.startswith(("le ", "la ")) else None
-        )
         anchor = None if ordinal else tail
         index = ordinal - 1 if ordinal else None
         if ordinal == -1:

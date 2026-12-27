@@ -64,3 +64,31 @@ def test_navigation_on_consolidated_evidence(tmp_path, fast):
             != "inferred"
         )
         assert dialogue_plan.infer(db, "owner", "Je crois que nivar suit zolo.") is None
+
+
+def test_multiword_topic_keeps_order_across_nested_ordinals():
+    with sqlite3.connect(":memory:") as db:
+        ordered_concepts.init(db)
+        for owner in ("normal", "fast"):
+            for key in ("first", "second") if owner == "normal" else ("first",):
+                ordered_concepts.learn(
+                    db,
+                    owner,
+                    "les orbes de sable",
+                    ("jilo", "tidar", "erzo"),
+                    key,
+                    approved=True,
+                    accelerated=owner == "fast",
+                )
+            assert (
+                dialogue_plan.infer(
+                    db, owner, "Quel orbe de sable vient après le premier ?"
+                )["member"]
+                == "tidar"
+            )
+            assert (
+                dialogue_plan.infer(
+                    db, owner, "Quel orbe de sable vient avant celui qui précède erzo ?"
+                )["member"]
+                == "jilo"
+            )

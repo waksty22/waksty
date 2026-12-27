@@ -4,6 +4,9 @@ from .perception_fusion import observation_digest, observation_session
 from .object_learning import _require_known_object
 from .sensory import _load_strict_metadata, _require_user_id, record_observation
 
+from .visual_alignment import SIZE as MARKED_SIZE
+
+FINE_SIZE = MARKED_SIZE + 5
 SOURCE = "supervised_silhouette_v1"
 
 
@@ -191,43 +194,48 @@ def describe_surface(mask, rgba):
     """Foreground chromaticity and local contrast. Never retain pixels."""
     if len(rgba) != len(mask) * len(mask[0]) * 4:
         raise ValueError("Invalid surface dimensions")
-    width = len(mask[0])
-    sums = [0, 0, 0]
-    edges = pairs = pixels = 0
-    colours = [0] * 7
-    above = [None] * width
-    for y, row in enumerate(mask):
-        prior = None
-        for x, bit in enumerate(row):
-            if bit != "1":
-                prior = above[x] = None
-                continue
-            offset = 4 * (y * width + x)
-            rgb = rgba[offset:offset+3]
-            intensity = sum(rgb)
-            for i, value in enumerate(rgb):
-                sums[i] += value
-            pixels += 1
-            lo, hi = min(rgb), max(rgb)
-            if hi < 25 or hi - lo < 0.2 * hi:
-                colours[6] += 1
-            else:
-                # Dominant primary or secondary, independent of global gain.
-                secondary = intensity - lo - hi
-                group = rgb.index(hi) if secondary - lo < (hi - lo) / 2 else 3 + rgb.index(lo)
-                colours[group] += 1
-            for neighbor in (prior, above[x]):
-                if neighbor is not None:
-                    pairs += 1
-                    edges += abs(intensity - neighbor) > max(45, (intensity + neighbor) * .17)
-            prior = above[x] = intensity
-    total = sum(sums)
+    import numpy as np
+
+    fg = np.frombuffer("".join(mask).encode(), np.uint8).reshape(len(mask), -1) == 49
+    pixels = int(fg.sum())
     if not pixels:
         raise ValueError("Empty surface")
-    # Darkness makes hue unreliable. Preserve that uncertainty.
-    rgb = [round(255 * v/total) for v in sums] if total > 60*pixels else [85]*3
-    legacy = rgb + [round(255 * edges / max(1, pairs))] + [round(255*c/pixels) for c in colours]
-    return legacy + _texture_histogram(mask, rgba) + _radial_contrast(mask, rgba)
+    rgb = np.frombuffer(rgba, np.uint8).reshape(*fg.shape, 4)[:, :, :3]
+    samples = rgb[fg].astype(np.int32)
+    sums = samples.sum(axis=0)
+    total = sums.sum()
+    lo, hi = samples.min(axis=1), samples.max(axis=1)
+    groups = np.where(
+        samples.sum(axis=1) - hi - lo - lo < (hi - lo) / 2,
+        samples.argmax(axis=1),
+        3 + samples.argmin(axis=1),
+    )
+    groups[(hi < 25) | (hi - lo < 0.2 * hi)] = 6
+    colours = np.bincount(groups, minlength=7)
+    edges = pairs = 0
+    intensity = rgb.sum(axis=2, dtype=np.int32)
+    for plane, valid in ((intensity, fg), (intensity.T, fg.T)):
+        neighbors = valid[1:] & valid[:-1]
+        pairs += int(neighbors.sum())
+        threshold = np.maximum(45, (plane[1:] + plane[:-1]) * 0.17)
+        edges += int((neighbors & (np.abs(plane[1:] - plane[:-1]) > threshold)).sum())
+    chroma = (
+        np.rint(255 * sums / total).astype(int).tolist()
+        if total > 60 * pixels
+        else [85] * 3
+    )
+    legacy = (
+        chroma
+        + [round(255 * edges / max(1, pairs))]
+        + np.rint(255 * colours / pixels).astype(int).tolist()
+    )
+    radial = _radial_contrast(mask, rgba)
+    # On a resolved, marked surface, use finer sampling to avoid aliasing
+    # narrow engravings into the surrounding material when the camera rolls.
+    standard = legacy + _texture_histogram(fg, intensity, 32) + radial
+    if len(standard) == MARKED_SIZE:
+        return standard + _texture_histogram(fg, intensity, 48)
+    return standard
 
 
 def _radial_contrast(mask, rgba):
@@ -284,65 +292,66 @@ def _stroke_density(mask, rgba, x, y, intensity):
         centre = np.s_[dy:len(mask)-dy, abs(dx):len(mask[0])-abs(dx)]
         if min(inside[centre].shape) == 0:
             continue
-        left = np.s_[:len(mask)-2*dy, abs(dx)-dx:len(mask[0])-abs(dx)-dx]
-        right = np.s_[2*dy:, abs(dx)+dx:len(mask[0])-abs(dx)+dx]
+        left = np.s_[: len(mask) - 2 * dy, abs(dx) - dx : len(mask[0]) - abs(dx) - dx]
+        right = np.s_[2 * dy :, abs(dx) + dx : len(mask[0]) - abs(dx) + dx]
         a, b = rgb[left], rgb[right]
-        marked[centre] |= (inside[left] & inside[right]
-                           & (np.max(np.abs(a-b), axis=2) < 30)
-                           & (np.max(np.abs(a+b-2*rgb[centre]), axis=2) > max(80, .9*intensity)))
+        marked[centre] |= (
+            inside[left]
+            & inside[right]
+            & (np.max(np.abs(a - b), axis=2) < 30)
+            & (
+                np.max(np.abs(a + b - 2 * rgb[centre]), axis=2)
+                > max(80, 0.9 * intensity)
+            )
+        )
     return min(254, round(1000 * int((inside & marked).sum()) / len(x)))
 
 
-def _texture_histogram(mask, rgba):
-    """Scale-normalized, rotation-tolerant local contrast counts (no pixels saved)."""
-    height, width = len(mask), len(mask[0])
-    points = [(x,y) for y,row in enumerate(mask) for x,bit in enumerate(row) if bit == "1"]
-    left, top = map(min, zip(*points))
-    right, bottom = map(max, zip(*points))
-    # Sample a fixed grid from the foreground bounding box. Restrict texture
-    # to interior patches: background edges must not become object features.
-    samples = []
-    for y in range(32):
-        row = []
-        sy = top + (2*y+1)*(bottom-top+1)//64
-        for x in range(32):
-            sx = left + (2*x+1)*(right-left+1)//64
-            offset = 4*(sy*width+sx)
-            row.append(sum(rgba[offset:offset+3]) if mask[sy][sx] == "1" else None)
-        samples.append(row)
-    hist = [0]*5
-    total = 0
-    for y in range(1,31):
-        for x in range(1,31):
-            center = samples[y][x]
-            neighbors = [samples[y+dy][x+dx] for dy,dx in
-                         ((-1,-1),(-1,0),(-1,1),(0,-1),(0,1),(1,-1),(1,0),(1,1))]
-            if center is None or any(v is None for v in neighbors):
-                continue
-            # Relative contrast, rather than raw intensity, tolerates global
-            # illumination gain. A floor avoids amplifying dark sensor noise.
-            threshold = max(15, .12*center)
-            count = sum(abs(v-center) > threshold for v in neighbors)
-            hist[(count+1)//2] += 1
-            total += 1
-    # An empty/undersampled interior conveys no independent texture evidence.
-    return [round(255*v/total) for v in hist] if total >= 40 else [0]*5
+def _texture_histogram(foreground, intensity, size):
+    """Count local contrast inside the object, independent of global exposure."""
+    import numpy as np
+
+    y, x = np.nonzero(foreground)
+
+    def grid(axis):
+        return axis.min() + (2 * np.arange(size) + 1) * (np.ptp(axis) + 1) // (size * 2)
+
+    indices = np.ix_(grid(y), grid(x))
+    samples=intensity[indices]
+    windows = np.lib.stride_tricks.sliding_window_view
+    valid = windows(foreground[indices],(3,3)).all(axis=(2,3))
+    if valid.sum()<40:
+        return [0]*5
+    patches=windows(samples,(3,3))[valid]
+    center=patches[:,1:2,1:2]
+    edges=np.abs(patches-center)>np.maximum(15,.12*center)
+    counts=(edges.sum(axis=(1,2))+1)//2
+    hist=np.bincount(counts,minlength=5)
+    return np.rint(255*hist/len(counts)).astype(int).tolist()
 
 
 def _surface_valid(value):
-    from .visual_alignment import SIZE
-    return (isinstance(value, list) and len(value) in (4,11,16,25,26,27,SIZE)
+    return (isinstance(value, list) and len(value) in (4,11,16,25,26,27,MARKED_SIZE,FINE_SIZE)
             and all(type(n) is int and 0 <= n <= 255 for n in value)
+            and (len(value) != FINE_SIZE or abs(sum(value[-5:])-255) <= 3 or not sum(value[-5:]))
             and (len(value) == 4 or abs(sum(value[4:11])-255) <= 3)
             and (len(value) < 16 or sum(value[11:16]) == 0
                  or abs(sum(value[11:16])-255) <= 3))
 
 
 def _texture_distance(current, original):
+    # Compare like scales only. The first 315 values remain exactly readable
+    # by the historical matcher when one of the two views is older.
+    if len(current)==len(original)==FINE_SIZE and sum(current[-5:]) and sum(original[-5:]):
+        return _contrast_distance(current[-5:],original[-5:])
+    return _contrast_distance(current[11:16], original[11:16])
+
+
+def _contrast_distance(first,second):
     # Ordered histogram bins: small shifts between adjacent contrast counts
     # are less significant than a change from smooth to highly textured.
     cumulative = distance = 0
-    for a,b in zip(current[11:15],original[11:15]):
+    for a,b in zip(first[:4],second[:4]):
         cumulative += a-b
         distance += abs(cumulative)
     return distance
@@ -466,7 +475,7 @@ def recognize_shape(db, user_id, mask, *, surface=None):
                 continue
             word = row["word"]
             original = source.get("surface_v4", source.get("surface_v3", source.get("surface_v2", source.get("surface_v1"))))
-            original = source.get("surface_v5",original)
+            original = source.get("surface_v6",source.get("surface_v5",original))
             if not _compatible_surface(surface, original):
                 continue
             supported = (surface is not None and original is not None
@@ -483,7 +492,7 @@ def recognize_shape(db, user_id, mask, *, surface=None):
                     or meta.get("supervisor_approved") is not True
                     or not isinstance(meta.get("evidence"), str) or not meta["evidence"].strip()
                     or not (_similar(descriptor, meta, supported=supported or detailed, aligned=detailed or (supported and _matching_bands(surface, original)))
-                            or aligned(surface, original, descriptor, meta))):
+                            or aligned(surface and surface[:MARKED_SIZE], original and original[:MARKED_SIZE], descriptor, meta))):
                 continue
             if result["candidate"] and word != result["candidate"]:
                 return dict(result, conflict=True, candidate=None, observation_id=None)
@@ -524,7 +533,8 @@ def teach_view(db, owner, word, mask, surface, evidence, *, approved=False, acce
                       **({"surface_v2": surface[:16]} if surface is not None and len(surface) >= 16 else {}),
                       **({"surface_v3": surface[:26]} if surface is not None and len(surface) >= 25 else {}),
                       **({"surface_v4": surface[:27]} if surface is not None and len(surface) >= 27 else {}),
-                      **({"surface_v5": surface} if surface is not None and len(surface) > 27 else {})},
+                      **({"surface_v5": surface[:MARKED_SIZE]} if surface is not None and len(surface) >= MARKED_SIZE else {}),
+                      **({"surface_v6": surface} if surface is not None and len(surface) == FINE_SIZE else {})},
         )
         associate_word_with_observation(db, owner, word, observation["observation_id"], evidence)
         if accelerated and not db.execute("SELECT 1 FROM world_entities WHERE id=? AND user_id=?",

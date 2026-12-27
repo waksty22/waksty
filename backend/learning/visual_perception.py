@@ -105,6 +105,17 @@ def _canonical(mask, rgba):
     import numpy as np
     import cv2
     h,w=len(mask),len(mask[0])
+    if rgba is not None and min(h,w)>=64:
+        # A low-contrast but crisp boundary is useful. Measure transition
+        # width, not absolute contrast, in a band around the actual contour.
+        image=np.frombuffer(rgba,np.uint8).reshape(h,w,4)[:,:,:3]
+        foreground=np.frombuffer("".join(mask).encode(),np.uint8).reshape(h,w)
+        band=cv2.morphologyEx(foreground,cv2.MORPH_GRADIENT,np.ones((3,3),np.uint8))>0
+        local=cv2.morphologyEx(image,cv2.MORPH_GRADIENT,np.ones((3,3),np.uint8))[band].max(axis=1)
+        wide=cv2.morphologyEx(image,cv2.MORPH_GRADIENT,np.ones((9,9),np.uint8))[band].max(axis=1)
+        valid=wide>=20
+        if valid.sum()>=48 and (local[valid]*1.0 < .4*wide[valid]).mean()>.90:
+            raise UnusableSilhouette("blurred")
     if max(h,w)<=128:
         return mask,rgba
     scale=128/max(h,w)
@@ -451,7 +462,9 @@ def _irregular_background(image):
     kernel = np.ones((3, 3), np.uint8)
     clean = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     if not clean.any():
-        return None
+        # A tightly supported border model explains the whole frame.
+        # Avoid fitting a spurious object to texture with GrabCut.
+        return clean if mask.mean()<.005 else None
     return cv2.morphologyEx(clean, cv2.MORPH_CLOSE, kernel)
 
 

@@ -33,7 +33,11 @@ def marker_grid(x, y, samples):
     p = np.column_stack([x - x.mean(), y - y.mean()])
     u = p[mark].mean(axis=0)
     norm = np.linalg.norm(u)
-    if not np.isfinite(norm) or norm <= 0 or norm < 0.28 * np.sqrt((p * p).sum() / len(x)):
+    if (
+        not np.isfinite(norm)
+        or norm <= 0
+        or norm < 0.28 * np.sqrt((p * p).sum() / len(x))
+    ):
         return []
     a, b = u / norm
     axes = p @ np.array([[a, -b], [b, a]])
@@ -113,4 +117,25 @@ def aligned(current, reference, first, second):
             )
         ):
             return True
+    # Roll and foreshortening can shear the normalized axes. Estimate the
+    # residual shear from the second moment of the silhouette, independently
+    # of the mark. Allow only a small, area-preserving transformation and
+    # test the SAME transformation on the two grids at the usual thresholds.
+    y, x = np.indices((CELLS, CELLS), dtype=np.float32) - center[0]
+
+    def covariance(grid):
+        return (grid[0] * x * y).sum() / max(1, (grid[0] * x * x).sum())
+
+    shear = covariance(known) - covariance(measured)
+    if 0.015 < abs(shear) <= 0.24:
+        for horizontal in (True, False):
+            matrix = np.eye(2, 3, dtype=np.float32)
+            axis = int(horizontal)
+            matrix[axis, 1 - axis] = shear
+            matrix[axis, 2] = -center[0] * shear
+            warped = np.array(
+                [cv2.warpAffine(part, matrix, (CELLS, CELLS)) for part in measured]
+            )
+            if matches(warped):
+                return True
     return False

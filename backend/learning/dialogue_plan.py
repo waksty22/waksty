@@ -95,13 +95,15 @@ def question_form(raw):
         )
     if raw.rstrip().endswith("?"):
         # Repair interrogative inversion only, leaving learned labels intact.
-        unwrapped = re.sub(r"^comment m[’\']appel(?:le|les|lent)[- ](?:je|on)$", "comment je m\'appelle", unwrapped)
-        unwrapped = re.sub(r"^comment t[’\']appelles[- ]tu$", "comment tu t\'appelles", unwrapped)
         unwrapped = re.sub(
             r"^(?:tu sais|tu te rappelles|tu te souviens|t'as retenu) (?:de )?(?=(?:comment|qui|quel|où|que) )",
             "",
             unwrapped,
         )
+    if raw.rstrip().endswith("?"):
+        # Apply after removing indirect question wrappers, including ASR spaces.
+        unwrapped = re.sub(r"^comment m[' ](?:appelle[- ]je|appelle[- ]t[- ]on)$", "comment je m'appelle", unwrapped)
+        unwrapped = re.sub(r"^comment t[' ]appelles[- ]tu$", "comment tu t'appelles", unwrapped)
     if not (_QUESTION.match(unwrapped) or raw.endswith("?")):
         return raw
     if unwrapped != text and not (

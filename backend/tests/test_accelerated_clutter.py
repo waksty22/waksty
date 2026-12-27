@@ -309,3 +309,17 @@ def test_marker_alignment_aspect_gate_is_symmetric():
     for a, b, expected in ((2, 2.8, True), (2, 3.2, False), (2, .5, True), (2, .3, False)):
         assert aligned(signature, signature, {"aspect": a}, {"aspect": b}) == expected
         assert aligned(signature, signature, {"aspect": b}, {"aspect": a}) == expected
+
+
+def test_gradient_background_recovers_object_under_reversed_light():
+    from learning.visual_perception import _gradient_background
+    y, x = np.indices((128, 128))
+    expected = np.zeros((128, 128), dtype=bool)
+    expected[38:90, 43:85] = True
+    for direction in (-1, 1):
+        background = np.repeat((120 + direction * (x // 8 + y // 16)).astype(np.uint8)[:, :, None], 3, axis=2)
+        assert not _gradient_background(background, 128, 128).any()
+        image = background.copy()
+        image[expected] += 28
+        mask = _gradient_background(image, 128, 128)
+        assert (mask & expected).sum() / (mask | expected).sum() > .95

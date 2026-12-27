@@ -464,3 +464,18 @@ def test_spoken_distinct_perspectives_survive_archive_restore(ws, tmp_path):
         reply = decide_live(target, f"recall-view-{i}", "C'est quoi ça ?", True,
                             frame, True, immediate=True)
         assert "talivo" in reply["reply"]
+
+
+def test_distinct_views_preserve_changed_hue_distribution():
+    from accelerated_visual_recipe import distinct_views
+    frame = article()
+    mask, surface = perceive(frame[2:], *frame[:2])
+    changed = list(surface)
+    source = max(range(4, 11), key=lambda i: changed[i])
+    target = min(range(4, 11), key=lambda i: changed[i])
+    assert changed[source] >= 30 and changed[target] <= 225
+    changed[source] -= 30
+    changed[target] += 30
+    assert len(distinct_views([(mask, surface), (mask, surface)])) == 1
+    assert len(distinct_views([(mask, surface), (mask, changed)])) == 2
+    assert len(distinct_views([(mask, changed), (mask, surface)])) == 2

@@ -295,6 +295,22 @@ def exercise(profile, sha):
         assert updated["status"] == "uncertain" and updated["evidence_count"] == 2
         causal = {"source": obs["source_type"], "mixed_results": updated["status"],
                   "trials": len(after["experiments"]), "private": True}
+    if Path("backend/learning/grounded_conditions.py").exists():
+        from learning import dialogue_plan, grounded_conditions
+        # The condition uses the already consolidated order and two taught spatial links.
+        with sqlite3.connect("file:comparison.db?mode=rw", uri=True) as db:
+            db.row_factory = sqlite3.Row
+            for line in ("Quand le signal sonne, si vala vient avant jivo, le loquet tourne.",
+                         "Quand le loquet tourne, si veloro est devant deliro, la grille coulisse."):
+                assert grounded_conditions.lesson(db, owner, line, approved=True)[1]
+        with sqlite3.connect("file:comparison.db?mode=ro", uri=True) as db:
+            db.row_factory = sqlite3.Row
+            query = "Que se passe-t-il ensuite quand le signal sonne ?"
+            result = dialogue_plan.infer(db, owner, query)
+            assert result["path"] == ["le signal sonne","le loquet tourne","la grille coulisse"]
+            assert len(result["premises"]) == 2
+            assert dialogue_plan.infer(db, "other", query)["status"] == "unknown"
+            extra["conditional_inference"] = result
     print(
         json.dumps(
             {

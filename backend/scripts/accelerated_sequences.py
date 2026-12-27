@@ -43,6 +43,40 @@ def respond(db, owner, key, message, teach, recent, *, explicit_sequence=None):
             remember("position", seq.title, index, seq.members[index])
         return _position(seq, index)
 
+    scope = dialogue_plan.resume_reference(message)
+    if scope:
+        title, follow = scope
+        seq = memory.recall(db, owner, title)
+        if not seq or seq.state != "usable":
+            return "Je ne retrouve pas cette liste. Peux-tu redonner son titre ?", False
+        action = dialogue_plan.focus_intent(follow)
+        if isinstance(action, int):
+            return position(
+                seq, len(seq.members) - 1 if action == -1 else action - 1
+            ), False
+        # Explicit topic resumption can cross an interruption, never a revision
+        # or an unconfirmed turn. No parsing of assistant statements.
+        for row in recent(db, 10):
+            if row["age"] is None or not -1 <= row["age"] <= 180:
+                break
+            if (
+                row["channel"] not in {"voice", "chat"}
+                or row["focus"] != "position"
+                or memory.topic_key(row["title"]) != memory.topic_key(title)
+            ):
+                continue
+            index = row["offset"]
+            if not 0 <= index < len(seq.members) or seq.members[index] != row["member"]:
+                break
+            if action == "repeat":
+                return position(seq, index), False
+            if action == "other" and len(seq.members) == 2:
+                return position(seq, 1 - index), False
+            if follow in {"et avant", "et après", "et ensuite"}:
+                return position(seq, index + (-1 if follow == "et avant" else 1)), False
+            break
+        return "De quel élément de cette liste veux-tu repartir ?", False
+
     combined = lesson_and_question(message)
     act, query = combined or (parse(message), None)
     plain = memory.clean(message).rstrip(" .!?")

@@ -82,6 +82,8 @@ def support(db, owner, premise):
     if not pair:
         return None
     first, relation, second = pair.groups()
+    if relation in spatial_order.INVERSE:
+        first = first.removesuffix(" est")
     if relation in {"fait partie des", "appartient aux"}:
         path = memory.membership_path(db, owner, second, first)
         return " → ".join(path) if path else None

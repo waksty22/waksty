@@ -74,3 +74,21 @@ def test_correction_invalidates_conclusion(ws):
     assert say(ws, "Corrige les relais : murko, folli.")["personal_learning"]
     assert "tinte" not in say(ws, q)["reply"]
     assert "tinte" not in decide_live(ws, "q", q, False, None, False)["reply"]
+
+
+def test_named_resumption_does_not_replace_people(ws):
+    say(ws, "Les pilotes : savil, onri.")
+    say(ws, "Les guides : marl, onri, silta.")
+    assert "savil" in say(ws, "Quel est le premier pilote ?")["reply"]
+    assert "marl" in say(ws, "Quel est le premier guide ?")["reply"]
+    say(ws, "Comment tu t'appelles ?")
+    assert "onri" not in say(ws, "Et l’autre ?")["reply"]
+    assert (
+        "onri"
+        in decide_live(
+            ws, "resume", "Revenons aux pilotes, et l'autre ?", False, None, False
+        )["reply"]
+    )
+    assert "marl" in say(ws, "Pour revenir aux guides, le premier ?")["reply"]
+    assert "élément" in say(ws, "Revenons aux guides, et l'autre ?")["reply"]
+    assert "marl" not in say(ws, "Comment je m'appelle ?")["reply"]

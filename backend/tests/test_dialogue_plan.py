@@ -132,3 +132,40 @@ def test_dynamic_premises_and_owner(tmp_path, fast):
         )
         assert plan.infer(db, "me", q)["status"] == "ambiguous"
         assert db.execute("SELECT COUNT(*) FROM causal_observations").fetchone()[0] == 3
+
+
+@pytest.mark.parametrize(
+    "spoken,canonical",
+    [
+        (
+            "Euh, bah alors est-ce que tu saurais me dire, comment est-ce que tu t'appelles, stp ?",
+            "comment tu t'appelles?",
+        ),
+        ("Dis donc, tu veux bien me rappeler mon prenom ?", "quel est mon prénom?"),
+        (
+            "Quel est son nom, pardon, quel est donc ton surnom ?",
+            "quel est ton surnom?",
+        ),
+        ("Saurais-tu me redire les flumettes ?", "rappelle-moi les flumettes?"),
+        (
+            "Je voudrais savoir quelle est la signification de tralos.",
+            "que signifie tralos?",
+        ),
+    ],
+)
+def test_spontaneous_questions(spoken, canonical):
+    plan_ = plan.plan(spoken)
+    assert len(plan_) == 1 and plan_[0].surface == canonical
+
+
+@pytest.mark.parametrize(
+    "spoken",
+    [
+        "Euh, tu t’appelles Ruban.",
+        "Je voudrais savoir si tu t’appelles Romil ?",
+        "Maro désigne une lanterne, enfin un outil.",
+        "Tu sais, pardon, elle s'appelle Elda ?",
+    ],
+)
+def test_no_fact_repair(spoken):
+    assert plan.question_form(spoken) == spoken

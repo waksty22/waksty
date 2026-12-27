@@ -138,6 +138,8 @@ def separated_views(rgba, width, height):
         if gradient is None:
             gradient = _tile_model(image[:,:,:3])
         if gradient is None:
+            gradient = _irregular_background(image[:,:,:3])
+        if gradient is None:
             return []
         binary = gradient.astype(np.uint8)
     count, labels, stats, centers = cv2.connectedComponentsWithStats(binary)
@@ -249,6 +251,8 @@ def _segment(rgba: bytes, width: int, height: int) -> list[str]:
         palette = _border_palette(image)
         if palette is None:
             palette = _tile_model(image)
+        if palette is None:
+            palette = _irregular_background(image)
         if palette is not None:
             return _dominant_mask(palette,width,height,original_reason)
     margin = max(2, min(width, height) // 24)
@@ -397,3 +401,46 @@ def supported_region(rgba, width, height):
         return rows,describe_surface(rows,pixels)
     except UnusableSilhouette:
         return None
+
+
+def _irregular_background(image):
+    """Match independently supported border colours across mild shadow changes.
+
+    A lookup table bounds cost irrespective of the number of pixels. Reject
+    uncertain margins instead of forcing an inner crop or a centred object.
+    """
+    import numpy as np
+    import cv2
+    h,w=image.shape[:2]
+    if min(h,w)<64:
+        return None
+    samples=cv2.medianBlur(image,3)
+    # Opposite margins vote in quantized RGB space. Illumination changes
+    # approximately preserve hue, so allow small gains on each swatch.
+    shifts=np.array([256,16,1],np.int32)
+    tables=[]
+    for edge in (samples[:3],samples[-3:],samples[:,:3],samples[:,-3:]):
+        table=np.zeros((16,16,16),np.uint8)
+        colors=edge.reshape(-1,3)
+        for gain in (.82,1.,1.16):
+            indices=(colors*gain/16).astype(np.int32).clip(0,15)
+            table[tuple(indices.T)]=1
+        # Expand by one bin along each axis, without wrapping at the edges.
+        for axis in range(3):
+            view=np.moveaxis(table,axis,0)
+            orig=view.copy()
+            view[1:] |= orig[:-1]
+            view[:-1] |= orig[1:]
+        tables.append(table)
+    support=(tables[0]&tables[1]) | (tables[2]&tables[3])
+    if support.sum()>1400:
+        return None
+    mask=1-support.ravel()[(samples//16)@shifts]
+    edge=np.concatenate((mask[0],mask[-1],mask[:,0],mask[:,-1]))
+    if edge.mean()>.01 or mask.mean()>.65:
+        return None
+    kernel=np.ones((3,3),np.uint8)
+    clean=cv2.morphologyEx(mask,cv2.MORPH_OPEN,kernel)
+    if not clean.any():
+        return None
+    return cv2.morphologyEx(clean,cv2.MORPH_CLOSE,kernel)

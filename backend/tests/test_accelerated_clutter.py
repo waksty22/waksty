@@ -237,3 +237,24 @@ def test_reserved_orientations_with_combined_changes(ws):
             assert matched >= 14
         else:
             assert matched == 0
+
+
+def test_quiet_gradient_recovers_modest_contrast_without_inventing_shape():
+    import pytest
+    y, x = np.indices((128, 128))
+    background = np.repeat((120 + x // 8 + y // 16).astype(np.uint8)[:, :, None], 3, axis=2)
+    def frame(image):
+        return cv2.cvtColor(image, cv2.COLOR_RGB2RGBA).tobytes()
+    with pytest.raises(UnusableSilhouette):
+        perceive(frame(background), 128, 128)
+    image = background.copy()
+    image[38:90, 43:85] += 28
+    rows, _ = perceive(frame(image), 128, 128)
+    mask = np.array([list(row) for row in rows]) == "1"
+    expected = np.zeros((128, 128), dtype=bool)
+    expected[38:90, 43:85] = True
+    assert (mask & expected).sum() / (mask | expected).sum() > .95
+    image[38:90, 43:85] = background[38:90, 43:85] + 8
+    # The gradient model itself must not promote a tiny lighting difference.
+    from learning.visual_perception import _gradient_background
+    assert not _gradient_background(image, 128, 128).any()

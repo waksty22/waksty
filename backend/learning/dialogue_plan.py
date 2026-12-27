@@ -94,6 +94,9 @@ def question_form(raw):
             + "?"
         )
     if raw.rstrip().endswith("?"):
+        # Repair interrogative inversion only, leaving learned labels intact.
+        unwrapped = re.sub(r"^comment m[’\']appel(?:le|les|lent)[- ](?:je|on)$", "comment je m\'appelle", unwrapped)
+        unwrapped = re.sub(r"^comment t[’\']appelles[- ]tu$", "comment tu t\'appelles", unwrapped)
         unwrapped = re.sub(
             r"^(?:tu sais|tu te rappelles|tu te souviens|t'as retenu) (?:de )?(?=(?:comment|qui|quel|où|que) )",
             "",

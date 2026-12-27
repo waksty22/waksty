@@ -33,12 +33,16 @@ def marker_grid(x, y, samples):
     p = np.column_stack([x - x.mean(), y - y.mean()])
     u = p[mark].mean(axis=0)
     norm = np.linalg.norm(u)
-    if norm < 0.28 * np.sqrt((p * p).sum() / len(x)):
+    if not np.isfinite(norm) or norm <= 0 or norm < 0.28 * np.sqrt((p * p).sum() / len(x)):
         return []
     a, b = u / norm
     axes = p @ np.array([[a, -b], [b, a]])
     spread = axes.std(axis=0)
     if min(spread) < 4:
+        return []
+    # Reject a degenerate marker direction even when the entire sample
+    # collapses to a point; do not emit non-finite histogram coordinates.
+    if not np.isfinite(spread).all():
         return []
     # Spatial distribution normalized for scale and modest foreshortening.
     uv = axes / spread

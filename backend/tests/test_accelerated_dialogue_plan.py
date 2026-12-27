@@ -165,3 +165,11 @@ def test_same_message_subject_precedes_previous_focus(ws):
     assert "rok" not in r["reply"]
     r = say(ws, "Les phares : altor, dira. Le premier ?")
     assert not r["personal_learning"] and "position 1" not in r["reply"]
+
+
+def test_inverted_identity_questions_preserve_declarations():
+    from learning.dialogue_plan import question_form
+    assert question_form("Comment m'appelle-je ?") == "comment je m'appelle?"
+    assert question_form("Comment t'appelles-tu ?") == "comment tu t'appelles?"
+    assert question_form("Je m'appelle Novika.") == "Je m'appelle Novika."
+    assert question_form("Comment t'appelles-tu") == "Comment t'appelles-tu"

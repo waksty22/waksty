@@ -220,7 +220,11 @@ def _gradient_background(image, width, height):
     if np.quantile(errors,.9) > 22:
         return None
     residual = np.max(np.abs(image.astype(float)-basis@coeff), axis=2)
-    return residual >= max(32, 3*np.quantile(errors,.9))
+    # A quiet, well-fitted border supports a modest contrast recovery.
+    # Keep the existing floor on noisy borders; do not lower recall thresholds.
+    border_error = np.quantile(errors, .9)
+    floor = 24 if border_error <= 5 else 32
+    return residual >= max(floor, 3*border_error)
 
 
 def _segment(rgba: bytes, width: int, height: int) -> list[str]:

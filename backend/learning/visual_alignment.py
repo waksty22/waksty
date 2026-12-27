@@ -79,7 +79,7 @@ def aligned(current, reference, first, second):
     if (
         type(b) not in (int, float)
         or not 1 / 32 <= b <= 32
-        or min(abs(a / b - 1), abs(a * b - 1)) > 0.45
+        or min(max(a / b, b / a), max(a * b, 1 / (a * b))) > 1.45
     ):
         return False
     # Extra constraints independent of the surface vetoes of earlier revisions.

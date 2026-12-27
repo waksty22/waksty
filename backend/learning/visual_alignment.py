@@ -33,12 +33,20 @@ def marker_grid(x, y, samples):
     p = np.column_stack([x - x.mean(), y - y.mean()])
     u = p[mark].mean(axis=0)
     norm = np.linalg.norm(u)
-    if norm < 0.28 * np.sqrt((p * p).sum() / len(x)):
+    if (
+        not np.isfinite(norm)
+        or norm <= 0
+        or norm < 0.28 * np.sqrt((p * p).sum() / len(x))
+    ):
         return []
     a, b = u / norm
     axes = p @ np.array([[a, -b], [b, a]])
     spread = axes.std(axis=0)
     if min(spread) < 4:
+        return []
+    # Reject a degenerate marker direction even when the entire sample
+    # collapses to a point; do not emit non-finite histogram coordinates.
+    if not np.isfinite(spread).all():
         return []
     # Spatial distribution normalized for scale and modest foreshortening.
     uv = axes / spread
@@ -50,7 +58,11 @@ def marker_grid(x, y, samples):
     for i in range(2):
         for j in range(2):
             weights = (1 - abs(delta[:, 0] - i)) * (1 - abs(delta[:, 1] - j))
-            indices = (base[:, 0] + i) * CELLS + base[:, 1] + j
+            # Clamp each axis independently: extreme projections must not
+            # wrap into the next row or extend bincount beyond the grid.
+            row = np.minimum(base[:, 0] + i, CELLS - 1)
+            col = np.minimum(base[:, 1] + j, CELLS - 1)
+            indices = row * CELLS + col
             sums[0] += np.bincount(indices, weights, minlength=CELLS**2)
             sums[1] += np.bincount(indices[mark], weights[mark], minlength=CELLS**2)
     return (
@@ -71,7 +83,7 @@ def aligned(current, reference, first, second):
     if (
         type(b) not in (int, float)
         or not 1 / 32 <= b <= 32
-        or min(abs(a / b - 1), abs(a * b - 1)) > 0.45
+        or min(max(a / b, b / a), max(a * b, 1 / (a * b))) > 1.45
     ):
         return False
     # Extra constraints independent of the surface vetoes of earlier revisions.
@@ -105,4 +117,25 @@ def aligned(current, reference, first, second):
             )
         ):
             return True
+    # Roll and foreshortening can shear the normalized axes. Estimate the
+    # residual shear from the second moment of the silhouette, independently
+    # of the mark. Allow only a small, area-preserving transformation and
+    # test the SAME transformation on the two grids at the usual thresholds.
+    y, x = np.indices((CELLS, CELLS), dtype=np.float32) - center[0]
+
+    def covariance(grid):
+        return (grid[0] * x * y).sum() / max(1, (grid[0] * x * x).sum())
+
+    shear = covariance(known) - covariance(measured)
+    if 0.015 < abs(shear) <= 0.24:
+        for horizontal in (True, False):
+            matrix = np.eye(2, 3, dtype=np.float32)
+            axis = int(horizontal)
+            matrix[axis, 1 - axis] = shear
+            matrix[axis, 2] = -center[0] * shear
+            warped = np.array(
+                [cv2.warpAffine(part, matrix, (CELLS, CELLS)) for part in measured]
+            )
+            if matches(warped):
+                return True
     return False

@@ -105,6 +105,17 @@ def _canonical(mask, rgba):
     import numpy as np
     import cv2
     h,w=len(mask),len(mask[0])
+    if rgba is not None and min(h,w)>=64:
+        # A low-contrast but crisp boundary is useful. Measure transition
+        # width, not absolute contrast, in a band around the actual contour.
+        image=np.frombuffer(rgba,np.uint8).reshape(h,w,4)[:,:,:3]
+        foreground=np.frombuffer("".join(mask).encode(),np.uint8).reshape(h,w)
+        band=cv2.morphologyEx(foreground,cv2.MORPH_GRADIENT,np.ones((3,3),np.uint8))>0
+        local=cv2.morphologyEx(image,cv2.MORPH_GRADIENT,np.ones((3,3),np.uint8))[band].max(axis=1)
+        wide=cv2.morphologyEx(image,cv2.MORPH_GRADIENT,np.ones((9,9),np.uint8))[band].max(axis=1)
+        valid=wide>=20
+        if valid.sum()>=48 and (local[valid]*1.0 < .4*wide[valid]).mean()>.90:
+            raise UnusableSilhouette("blurred")
     if max(h,w)<=128:
         return mask,rgba
     scale=128/max(h,w)
@@ -220,7 +231,11 @@ def _gradient_background(image, width, height):
     if np.quantile(errors,.9) > 22:
         return None
     residual = np.max(np.abs(image.astype(float)-basis@coeff), axis=2)
-    return residual >= max(32, 3*np.quantile(errors,.9))
+    # A quiet, well-fitted border supports a modest contrast recovery.
+    # Keep the existing floor on noisy borders; do not lower recall thresholds.
+    border_error = np.quantile(errors, .9)
+    floor = 24 if border_error <= 5 else 32
+    return residual >= max(floor, 3*border_error)
 
 
 def _segment(rgba: bytes, width: int, height: int) -> list[str]:
@@ -242,6 +257,10 @@ def _segment(rgba: bytes, width: int, height: int) -> list[str]:
     if original_reason != "multiple_shapes":
         gradient = _gradient_background(image,width,height)
         if gradient is not None:
+            # A reliable background with no residual foreground is negative
+            # evidence, not a reason to force GrabCut to find an object.
+            if not gradient.any():
+                raise UnusableSilhouette(original_reason)
             try:
                 return _dominant_mask(gradient,width,height,original_reason)
             except UnusableSilhouette as exc:
@@ -443,7 +462,9 @@ def _irregular_background(image):
     kernel = np.ones((3, 3), np.uint8)
     clean = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     if not clean.any():
-        return None
+        # A tightly supported border model explains the whole frame.
+        # Avoid fitting a spurious object to texture with GrabCut.
+        return clean if mask.mean()<.005 else None
     return cv2.morphologyEx(clean, cv2.MORPH_CLOSE, kernel)
 
 
@@ -492,6 +513,8 @@ def fragment_proposal(views, rgba, width, height):
     Closing measures how narrow the break is, but we describe only visible pixels.
     """
     if len(views) != 2:
+        return None
+    if not (8 <= width <= 192 and 8 <= height <= 192 and len(rgba) == width * height * 4):
         return None
     import cv2
     import numpy as np

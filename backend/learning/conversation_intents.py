@@ -92,8 +92,18 @@ def parse(message):
     rank = re.fullmatch(r"et (?:le|la) (\w+)", text)
     if rank and rank[1] in RANK:
         return Act("rank_again", index=RANK[rank[1]])
+    numeric = re.fullmatch(r"quel(?:le)? (.+?) (?:est|se trouve) (?:en|à la) position ([1-9]|[12]\d|3[0-2])", text)
+    if numeric:
+        return Act("rank", numeric[1], index=int(numeric[2]))
+    implicit_numeric = re.fullmatch(r"(?:et )?(?:en|à la) position ([1-9]|[12]\d|3[0-2])", text)
+    if implicit_numeric and "?" in message:
+        return Act("rank_again", index=int(implicit_numeric[1]))
     if text in (
         "et après",
+        "et juste après",
+        "et juste avant",
+        "juste avant",
+        "juste après",
         "et ensuite",
         "le suivant",
         "la suivante",
@@ -121,8 +131,14 @@ def parse(message):
     )
     if m and m[1] in RANK:
         return Act("rank", m[2], index=RANK[m[1]])
+    nested = re.fullmatch(
+        r"(avant|après) (?:le|la) (.+?) (avant|après) (.+?),? comment c'est", text
+    )
+    if nested and nested[1] == nested[3]:
+        return Act("neighbor", nested[2], (nested[4].rstrip(","),),
+                   -2 if nested[1] == "avant" else 2)
     m = re.fullmatch(
-        r"(?:(?:quel(?:le)? (.+?)|qu'est-ce qui|qui) (?:vient|se trouve|est) |qu'y a-t-il |et )(après|avant) (.+)",
+        r"(?:(?:quel(?:le)? (.+?)|qu'est-ce qui|qui) (?:vient|se trouve|est) |qu'y a-t-il |et )(?:juste )?(après|avant) (.+)",
         text,
     )
     if m:

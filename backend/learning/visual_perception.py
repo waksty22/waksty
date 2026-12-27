@@ -501,6 +501,8 @@ def fragment_proposal(views, rgba, width, height):
     """
     if len(views) != 2:
         return None
+    if not (8 <= width <= 192 and 8 <= height <= 192 and len(rgba) == width * height * 4):
+        return None
     import cv2
     import numpy as np
 

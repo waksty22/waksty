@@ -492,3 +492,16 @@ def test_distinct_views_ignore_small_hue_histogram_jitter():
     changed[target] += 10
     assert len(distinct_views([(mask, surface), (mask, changed)])) == 1
     assert len(distinct_views([(mask, changed), (mask, surface)])) == 1
+
+
+def test_learned_article_under_moderate_uniform_light_change(ws):
+    frame = article()
+    assert decide_live(ws, "light-lesson", "Ceci est un lorivo.", True, frame, True,
+                       immediate=True)["visual_learned"]
+    for i, gain in enumerate((0.85, 1.12)):
+        pixels = np.frombuffer(frame[2:], np.uint8).reshape(192, 192, 4).copy()
+        pixels[:, :, :3] = np.clip(pixels[:, :, :3].astype(float) * gain, 0, 255).astype(np.uint8)
+        changed = frame[:2] + pixels.tobytes()
+        result = decide_live(ws, f"light-recall-{i}", "C'est quoi ça ?", True, changed, True, immediate=True)
+        assert "lorivo" in result["reply"]
+        assert not result["visual_learned"]

@@ -94,6 +94,10 @@ def parse(message):
         return Act("rank_again", index=RANK[rank[1]])
     if text in (
         "et après",
+        "et juste après",
+        "et juste avant",
+        "juste avant",
+        "juste après",
         "et ensuite",
         "le suivant",
         "la suivante",

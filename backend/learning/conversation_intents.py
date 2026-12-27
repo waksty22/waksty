@@ -199,6 +199,15 @@ def visual_target(message):
         return Act("depth", "derrière" if "derrière" in noun else "devant")
     if noun in {"ce que je te montre","celui-ci","celle-ci","celui-là","celle-là"}:
         return Act("point")
+    if noun == "ce que je viens de te montrer":
+        return Act("recent")
+    hue = r"(rouge|verte?|bleue?|jaune|cyan|magenta)"
+    pair = re.fullmatch(
+        rf"(?:le truc|l'objet|celui|celle|le|la) {hue} (?:à (gauche|droite)|à côté|près) (?:du|de la|de l'objet|du truc) {hue}",
+        noun,
+    )
+    if pair:
+        return Act("neighbour", pair[1], (pair[3], pair[2] or "near"))
     color=re.fullmatch(r"(?:le truc|l'objet|celui|celle) (rouge|verte?|bleue?|jaune|cyan|magenta)",noun)
     if color:
         return Act("select",color[1])

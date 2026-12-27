@@ -345,7 +345,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
         lesson = (turn.lesson.word, turn.lesson.meaning) if turn.lesson else None
         try:
             if turn.immediate and (turn.local_speech or turn.use_assistance or turn.teach_message
-                                   or turn.visual or lesson or not turn.request_id):
+                                   or lesson or not turn.request_id):
                 raise ValueError("Immediate learning is restricted to direct conversation")
             if (turn.preview_frame is not None or turn.motion_start is not None) and not turn.visual:
                 raise ValueError("A frame must be intentionally attached")
@@ -372,7 +372,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
                         raise ValueError("Invalid motion reference")
                 return brain.decide_live(
                     workspace, str(turn.request_id), turn.message, True, frame, True,
-                    written_visual=True, previous_frame=earlier,
+                    written_visual=True, previous_frame=earlier, immediate=turn.immediate,
                 )
             if turn.local_speech and (not turn.request_id or lesson or turn.use_assistance):
                 raise ValueError("Local speech requires an independent unassisted turn")

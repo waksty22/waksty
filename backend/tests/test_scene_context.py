@@ -92,3 +92,21 @@ def test_single_support_not_an_identity():
     assert rows[24][56] == "1" and rows[82][56] == "0"
     assert not supported_region(supported(second=True), 120, 120)
     assert not supported_region(supported(detached=True), 120, 120)
+
+
+def test_neighbour_is_unique_in_projection():
+    from learning.visual_perception import neighbouring_region
+    from learning.conversation_intents import visual_target
+
+    pair = regions(scene())
+    for text in (
+        "Le truc rouge à côté du bleu ?",
+        "Comment s'appelle le rouge à gauche du bleu ?",
+    ):
+        act = visual_target(text)
+        assert act.kind == "neighbour"
+        assert neighbouring_region(pair, act.subject, *act.values) == 0
+    assert neighbouring_region(pair, "bleu", "rouge", "droite") == 1
+    assert neighbouring_region(pair, "bleu", "rouge", "gauche") is None
+    assert neighbouring_region(pair + [pair[0]], "rouge", "bleu", "near") is None
+    assert neighbouring_region(pair + [pair[1]], "rouge", "bleu", "near") is None

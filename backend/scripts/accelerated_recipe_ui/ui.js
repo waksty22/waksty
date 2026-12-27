@@ -240,7 +240,7 @@ async function sendTurn(teaching, teachMessage = false) {
   const visual = !teaching && !teachMessage && !payload.use_assistance &&
     !cameraStop.disabled && wantsVisualTurn(payload.message, writtenVisualContext);
   if (visual) payload.visual = true;
-  else if (!teaching && !teachMessage && !payload.use_assistance && field("immediate").checked) payload.immediate = true;
+  if (!teaching && !teachMessage && !payload.use_assistance && field("immediate").checked && (!visual || /[.!?;]\s+\S/u.test(payload.message))) payload.immediate = true;
   const key = JSON.stringify(payload);
   if (pending?.key !== key) pending = {
     key, id:crypto.randomUUID(), frame:visual ? sampleWrittenPreview() : null
@@ -326,6 +326,8 @@ function visionLimit(queuedBytes = 0) {
 
 function wantsVisualTurn(message, aboutPreview) {
   const text = message.toLocaleLowerCase("fr").replaceAll("’", "'").trim();
+  if (/[.!?;]\s+\S/u.test(text) && text.split(/(?<=[.!?;])\s+/u).some(part => wantsVisualTurn(part, false))) return true;
+  if (/(?:^| )(?:ce que je viens de te montrer|(?:rouge|verte?|bleue?|jaune|cyan|magenta) (?:à (?:côté|gauche|droite)|près) (?:du|de la|de l'objet|du truc) (?:rouge|verte?|bleue?|jaune|cyan|magenta))[ .!?]*$/u.test(text)) return true;
   return /(?:^| )(?:le plus (?:grand|petit)|la plus (?:grande|petite)|(?:celui|celle|le truc|l'objet) (?:rouge|verte?|bleue?|jaune|cyan|magenta|(?:derrière|devant) l'autre|que je viens de déplacer|qui (?:vient de bouger|a bougé))|(?:celui|celle)-(?:ci|là))[ .!?]*$/u.test(text) ||
     /^(?:(?:celui|celle) (?:de|à) (?:gauche|droite)|(?:celui|celle|le truc|l'objet) (?:dans ma main|que je tiens(?: dans ma main)?))[ .!?]*$/u.test(text) ||
     /^(?:c'est quoi[,]? (?:ça|ca|ceci|cela|le truc|l'objet)|comment (?:ça |ca )?s'appelle|ça s'appelle comment)(?=[\s.,!?]|$)/u.test(text) ||

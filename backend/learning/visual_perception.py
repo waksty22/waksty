@@ -444,3 +444,38 @@ def _irregular_background(image):
     if not clean.any():
         return None
     return cv2.morphologyEx(clean,cv2.MORPH_CLOSE,kernel)
+
+
+def neighbouring_region(views, colour, anchor, direction):
+    """Select by projected gap only, with a unique landmark and a margin."""
+    import numpy as np
+    landmarks = matching_regions(views, anchor)
+    if len(landmarks) != 1:
+        return None
+
+    def box(index):
+        rows = views[index][0]
+        h, w = len(rows), len(rows[0])
+        y, x = np.where(np.frombuffer("".join(rows).encode(), np.uint8).reshape(h, w) == 49)
+        return x.min()/w, (x.max()+1)/w, y.min()/h, (y.max()+1)/h
+
+    j = landmarks[0]
+    left, right, top, bottom = box(j)
+    ranked = []
+    for i in matching_regions(views, colour):
+        if i == j:
+            continue
+        x, x2, y, y2 = box(i)
+        if direction == "gauche" and x2 > left or direction == "droite" and x < right:
+            continue
+        dx = max(0, left-x2, x-right)
+        dy = max(0, top-y2, y-bottom)
+        if dx == dy == 0:
+            return None
+        ranked.append((np.hypot(dx, dy), i))
+    ranked.sort()
+    if not ranked or ranked[0][0] > .25:
+        return None
+    if len(ranked) > 1 and ranked[1][0]-ranked[0][0] < .075:
+        return None
+    return ranked[0][1]

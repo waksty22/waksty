@@ -1,0 +1,64 @@
+"""One authoritative transaction across modalities, even after replay."""
+
+from .test_accelerated_december import ws, say, article, decide_live, client_at
+from uuid import uuid4
+import base64
+
+
+def test_prepared_visual_commit_once(ws):
+    message = "Je m'appelle Nolane. Ça s'appelle un tarsif. Comment je m'appelle ? C'est quoi ça ?"
+
+    def submit(**kwargs):
+        return decide_live(
+            ws, "one", message, True, article(), True, immediate=True, **kwargs
+        )
+
+    assert not submit(live_preview=True)["visual_learned"]
+    assert "Nolane" not in say(ws, "Comment je m'appelle ?")["reply"]
+    result = submit()
+    assert (
+        result["visual_learned"]
+        and "Nolane" in result["reply"]
+        and "tarsif" in result["reply"]
+    )
+    assert result == submit()
+    assert "tarsif" in say(ws, "Ce que je viens de te montrer ?")["reply"]
+    assert (
+        "tarsif"
+        in decide_live(ws, "again", "C'est quoi ça ?", True, article(), True)["reply"]
+    )
+
+
+def test_unresolved_or_conflicting_multimodal_turn(ws):
+    for text in (
+        "Ça s’appelle un tolbar. Xynuv.",
+        "Ça s’appelle un tolbar. Ça s’appelle un pivar.",
+        "Je m'appelle Ona. Ça s’appelle un tolbar. Je confirme.",
+    ):
+        response = decide_live(
+            ws, str(uuid4()), text, True, article(), True, immediate=True
+        )
+        assert not response["visual_learned"] and not response["personal_learning"], (
+            response
+        )
+    assert (
+        "tolbar"
+        not in decide_live(ws, "again", "C'est quoi ça ?", True, article(), True)[
+            "reply"
+        ]
+    )
+    assert "Ona" not in say(ws, "Comment je m'appelle ?")["reply"]
+
+
+def test_compound_written(ws):
+    with client_at(ws) as client:
+        body = dict(
+            request_id=str(uuid4()),
+            message="Je m’appelle Zavil. C’est quoi ça ? Quel est mon prénom ?",
+            visual=True,
+            immediate=True,
+            preview_frame=base64.b64encode(article()).decode(),
+        )
+        r = client.post("/recipe/chat", json=body).json()
+        assert "Zavil" in r["reply"] and r["vision"]["recognition"] == "unknown", r
+        assert r == client.post("/recipe/chat", json=body).json()

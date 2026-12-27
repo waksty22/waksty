@@ -458,6 +458,14 @@ def _event_dialogue(db, message, teach):
     return f"J’ai retenu ton observation. Quand {event}, {lesson[2]}.",True
 
 
+def _confirmed_label(message):
+    # Only called with a committed visual receipt. Never use an unrelated
+    # name in the surrounding conversation as the object's label.
+    labels = [spoken_object_label(part.surface) for part in dialogue_plan.plan(message)]
+    known = [label for label in labels if label]
+    return known[0] if len(known) == 1 else None
+
+
 def _recent_object(db, reference, visual_reference, *, read_only=False):
     """Stop at a topic change. Only naming receipts and their committed properties count."""
     previous = bool(re.fullmatch(PREVIOUS_OBJECT, reference, re.I))
@@ -479,7 +487,7 @@ def _recent_object(db, reference, visual_reference, *, read_only=False):
                 break
             pending.append(text)
             continue
-        label = spoken_object_label(re.sub(r"^ce que tu vois[\s,:]+", "", text, flags=re.I))
+        label = _confirmed_label(re.sub(r"^ce que tu vois[\s,:]+", "", text, flags=re.I))
         if not label:
             break
         if current:
@@ -557,7 +565,7 @@ def _past_presentation(db, text):
     labels=[]
     for row in rows:
         if json.loads(row["diagnostic"]).get("views_learned"):
-            label=spoken_object_label(row["content"])
+            label=_confirmed_label(row["content"])
             if label and label not in labels:
                 labels.append(label)
     if not labels:
@@ -613,11 +621,11 @@ def _recent_source(db, text):
     return None
 
 
-def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_reference=None):
+def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_reference=None, visual_actions=None):
     clauses=timed_stage("language", dialogue_plan.plan, message)
     if not clauses:
         return "Peux-tu séparer ces demandes en deux messages ?",False
-    if len(clauses)==1 or _name_claim(message) or visual_reference is not None or conversation_intents.lesson_and_question(message):
+    if not visual_actions and (len(clauses)==1 or _name_claim(message) or visual_reference is not None or conversation_intents.lesson_and_question(message)):
         return _one_reply(db,key,clauses[0].surface if len(clauses)==1 else message,
                           can_teach=can_teach,immediate=immediate,visual_reference=visual_reference)
     # A compound lesson is one transaction, including all references and dialogue state.
@@ -641,7 +649,7 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
             return "Les titres ne correspondent pas. Peux-tu préciser la liste ?",False
     if len(topics)>1:
         return "Donne une seule version de chaque liste dans un message séparé.",False
-    if not any(c.question for c in clauses) and not topics and not names and not meanings:
+    if not visual_actions and not any(c.question for c in clauses) and not topics and not names and not meanings:
         return _one_reply(db,key,message,can_teach=can_teach,immediate=immediate)
     answers=[]
     learned=False
@@ -655,7 +663,14 @@ def _grounded_reply(db, key, message, *, can_teach, immediate=False, visual_refe
             # A follow-up inside the same message must not silently jump
             # to the previous conversation turn. Only bind to the adjacent act.
             prior=clauses[index-1].surface if index else None
-            if prior and _identity_text(text) in {"et toi","et vous","et toi alors"}:
+            if visual_actions and index in visual_actions:
+                reply, visual, perspectives = visual_actions[index]
+                if visual:
+                    teach_visual_in_transaction(db, *visual)
+                    for mask, details in perspectives:
+                        teach_visual_in_transaction(db, visual[0], mask, details, keep_note=False)
+                result = reply, bool(visual)
+            elif prior and _identity_text(text) in {"et toi","et vous","et toi alors"}:
                 claim=_name_claim(conversation_intents.split_name_turn(prior) or prior)
                 if (claim and claim[0]=="user") or _identity_text(prior) in {"comment je m'appelle","quel est mon prénom","qui suis-je","quel est mon nom","et moi"}:
                     result=(_own_name(db),False)
@@ -1063,6 +1078,7 @@ def converse(
     written_visual=False,
     visual_reference=None,
     preview_digest=None,
+    visual_actions=None,
     live_preview=False,
     immediate=False,
 ):
@@ -1123,6 +1139,8 @@ def converse(
                 [channel, message, lesson, previous, live_reply, bool(assistant)] + (["shared_identity"] if live_identity else []) + (["immediate"] if immediate else []) + ([True, visual_lesson] if teach_message else []) + ([other_views] if other_views else [])
             ).encode()
         ).hexdigest()
+        if visual_actions:
+            digest = hashlib.sha256(json.dumps(["combined_v1", channel, message, preview_digest, immediate]).encode()).hexdigest()
         cached = _existing(db, key, digest)
         if cached:
             if vision is not None:
@@ -1131,6 +1149,19 @@ def converse(
                     cached["vision"] = json.loads(saved[0])
             db.rollback()
             return cached
+        if visual_actions:
+            reply, learned = _grounded_reply(db, key, message, can_teach=True, immediate=immediate, visual_actions=visual_actions)
+            if live_preview:
+                db.rollback()
+                return {"reply": reply, "personal_learning": False}
+            if not written_visual:
+                record_observation(db, OWNER, "audio", message, "gemini_live_transcription",
+                                   confidence=0.8, metadata={"session_turn":key})
+            if not learned:
+                vision["views_learned"] = 0
+            result = _store(db, key, digest, message, reply, channel, learned)
+            db.execute("INSERT INTO recipe_visual_receipts VALUES (?,?)", (key, json.dumps(vision)))
+            return dict(result, vision=vision)
         if live_reply is not None:
             if lesson or not live_reply.strip() or len(live_reply) > 4000:
                 raise ValueError("Incomplete turn")
@@ -1300,12 +1331,53 @@ def incomplete_utterance(text):
     return bool(re.search(r"(?:…|\.{2,}|[,;:]|\b(?:un|une|les|le|la|des|du|de|au|aux|avec|et|ou|que|à|pour|en|sur|dans|désigne|signifie|puis|mais|parce que|m['’]appelle|s['’]appelle|t['’]appelles)[.!]?)\s*$", text, re.I))
 
 
-def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None, live_preview=False, perception=None, immediate=False, perspectives=None, previous_frame=None):
+def decide_live(workspace, key, message, visual_question, frame, camera_active, teaching=False, *, written_visual=False, reformulation=None, live_preview=False, perception=None, immediate=False, perspectives=None, previous_frame=None, _prepare=False):
     """Decide from Chappie's own memory; the provider never supplies a reply or a label."""
     message = message.strip()
     if not written_visual and incomplete_utterance(message):
         return {"reply": "La fin de ta phrase me manque. Peux-tu la terminer ?",
                 "personal_learning": False, "visual_learned": False, "saved": False}
+    if camera_active and not _prepare:
+        clauses = dialogue_plan.plan(message)
+        if not clauses:
+            return {"reply": "Sépare les demandes et précise ce que tu veux me montrer.",
+                    "personal_learning": False, "visual_learned": False, "saved": False}
+        scoped = {}
+        if len(clauses) > 1:
+            for index, clause in enumerate(clauses):
+                target = conversation_intents.visual_target(clause.surface)
+                label = spoken_object_label(clause.surface)
+                if label or (target and target.kind != "recent"):
+                    scoped[index] = (target, label)
+        if scoped:
+            def decline(reason):
+                return {"reply": reason, "personal_learning": False, "visual_learned": False, "saved": False}
+            labels = [i for i, (_, name) in scoped.items() if name]
+            if len(labels) > 1:
+                return decline("Je ne peux pas attribuer plusieurs noms à la même image. Donne un seul nom.")
+            if not frame:
+                return decline("Je n’ai pas d’image récente. Montre-moi l’objet et répète les demandes.")
+            actions = {}
+            diagnostic = None
+            for index, (target, label) in scoped.items():
+                if labels and index > labels[0]:
+                    if not target or target.kind != "point":
+                        return decline("Sépare la leçon et cette comparaison pour éviter de confondre les objets.")
+                    actions[index] = (f"Tu viens de l’appeler « {scoped[labels[0]][1]} ».", None, ())
+                    continue
+                reply, visual, extra, info = decide_live(
+                    workspace, key, clauses[index].surface, True, frame, True,
+                    written_visual=written_visual, perception=perception, perspectives=perspectives,
+                    previous_frame=previous_frame, _prepare=True)
+                if label and not visual:
+                    return decline(reply + " Reprends aussi les autres demandes.")
+                actions[index] = (reply, visual, extra)
+                diagnostic = info
+            stored = converse(workspace, key, message, live_reply=reply, visual_actions=actions,
+                              vision=diagnostic, immediate=immediate, live_preview=live_preview,
+                              written_visual=written_visual,
+                              preview_digest=hashlib.sha256((previous_frame or b"") + frame).hexdigest())
+            return dict(stored, visual_learned=bool(stored.get("vision", {}).get("views_learned")))
     label_source = re.sub(r"^ce que tu vois[\s,:]+", "", message, flags=re.IGNORECASE)
     label = (spoken_object_label(message) or spoken_object_label(label_source)) if camera_active else None
     # Keep pure recognition questions on the visual pathway. A property
@@ -1438,9 +1510,16 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                 if candidate:
                     recognition = "matched"
                     reply = f"La seule forme visible ressemble à « {candidate} ». Je ne peux pas vérifier si tu la tiens."
-        elif target and target.kind=="select" and not side:
+        elif target and target.kind in {"select", "neighbour"} and not side:
             regions = views or ([(outline,surface)] if outline else [])
-            selected = matching_regions(regions,target.subject)
+            if target.kind == "neighbour":
+                from learning.visual_perception import neighbouring_region
+                choice = neighbouring_region(regions, target.subject, *target.values)
+                selected = [] if choice is None else [choice]
+                if choice is None:
+                    recognition = "ambiguous"
+            else:
+                selected = matching_regions(regions,target.subject)
             if len(selected)==1:
                 match = recall_visual(workspace,*regions[selected[0]])
                 candidate = match.get("candidate")
@@ -1448,7 +1527,7 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                 reply = (f"La forme de cette couleur ressemble à « {candidate} ». Je peux me tromper."
                          if candidate else "Je distingue la couleur, mais pas de nom fiable. Montre un autre angle.")
             else:
-                recognition = "ambiguous" if selected else "unknown"
+                recognition = "ambiguous" if selected or target.kind == "neighbour" else "unknown"
                 reply = "Je ne peux pas isoler cet objet avec cet indice. Montre-le seul sous un autre angle."
         elif views:
             candidates = [r["candidate"] for r in recall_views(workspace, views)]
@@ -1485,6 +1564,8 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                   "frame_size": list(frame[:2]) if frame is not None and len(frame) >= 2 else None,
                   "regions": len(views) or int(outline is not None),
                   "recognition": recognition, "views_learned": 1 + len(other_views) if visual_lesson else 0}
+    if _prepare:
+        return reply, visual_lesson, other_views, vision
     stored = converse(
         workspace, key, message, vision=vision, live_reply=reply, live_query=query,
         live_identity=bool(visual_claim or (target and target.kind == "recent")) or not (written_visual or teaching or label or relation or side or target),

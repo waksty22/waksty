@@ -167,3 +167,18 @@ def check_depth(ws, ambiguous):
         assert "nuvir" not in depth("ambiguous")
         return
     assert "nuvir" in depth("after") and "profondeur" in depth("again")
+
+
+def test_neighbour_in_visual_chat(ws):
+    with client_at(ws) as client:
+        for relation, expected in (("à côté", "couleur"), ("à droite", "isoler")):
+            response = client.post(
+                "/recipe/chat",
+                json=dict(
+                    request_id=str(uuid4()),
+                    message=f"Le truc rouge {relation} du bleu ?",
+                    visual=True,
+                    preview_frame=base64.b64encode(scene()).decode(),
+                ),
+            )
+            assert expected in response.json()["reply"], response.text

@@ -755,6 +755,12 @@ def _one_reply(db, key, message, *, can_teach, immediate=False, visual_reference
     if past:
         return past
     inference=timed_stage("inference", dialogue_plan.infer, db, OWNER, message)
+    if inference and inference["kind"]=="navigation":
+        if inference["status"]=="boundary":
+            return "Dans cet ordre, une des étapes dépasse la limite de la liste.",False
+        if inference["status"]!="inferred":
+            return "De quelle liste et de quel élément veux-tu partir ?",False
+        return accelerated_sequences.respond(db, OWNER, key, message, False, _recent_identity_turns, navigation=inference)
     if inference and inference["kind"]=="order":
         if inference["status"]!="inferred":
             return "Dans quelle liste veux-tu comparer ces deux éléments ?",False

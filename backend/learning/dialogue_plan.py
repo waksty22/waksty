@@ -275,6 +275,10 @@ def infer(db, owner, text):
             else "unknown",
             "path": list(path) if not ambiguous and len(path) > 1 else [],
         }
+    from .sequence_questions import navigate
+    navigation = navigate(db, owner, query)
+    if navigation:
+        return navigation
     pair = re.fullmatch(
         r"(?:est-ce que )?(.+?) (?:est|vient|passe) (avant|après) (.+)", query
     )

@@ -11,7 +11,7 @@ def _position(seq, index):
     return f"Dans « {seq.title} », position {index + 1} — « {seq.members[index]} »."
 
 
-def respond(db, owner, key, message, teach, recent, *, explicit_sequence=None):
+def respond(db, owner, key, message, teach, recent, *, explicit_sequence=None, navigation=None):
     # No parsing of assistant replies. The cursor and turn commit together,
     # including when the final transcript differs from a speculative preview.
     def remember(kind, title, offset=None, member=None):
@@ -42,6 +42,10 @@ def respond(db, owner, key, message, teach, recent, *, explicit_sequence=None):
         if 0 <= index < len(seq.members):
             remember("position", seq.title, index, seq.members[index])
         return _position(seq, index)
+
+    if navigation:
+        seq = memory.recall(db, owner, navigation["title"])
+        return position(seq, navigation["positions"][-1]), False
 
     # Resolve a third party by an explicitly taught name only. An occurrence
     # in a list is never proof of identity, gender, consent or a social role.
@@ -118,6 +122,11 @@ def respond(db, owner, key, message, teach, recent, *, explicit_sequence=None):
     combined = lesson_and_question(message)
     act, query = combined or (parse(message), None)
     plain = memory.clean(message).rstrip(" .!?")
+    from learning.sequence_questions import relative_step
+    from learning.conversation_intents import Act
+    step = relative_step(plain)
+    if step:
+        act = Act("step",index=step)
     operation = dialogue_plan.focus_intent(plain)
     pronoun = (
         act

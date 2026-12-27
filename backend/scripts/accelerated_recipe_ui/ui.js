@@ -250,11 +250,12 @@ async function sendTurn(teaching, teachMessage = false) {
   field("submit").disabled = field("teach").disabled = field("teach-message").disabled = true;
   result.textContent = "Chappie réfléchit…";
   try {
-    if (visual && pending.frame && /(?:que je viens de déplacer|qui (?:vient de bouger|a bougé))[ .!?]*$/iu.test(payload.message)) {
+    const holding = /^(?:(?:tu reconnais|c'est quoi|comment (?:ça )?s'appelle) )?(?:l'objet|celui|celle|le truc) (?:dans ma main|que je tiens(?: dans ma main)?)[ .!?]*$/iu.test(payload.message.replaceAll("’", "'"));
+    if (visual && pending.frame && (holding || /^(?:(?:tu reconnais|tu vois|c'est quoi|comment (?:ça )?s'appelle|montre-moi|regarde) )?(?:celui|celle|l'objet|le truc) (?:que je viens de déplacer|qui (?:vient de bouger|a bougé))[ .!?]*$/iu.test(payload.message.replaceAll("’", "'")))) {
       if (!pending.start) {
         const pair = pending;
         const source = stream;
-        result.textContent = "Déplace un seul objet maintenant, caméra fixe. Deuxième image dans 2 secondes.";
+        result.textContent = holding ? "Caméra fixe. Déplace la main et l’objet ensemble vers le côté, d’un tiers de l’écran en 2 secondes." : "Déplace un seul objet maintenant, caméra fixe. Deuxième image dans 2 secondes.";
         await new Promise(resolve=>setTimeout(resolve,2000));
         if (document.hidden || !stream || stream !== source || pending !== pair || field("message").value!==original) {
           if (pair === pending) pending = null;

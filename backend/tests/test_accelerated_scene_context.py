@@ -182,3 +182,33 @@ def test_neighbour_in_visual_chat(ws):
                 ),
             )
             assert expected in response.json()["reply"], response.text
+
+
+def test_supervised_hand_movement_does_not_name_a_bystander(ws):
+    import numpy as np
+    from .test_scene_context import carried
+    from learning.visual_perception import perceive
+
+    image = np.full((120, 144, 4), 255, np.uint8)
+    image[16:80, 28:67] = (195, 27, 13, 255)
+    image[20:34, 42:51] = (215, 220, 17, 255)
+    mask, surface = perceive(image.tobytes(), 144, 120)
+    teach_visual(ws, "trevok", mask, confirmed=True, surface=surface)
+
+    def frame(offset):
+        return base64.b64encode(bytes((144, 120)) + carried(offset)).decode()
+
+    with client_at(ws) as client:
+        for index in (46, 0):
+            body = dict(
+                request_id=str(uuid4()),
+                message="L’objet dans ma main ?",
+                visual=True,
+                motion_start=frame(0),
+                preview_frame=frame(index),
+            )
+            result = client.post("/recipe/chat", json=body).json()
+            assert ("trevok" in result["reply"]) == bool(index), result
+            assert not result["visual_learned"]
+            if index:
+                assert "pas vérifier" in result["reply"]

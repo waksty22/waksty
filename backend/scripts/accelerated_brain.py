@@ -1524,7 +1524,20 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
         elif target and target.kind == "hand":
             recognition = "ambiguous" if views else "unknown"
             reply = "Je ne peux pas isoler ce que tient ta main. Montre-moi l’objet seul."
-            if not outline and not views and frame:
+            moved = None
+            if previous_frame and frame and previous_frame[:2] == frame[:2]:
+                from learning.visual_perception import moving_support
+                moved = moving_support(previous_frame[2:], frame[2:], *frame[:2])
+                if moved:
+                    outline, surface = moved
+                    views = []
+                    frame_status, frame_reason = "usable", None
+                    reply = "Une forme se déplace avec le support, sans nom fiable. Montre un autre angle."
+                else:
+                    outline = surface = None
+                    recognition = "ambiguous"
+                    reply = "Je ne peux pas isoler le mouvement. Garde la caméra fixe, main en bas, et déplace l’objet sur le côté."
+            elif not outline and not views and frame:
                 from learning.visual_perception import supported_region
                 supported = supported_region(frame[2:],frame[0],frame[1])
                 if supported:
@@ -1535,7 +1548,8 @@ def decide_live(workspace, key, message, visual_question, frame, camera_active, 
                 candidate = recall_visual(workspace, outline, surface).get("candidate")
                 if candidate:
                     recognition = "matched"
-                    reply = f"La seule forme visible ressemble à « {candidate} ». Je ne peux pas vérifier si tu la tiens."
+                    cue = "La forme qui bouge avec le support" if moved else "La seule forme visible"
+                    reply = f"{cue} ressemble à « {candidate} ». Je ne peux pas vérifier si tu la tiens."
         elif target and target.kind in {"select", "neighbour"} and not side:
             regions = views or ([(outline,surface)] if outline else [])
             if target.kind == "neighbour":

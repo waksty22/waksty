@@ -191,3 +191,49 @@ def test_gap_is_never_an_automatic_merge(ws):
                 answer["vision"]["recognition"] == "ambiguous"
                 and "brisane" in answer["reply"]
             )
+
+
+def test_reserved_orientations_with_combined_changes(ws):
+    """Second, fixed sample. Record refusals rather than changing thresholds."""
+    from time import perf_counter
+
+    rng = np.random.default_rng(411)
+    samples = [
+        (
+            yaw,
+            rng.integers(-12, 13),
+            rng.integers(-18, 19),
+            rng.uniform(0.73, 1.12),
+            rng.uniform(0.73, 0.99),
+        )
+        for yaw in range(-46, 49, 4)
+    ]
+    teach_visual_views(ws, "zomira", [tool(a) for a in TRAIN], 192, 192, confirmed=True)
+    for mode in ("original", "badge", "body", "empty"):
+        times = []
+        matched = 0
+        for i, p in enumerate(samples):
+            assert p[0] not in TRAIN
+            data = tool(*p, seed=217 + i, occlusion=i % 4, variant=mode)
+            t = perf_counter()
+            try:
+                view = perceive(data, 192, 192)
+                result = recall_visual(ws, *view)
+                assert result["candidate"] in (None, "zomira")
+                matched += int(result["candidate"] is not None)
+            except UnusableSilhouette:
+                pass
+            times.append((perf_counter() - t) * 1000)
+        print(
+            mode,
+            "proposed",
+            matched,
+            "refused",
+            len(samples) - matched,
+            "ms p50/p95",
+            np.percentile(times, [50, 95]),
+        )
+        if mode == "original":
+            assert matched >= 14
+        else:
+            assert matched == 0

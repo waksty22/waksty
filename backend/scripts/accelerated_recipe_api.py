@@ -368,7 +368,7 @@ def create_recipe_app(env: dict[str, str], assistant: Callable, *, live_turn=Non
                 if earlier is not None:
                     from learning.conversation_intents import visual_target
                     target=visual_target(turn.message)
-                    if not target or target.kind!="motion" or not frame or earlier[:2]!=frame[:2]:
+                    if not target or target.kind not in {"hand","motion"} or not frame or earlier[:2]!=frame[:2]:
                         raise ValueError("Invalid motion reference")
                 return brain.decide_live(
                     workspace, str(turn.request_id), turn.message, True, frame, True,

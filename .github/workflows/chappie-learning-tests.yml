@@ -28,7 +28,7 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install --upgrade pytest libsql cryptography fastapi uvicorn python-dotenv pydantic httpx "websockets>=12,<16" google-genai edge-tts
+          python -m pip install --upgrade pytest libsql cryptography fastapi uvicorn python-dotenv pydantic httpx "websockets>=12,<16" google-genai edge-tts "numpy>=1.26" "opencv-python-headless>=4.10,<5"
 
       - name: Check Python syntax
         run: python -m compileall -q backend
@@ -60,4 +60,4 @@ jobs:
         run: node --test backend/tests-js/*.test.mjs
 
       - name: Test complete backend test suite
-        run: python -m pytest backend/tests -q
+        run: python -m pytest backend/tests -q -rs

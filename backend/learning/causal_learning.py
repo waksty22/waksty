@@ -125,7 +125,7 @@ def init_causal_learning_tables(db: sqlite3.Connection) -> None:
 def record_observation(
     db: sqlite3.Connection, user_id: str, event: str, outcome: str,
     context: str = "", source_type: str = "observed",
-    evidence: str = "", confidence: float = 0.7,
+    evidence: str = "", confidence: float = 0.7, *, commit: bool = True,
 ) -> dict[str, Any]:
     user_id = _user_id(user_id)
     if not isinstance(source_type, str) or source_type not in {"observed", "taught"}:
@@ -143,7 +143,8 @@ def record_observation(
            (user_id,event,context,outcome,source_type,evidence,confidence,created_at)
            VALUES (?,?,?,?,?,?,?,?)""", values
     )
-    db.commit()
+    if commit:
+        db.commit()
     return {"id": cur.lastrowid, "event": values[1], "context": values[2],
             "outcome": values[3], "source_type": source_type,
             "evidence": values[5], "confidence": values[6], "created_at": now}

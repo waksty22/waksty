@@ -246,6 +246,10 @@ def _segment(rgba: bytes, width: int, height: int) -> list[str]:
     if original_reason != "multiple_shapes":
         gradient = _gradient_background(image,width,height)
         if gradient is not None:
+            # A reliable background with no residual foreground is negative
+            # evidence, not a reason to force GrabCut to find an object.
+            if not gradient.any():
+                raise UnusableSilhouette(original_reason)
             try:
                 return _dominant_mask(gradient,width,height,original_reason)
             except UnusableSilhouette as exc:

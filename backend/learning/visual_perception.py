@@ -138,6 +138,8 @@ def separated_views(rgba, width, height):
         if gradient is None:
             gradient = _tile_model(image[:,:,:3])
         if gradient is None:
+            gradient = _irregular_background(image[:,:,:3])
+        if gradient is None:
             return []
         binary = gradient.astype(np.uint8)
     count, labels, stats, centers = cv2.connectedComponentsWithStats(binary)
@@ -249,6 +251,8 @@ def _segment(rgba: bytes, width: int, height: int) -> list[str]:
         palette = _border_palette(image)
         if palette is None:
             palette = _tile_model(image)
+        if palette is None:
+            palette = _irregular_background(image)
         if palette is not None:
             return _dominant_mask(palette,width,height,original_reason)
     margin = max(2, min(width, height) // 24)
@@ -397,3 +401,117 @@ def supported_region(rgba, width, height):
         return rows,describe_surface(rows,pixels)
     except UnusableSilhouette:
         return None
+
+
+def _irregular_background(image):
+    """Match independently supported border colours across mild shadow changes.
+
+    A lookup table bounds cost irrespective of the number of pixels. Reject
+    uncertain margins instead of forcing an inner crop or a centred object.
+    """
+    import numpy as np
+    import cv2
+    h,w=image.shape[:2]
+    if min(h,w)<64:
+        return None
+    samples=cv2.medianBlur(image,3)
+    # Opposite margins vote in quantized RGB space. Illumination changes
+    # approximately preserve hue, so allow small gains on each swatch.
+    shifts=np.array([256,16,1],np.int32)
+    tables=[]
+    for edge in (samples[:3],samples[-3:],samples[:,:3],samples[:,-3:]):
+        table=np.zeros((16,16,16),np.uint8)
+        colors=edge.reshape(-1,3)
+        for gain in (.82,1.,1.16):
+            indices=(colors*gain/16).astype(np.int32).clip(0,15)
+            table[tuple(indices.T)]=1
+        # Expand by one bin along each axis, without wrapping at the edges.
+        for axis in range(3):
+            view=np.moveaxis(table,axis,0)
+            orig=view.copy()
+            view[1:] |= orig[:-1]
+            view[:-1] |= orig[1:]
+        tables.append(table)
+    support=(tables[0]&tables[1]) | (tables[2]&tables[3])
+    if support.sum()>1400:
+        return None
+    mask=1-support.ravel()[(samples//16)@shifts]
+    edge=np.concatenate((mask[0],mask[-1],mask[:,0],mask[:,-1]))
+    if edge.mean()>.01 or mask.mean()>.65:
+        return None
+    kernel=np.ones((3,3),np.uint8)
+    clean=cv2.morphologyEx(mask,cv2.MORPH_OPEN,kernel)
+    if not clean.any():
+        return None
+    return cv2.morphologyEx(clean,cv2.MORPH_CLOSE,kernel)
+
+
+def neighbouring_region(views, colour, anchor, direction):
+    """Select by projected gap only, with a unique landmark and a margin."""
+    import numpy as np
+    landmarks = matching_regions(views, anchor)
+    if len(landmarks) != 1:
+        return None
+
+    def box(index):
+        rows = views[index][0]
+        h, w = len(rows), len(rows[0])
+        y, x = np.where(np.frombuffer("".join(rows).encode(), np.uint8).reshape(h, w) == 49)
+        return x.min()/w, (x.max()+1)/w, y.min()/h, (y.max()+1)/h
+
+    j = landmarks[0]
+    left, right, top, bottom = box(j)
+    ranked = []
+    for i in matching_regions(views, colour):
+        if i == j:
+            continue
+        x, x2, y, y2 = box(i)
+        if direction == "gauche" and x2 > left or direction == "droite" and x < right:
+            continue
+        dx = max(0, left-x2, x-right)
+        dy = max(0, top-y2, y-bottom)
+        if dx == dy == 0:
+            return None
+        ranked.append((np.hypot(dx, dy), i))
+    ranked.sort()
+    if not ranked or ranked[0][0] > .25:
+        return None
+    if len(ranked) > 1 and ranked[1][0]-ranked[0][0] < .075:
+        return None
+    return ranked[0][1]
+
+
+def fragment_proposal(views, rgba, width, height):
+    """Read-only alternative for a narrow occlusion. Preserve both regions.
+
+    A pair of similar-sized objects or distinct hues must stay separate.
+    Closing measures how narrow the break is, but we describe only visible pixels.
+    """
+    if len(views) != 2:
+        return None
+    import cv2
+    import numpy as np
+    (first, a), (second, b) = views
+    if (not a or not b or max(a[4:10]) < 160
+            or sum(abs(i-j) for i,j in zip(a[4:11], b[4:11])) > 55
+            or max(abs(i-j) for i,j in zip(a[:3], b[:3])) > 30):
+        return None
+    h, w = len(first), len(first[0])
+    def mask(rows):
+        return np.frombuffer("".join(rows).encode(), np.uint8).reshape(h,w)-48
+    left, right = mask(first), mask(second)
+    small, large = sorted((left.sum(), right.sum()))
+    if small > .7 * large or small < .15 * large:
+        return None
+    visible = left | right
+    radius = max(1, round(.02*min(w,h)))
+    joined = cv2.morphologyEx(visible, cv2.MORPH_CLOSE, np.ones((2*radius+1,)*2, np.uint8),
+                              borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    added = np.count_nonzero(joined > visible)
+    if not 6 <= added <= .06*visible.sum() or cv2.connectedComponents(joined)[0] != 2:
+        return None
+    rows = [bytes(row).decode("ascii") for row in visible + 48]
+    pixels = np.frombuffer(rgba, np.uint8).reshape(height, width, 4)
+    if (width,height) != (w,h):
+        pixels = cv2.resize(pixels, (w,h), interpolation=cv2.INTER_AREA)
+    return rows, describe_surface(rows, pixels.tobytes())

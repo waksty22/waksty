@@ -71,3 +71,101 @@ def test_normal_api_no_inference_from_unconsolidated_order(tmp_path, monkeypatch
     assert server.api_teach_sequence(lesson, auth="creator")["result"] == "usable"
     result = server.api_infer(q, auth="creator")
     assert result["status"] == "inferred" and result["agrees"] is False
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_dynamic_premises_and_owner(tmp_path, fast):
+    from learning import grounded_conditions as conditions
+
+    file = tmp_path / "local.db"
+    with sqlite3.connect(file) as db:
+        memory.init(db)
+        causes.init_causal_learning_tables(db)
+        first = (
+            "Quand la pompe tourne, si evor appartient aux rubans, le cadran pivote."
+        )
+        later = "Quand le cadran pivote si evor vient avant noze, la boîte tremble."
+        for line in (first, later):
+            assert not conditions.lesson(db, "me", line, approved=False)
+            assert conditions.lesson(db, "me", line, approved=True)[1]
+            assert not conditions.lesson(db, "me", line, approved=True)[1]
+        assert not conditions.lesson(
+            db, "me", first.replace("pivote", "tombe"), approved=True
+        )[1]
+        q = "Que se passe-t-il ensuite quand la pompe tourne ?"
+        assert plan.infer(db, "me", q)["status"] == "unknown"
+
+        def learn(key):
+            return memory.learn(
+                db,
+                "me",
+                "rubans",
+                ("evor", "noze"),
+                key,
+                approved=True,
+                accelerated=fast,
+            )
+
+        learn("first")
+        if not fast:
+            assert plan.infer(db, "me", q)["status"] == "unknown"
+            learn("second")
+    db.close()
+    with sqlite3.connect(file) as db:
+        answer = plan.infer(db, "me", q)
+        assert answer["path"] == [
+            "la pompe tourne",
+            "le cadran pivote",
+            "la boîte tremble",
+        ]
+        assert (
+            len(answer["premises"]) == 2
+            and plan.infer(db, "else", q)["status"] == "unknown"
+        )
+        causes.record_observation(
+            db,
+            "me",
+            "la pompe tourne",
+            "le levier glisse",
+            source_type="taught",
+            evidence="règle contradictoire",
+        )
+        assert plan.infer(db, "me", q)["status"] == "ambiguous"
+        assert db.execute("SELECT COUNT(*) FROM causal_observations").fetchone()[0] == 3
+
+
+@pytest.mark.parametrize(
+    "spoken,canonical",
+    [
+        (
+            "Euh, bah alors est-ce que tu saurais me dire, comment est-ce que tu t'appelles, stp ?",
+            "comment tu t'appelles?",
+        ),
+        ("Dis donc, tu veux bien me rappeler mon prenom ?", "quel est mon prénom?"),
+        (
+            "Quel est son nom, pardon, quel est donc ton surnom ?",
+            "quel est ton surnom?",
+        ),
+        ("Saurais-tu me redire les flumettes ?", "rappelle-moi les flumettes?"),
+        (
+            "Je voudrais savoir quelle est la signification de tralos.",
+            "que signifie tralos?",
+        ),
+    ],
+)
+def test_spontaneous_questions(spoken, canonical):
+    plan_ = plan.plan(spoken)
+    assert len(plan_) == 1 and plan_[0].surface == canonical
+
+
+@pytest.mark.parametrize(
+    "spoken",
+    [
+        "Euh, tu t’appelles Ruban.",
+        "Je voudrais savoir si tu t’appelles Romil ?",
+        "Maro désigne une lanterne, enfin un outil.",
+        "Tu sais, pardon, elle s'appelle Elda ?",
+    ],
+)
+def test_no_fact_repair(spoken):
+    assert plan.question_form(spoken) == spoken

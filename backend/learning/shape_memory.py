@@ -260,7 +260,8 @@ def _radial_contrast(mask, rgba):
         mark = np.abs(chroma - chroma.mean(axis=0)).max(axis=1) > .27
         if .06 <= mark.mean() <= .30:
             spread = min(254, round(100*((x[mark].var()+y[mark].var())/radius2.mean())**.5))
-    return result + [_stroke_density(mask, rgba, x, y, mean.mean()), spread]
+    from .visual_alignment import marker_grid
+    return result + [_stroke_density(mask, rgba, x, y, mean.mean()), spread] + marker_grid(x,y,samples)
 
 
 def _stroke_density(mask, rgba, x, y, intensity):
@@ -329,7 +330,8 @@ def _texture_histogram(mask, rgba):
 
 
 def _surface_valid(value):
-    return (isinstance(value, list) and len(value) in (4,11,16,25,26,27)
+    from .visual_alignment import SIZE
+    return (isinstance(value, list) and len(value) in (4,11,16,25,26,27,SIZE)
             and all(type(n) is int and 0 <= n <= 255 for n in value)
             and (len(value) == 4 or abs(sum(value[4:11])-255) <= 3)
             and (len(value) < 16 or sum(value[11:16]) == 0
@@ -414,7 +416,7 @@ def _compatible_surface(current, original):
         changes = [abs(a-b) for a,b in zip(current[16:25], original[16:25])]
         if sum(changes) > 205 or max(changes) > 48:
             return False
-    if len(current) == len(original) == 27:
+    if min(len(current),len(original)) >= 27:
         low, high = sorted((current[26], original[26]))
         if high != 255 and low < 55 and high > max(80, 2 * low):
             return False
@@ -464,12 +466,14 @@ def recognize_shape(db, user_id, mask, *, surface=None):
                 continue
             word = row["word"]
             original = source.get("surface_v4", source.get("surface_v3", source.get("surface_v2", source.get("surface_v1"))))
+            original = source.get("surface_v5",original)
             if not _compatible_surface(surface, original):
                 continue
             supported = (surface is not None and original is not None
                          and len(surface) >= 11 and len(original) >= 11
                          and max(surface[4:10]) > 100
                          and max(abs(a-b) for a,b in zip(surface[:11], original[:11])) <= 20)
+            from .visual_alignment import aligned
             detailed = _detailed_agreement(surface, original)
             if (not isinstance(word, str) or not word.strip() or len(word) > 80
                     or not isinstance(row["visual_evidence"], str) or not row["visual_evidence"].strip()
@@ -478,7 +482,8 @@ def recognize_shape(db, user_id, mask, *, surface=None):
                     or meta.get("object_id") != "object:" + word
                     or meta.get("supervisor_approved") is not True
                     or not isinstance(meta.get("evidence"), str) or not meta["evidence"].strip()
-                    or not _similar(descriptor, meta, supported=supported or detailed, aligned=detailed or (supported and _matching_bands(surface, original)))):
+                    or not (_similar(descriptor, meta, supported=supported or detailed, aligned=detailed or (supported and _matching_bands(surface, original)))
+                            or aligned(surface, original, descriptor, meta))):
                 continue
             if result["candidate"] and word != result["candidate"]:
                 return dict(result, conflict=True, candidate=None, observation_id=None)
@@ -518,7 +523,8 @@ def teach_view(db, owner, word, mask, surface, evidence, *, approved=False, acce
                       **({"surface_v1": surface[:11]} if surface is not None else {}),
                       **({"surface_v2": surface[:16]} if surface is not None and len(surface) >= 16 else {}),
                       **({"surface_v3": surface[:26]} if surface is not None and len(surface) >= 25 else {}),
-                      **({"surface_v4": surface} if surface is not None and len(surface) == 27 else {})},
+                      **({"surface_v4": surface[:27]} if surface is not None and len(surface) >= 27 else {}),
+                      **({"surface_v5": surface} if surface is not None and len(surface) > 27 else {})},
         )
         associate_word_with_observation(db, owner, word, observation["observation_id"], evidence)
         if accelerated and not db.execute("SELECT 1 FROM world_entities WHERE id=? AND user_id=?",

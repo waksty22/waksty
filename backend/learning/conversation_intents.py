@@ -92,6 +92,9 @@ def parse(message):
     rank = re.fullmatch(r"et (?:le|la) (\w+)", text)
     if rank and rank[1] in RANK:
         return Act("rank_again", index=RANK[rank[1]])
+    numeric = re.fullmatch(r"quel(?:le)? (.+?) (?:est|se trouve) (?:en|à la) position ([1-9]|[12]\d|3[0-2])", text)
+    if numeric:
+        return Act("rank", numeric[1], index=int(numeric[2]))
     if text in (
         "et après",
         "et juste après",

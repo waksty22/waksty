@@ -50,7 +50,11 @@ def marker_grid(x, y, samples):
     for i in range(2):
         for j in range(2):
             weights = (1 - abs(delta[:, 0] - i)) * (1 - abs(delta[:, 1] - j))
-            indices = (base[:, 0] + i) * CELLS + base[:, 1] + j
+            # Clamp each axis independently: extreme projections must not
+            # wrap into the next row or extend bincount beyond the grid.
+            row = np.minimum(base[:, 0] + i, CELLS - 1)
+            col = np.minimum(base[:, 1] + j, CELLS - 1)
+            indices = row * CELLS + col
             sums[0] += np.bincount(indices, weights, minlength=CELLS**2)
             sums[1] += np.bincount(indices[mark], weights[mark], minlength=CELLS**2)
     return (

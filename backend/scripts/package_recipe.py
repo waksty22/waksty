@@ -31,6 +31,7 @@ ASSETS = (
     "backend/tests/test_scene_context.py",
     "backend/tests/test_dialogue_plan.py",
     "backend/tests/test_sequence_questions.py",
+    "backend/tests/test_volunteer_features.py",
     "backend/requirements-accelerated-hosted.txt",
 )
 

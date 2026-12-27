@@ -173,3 +173,9 @@ def test_inverted_identity_questions_preserve_declarations():
     assert question_form("Comment t'appelles-tu ?") == "comment tu t'appelles?"
     assert question_form("Je m'appelle Novika.") == "Je m'appelle Novika."
     assert question_form("Comment t'appelles-tu") == "Comment t'appelles-tu"
+
+
+def test_inverted_identity_questions_use_learned_memory(ws):
+    assert say(ws, "Je m'appelle Novika.")["personal_learning"]
+    assert "Novika" in say(ws, "Comment m'appelle-je ?")["reply"]
+    assert "Chappie" in say(ws, "Comment t'appelles-tu ?")["reply"]

@@ -190,3 +190,11 @@ def test_immediate_contextual_predecessor_across_modalities(ws):
     assert "polen" in decide_live(ws, "prev-nivole", "Et juste avant ?", False, None, False)["reply"]
     assert "zira" in say(ws, "Et juste avant ?")["reply"]
     assert "polen" in say(ws, "Et juste après ?")["reply"]
+
+
+def test_explicit_immediate_neighbor_grammar():
+    from learning.conversation_intents import parse
+    before = parse("Quel nivole vient juste avant tavik ?")
+    after = parse("Quel nivole vient juste après zira ?")
+    assert (before.kind, before.subject, before.values, before.index) == ("neighbor", "nivole", ("tavik",), -1)
+    assert (after.kind, after.subject, after.values, after.index) == ("neighbor", "nivole", ("zira",), 1)

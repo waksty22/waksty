@@ -442,3 +442,25 @@ def test_spoken_duplicate_perspectives_report_only_one_view(ws):
     assert "une vue distincte" in result["reply"]
     assert "norivo" in decide_live(ws, "recall-norivo", "C'est quoi ça ?", True,
                                   frame, True, immediate=True)["reply"]
+
+
+def test_spoken_distinct_perspectives_survive_archive_restore(ws, tmp_path):
+    frames = [article(angle=angle) for angle in (0, 90)]
+    extra = perceive(frames[1][2:], *frames[1][:2])
+    result = decide_live(ws, "distinct-perspectives", "Ceci est un talivo.", True,
+                         frames[0], True, immediate=True, perspectives=lambda: [extra])
+    assert result["visual_learned"]
+    assert result["vision"]["views_learned"] == 2
+    assert "2 vues distinctes" in result["reply"]
+    with client_at(ws) as client:
+        blob = client.post(EXPORT, headers={"x-recipe-export": "encrypted"},
+                           content="secret de test synthétique")
+        assert blob.status_code == 200
+    path = tmp_path / "multiview.ceui"
+    path.write_bytes(blob.content)
+    target = tmp_path / "restored-views"
+    restore_fresh(path, "secret de test synthétique", target)
+    for i, frame in enumerate(frames):
+        reply = decide_live(target, f"recall-view-{i}", "C'est quoi ça ?", True,
+                            frame, True, immediate=True)
+        assert "talivo" in reply["reply"]

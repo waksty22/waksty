@@ -385,6 +385,7 @@ async function openVoice(reconnected) {
         clearReview();
         active.began = now;
         active.pendingTurn = active.receipt;
+        // Keep the explicit multi-view consent; capture more frequently during short lessons.
         active.collect = field("spoken-views").checked && !!stream;
         field("spoken-views").checked = false;
         active.scenes = [];
@@ -401,7 +402,7 @@ async function openVoice(reconnected) {
           if (active.scenes.length === 3) active.scenes.splice(1,1);
           active.scenes.push({view, at:now});
         }
-        active.nextScene = now + (active.collect ? 550 : 280);
+        active.nextScene = now + (active.collect ? 350 : 280);
       }
       if (!silence || size < 3200) {
         const chunk = frame.slice(0,192000-size);

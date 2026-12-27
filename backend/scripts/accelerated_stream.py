@@ -238,8 +238,11 @@ async def brain_directed_answer(ws, session, metrics, decide, recovery=None):
                     receipt = await decide(heard.strip(), False)
                     receipt = {**receipt, "local_recovery": True}
             same_reply = bool(approved and receipt and approved["reply"] == receipt["reply"])
+            # A complete output transcript can accompany a zero-filled PCM
+            # buffer. Such a turn still needs the written/local fallback.
+            silent = bool(audio) and not audio.strip(b"\0")
             spoken = bool(
-                same_reply and audio and not early_audio and not output_pending and
+                same_reply and audio and not silent and not early_audio and not output_pending and
                 _speech_tokens(said) == _speech_tokens(receipt["reply"])
             )
             if not spoken:
@@ -252,6 +255,7 @@ async def brain_directed_answer(ws, session, metrics, decide, recovery=None):
                     "provider_no_audio" if not audio else
                     "provider_partial_output" if output_pending else
                     "provider_no_output_transcript" if not said.strip() else
+                    "provider_silent_audio" if silent else
                     "provider_words_differ"
                 )
                 if receipt:
@@ -270,6 +274,13 @@ async def brain_directed_answer(ws, session, metrics, decide, recovery=None):
                 for pos in range(0, len(audio), 4800):
                     await ws.send_bytes(bytes(audio[pos:pos + 4800]))
             return receipt, spoken
+    if recovery is not None:
+        # An orderly provider EOF is not a turn seal. Discard its audio and
+        # provisional decision. Only the originating client may edit the draft.
+        recovery["reason"] = "provider_ended"
+        if 0 < len(heard.strip()) <= 1000:
+            recovery["draft"] = heard.strip()
+        return None, False
     raise ValueError("Incomplete turn")
 
 
@@ -506,17 +517,22 @@ async def bridge(ws, workspace, connect, remaining, spend, *, continuous_eyes=Fa
                 if receipt and "uncommitted" in receipt:
                     recovery = receipt["uncommitted"]
                     receipt = None
+                if recovery.get("reason") == "provider_ended":
+                    session = previous = None
+                saved = receipt is not None and receipt.get("saved", True)
                 metrics["completion_ms"] = round((perf_counter()-at_end)*1000,1)
                 vision = receipt.get("vision") if receipt else None
                 if vision is not None:
                     vision["frame_age_ms"] = round((at_end-captured_at)*1000) if latest else None
                 reason = receipt.get("audio_reason") if receipt else recovery.get("reason", "no_brain_reply")
+                if receipt and not saved:
+                    reason = "brain_declined"
                 _LOG.info("Recipe turn=%s audio=%s vision=%s learned=%s", turn_id,
                           reason or "verified", vision, bool(receipt and receipt["personal_learning"]))
                 await ws.send_json({
                     "vision": vision, "audio_reason": reason, "review_draft": recovery.get("draft"),
-                    "local_reply": receipt["reply"] if receipt and not spoken else None,
-                    "type": "complete", "turn_id": turn_id, "saved": receipt is not None, "spoken": spoken,
+                    "local_reply": receipt["reply"] if receipt and (not spoken or not saved) else None,
+                    "type": "complete", "turn_id": turn_id, "saved": saved, "spoken": spoken,
                     "learned": bool(receipt and receipt["personal_learning"]),
                     "visual_learned": bool(receipt and receipt["visual_learned"]),
                     "remaining": remaining(), "metrics": metrics,

@@ -38,11 +38,11 @@ def test_brain_starts_empty_and_only_names_after_lesson(tmp_path):
     assert "naviro" in history(ws)[-3]["content"]
 
 
-@pytest.mark.parametrize("behavior", ["match", "changed", "bypass", "early"])
+@pytest.mark.parametrize("behavior", ["match", "changed", "bypass", "early", "silent"])
 def test_voice_only_plays_brain_script(behavior):
     sent, calls = [], []
     expected = "Je vois, mais je ne connais pas son nom."
-    audio = bytes(4800)
+    audio = bytes(4800) if behavior=="silent" else b"\x00\x05\x00\xfb"*1200
 
     def event(*, heard="", said="", pcm=None, done=False, call=None):
         return NS(
@@ -80,6 +80,9 @@ def test_voice_only_plays_brain_script(behavior):
     receipt, spoken = asyncio.run(brain_directed_answer(Socket(), Session(), {}, decide))
     assert bool(receipt) == (behavior != "bypass")
     assert calls == ([expected] if behavior != "bypass" else [])
+    if behavior == "silent":
+        assert receipt["audio_reason"] == "provider_silent_audio"
+        assert receipt["reply"] == expected
     assert spoken == (behavior == "match")
     assert sent == ([audio] if spoken else [])
 
@@ -176,7 +179,7 @@ def test_explicit_unfinished_input_cannot_commit_or_speak(tmp_path, finalized):
             ]), server_content=NS(
                 interrupted=False, turn_complete=False, output_transcription=None,
                 input_transcription=Transcription(text="Ça, c’est un félinor.", finished=False)))
-            yield NS(data=bytes(240), tool_call=None, server_content=NS(
+            yield NS(data=b"\x00\x05\x00\xfb"*60, tool_call=None, server_content=NS(
                 interrupted=False, turn_complete=True, output_transcription=NS(text=self.reply),
                 input_transcription=Transcription(finished=True) if finalized else None))
 
@@ -259,3 +262,30 @@ def test_output_seal_cannot_cover_a_later_unfinished_clause():
     receipt, played = asyncio.run(brain_directed_answer(NS(send_bytes=send), Session(), {}, decide))
     assert calls == [True, False]
     assert not played and receipt["audio_reason"] == "provider_partial_output"
+
+
+def test_provider_eof_before_final_response_discards_audio_and_previews(tmp_path):
+    workspace = tmp_path / "recipe"
+    initialize_workspace(workspace)
+    recovery = {}
+
+    class Session:
+        async def send_tool_response(self, *, function_responses):
+            self.answer = function_responses.response["texte"]
+
+        async def receive(self):
+            yield NS(data=None, tool_call=NS(function_calls=[
+                NS(id="q", name="reponse_de_chappie", args={"vision":False})]),
+                server_content=NS(interrupted=False, turn_complete=False,
+                    input_transcription=NS(text="Je m’appelle Soreva.",finished=True),
+                    output_transcription=None))
+            yield NS(data=b"ab"*100,tool_call=None,server_content=None)
+
+    async def decide(text, visual, reformulation=None, *, preview=False):
+        assert preview
+        return decide_live(workspace,"eof",text,visual,None,False,immediate=True,live_preview=True)
+
+    receipt, played = asyncio.run(brain_directed_answer(NS(), Session(), {}, decide, recovery))
+    assert not played and receipt is None
+    assert recovery == {"reason":"provider_ended","draft":"Je m’appelle Soreva."}
+    assert not history(workspace)

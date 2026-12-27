@@ -317,6 +317,8 @@ async function openVoice(reconnected) {
         clearReview();
         if (!msg.saved) {
           field("result").textContent = ({
+            brain_declined:msg.local_reply || "Demande à préciser. Aucun enregistrement.",
+            provider_ended:"Liaison vocale interrompue. Rien enregistré. Relis le brouillon ou reprends la parole.",
             missing_input:"Aucune parole transcrite. Vérifie le micro et refais une phrase courte.",
             incomplete_input:"Phrase incomplète. Rien enregistré.",
             unconfirmed_input:"Fin de parole non confirmée. Rien enregistré."

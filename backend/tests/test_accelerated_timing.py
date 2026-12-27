@@ -55,7 +55,7 @@ class Offline:
         )
         assert ("Salène" if index % 2 == 0 else "un instrument fictif") in self.reply
         yield Record(
-            data=bytes(2400),
+            data=b"\x00\x05\x00\xfb"*600,
             tool_call=None,
             server_content=Record(
                 interrupted=False,

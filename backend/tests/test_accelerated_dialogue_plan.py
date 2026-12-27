@@ -182,3 +182,11 @@ def test_inverted_identity_questions_use_learned_memory(ws):
     assert "Novika" in say(ws, "Tu sais comment m'appelle-t-on ?")["reply"]
     assert "Chappie" in say(ws, "Comment t appelles tu ?")["reply"]
     assert "Novika" in say(ws, "Comment je m'appelle ?")["reply"]
+
+
+def test_immediate_contextual_predecessor_across_modalities(ws):
+    assert say(ws, "Les nivoles : zira, polen, tavik.")["personal_learning"]
+    assert "tavik" in say(ws, "Quel est le dernier nivole ?")["reply"]
+    assert "polen" in decide_live(ws, "prev-nivole", "Et juste avant ?", False, None, False)["reply"]
+    assert "zira" in say(ws, "Et juste avant ?")["reply"]
+    assert "polen" in say(ws, "Et juste après ?")["reply"]

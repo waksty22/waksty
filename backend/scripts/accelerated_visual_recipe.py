@@ -72,12 +72,13 @@ def distinct_views(views):
                     and sum(abs(a-b) for a,b in zip(reference[4:11], surface[4:11])) > 180):
                 raise UnusableSilhouette("inconsistent_views")
         shape = describe_mask(mask)
-        if any(abs(shape["aspect"]/other["aspect"] - 1) < .045
+        if any(max(shape["aspect"]/other["aspect"], other["aspect"]/shape["aspect"]) < 1.045
                and sum(abs(x-y) for x,y in zip(shape["grid"], other["grid"])) < 40
                and sum(abs(x-y) for x,y in zip(surface[11:16], texture)) < 45
-               for other, texture in descriptors):
+               and sum(abs(x-y) for x,y in zip(surface[4:11], hues)) < 45
+               for other, texture, hues in descriptors):
             continue
-        descriptors.append((shape, surface[11:16]))
+        descriptors.append((shape, surface[11:16], surface[4:11]))
         unique.append((mask, surface))
     return unique
 

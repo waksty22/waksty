@@ -126,7 +126,7 @@ def parse(message):
     if m and m[1] in RANK:
         return Act("rank", m[2], index=RANK[m[1]])
     m = re.fullmatch(
-        r"(?:(?:quel(?:le)? (.+?)|qu'est-ce qui|qui) (?:vient|se trouve|est) |qu'y a-t-il |et )(après|avant) (.+)",
+        r"(?:(?:quel(?:le)? (.+?)|qu'est-ce qui|qui) (?:vient|se trouve|est) |qu'y a-t-il |et )(?:juste )?(après|avant) (.+)",
         text,
     )
     if m:

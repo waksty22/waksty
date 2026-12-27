@@ -21,6 +21,7 @@ ASSETS = (
     "backend/static/chappie-hero.png",
     "backend/scripts/accelerated_revision.txt",
     "backend/docs/chappie_objectifs.json",
+    "backend/docs/CEUI_RECETTE_40.md",
     "backend/docs/RECETTE_ENFANT.md",
     "backend/docs/CEUI_CORRECTIFS_26.md",
     "backend/docs/RECETTE_AVANT_ROBOT.md",

@@ -479,3 +479,16 @@ def test_distinct_views_preserve_changed_hue_distribution():
     assert len(distinct_views([(mask, surface), (mask, surface)])) == 1
     assert len(distinct_views([(mask, surface), (mask, changed)])) == 2
     assert len(distinct_views([(mask, changed), (mask, surface)])) == 2
+
+
+def test_distinct_views_ignore_small_hue_histogram_jitter():
+    from accelerated_visual_recipe import distinct_views
+    frame = article()
+    mask, surface = perceive(frame[2:], *frame[:2])
+    changed = list(surface)
+    source = max(range(4, 11), key=lambda i: changed[i])
+    target = min(range(4, 11), key=lambda i: changed[i])
+    changed[source] -= 10
+    changed[target] += 10
+    assert len(distinct_views([(mask, surface), (mask, changed)])) == 1
+    assert len(distinct_views([(mask, changed), (mask, surface)])) == 1

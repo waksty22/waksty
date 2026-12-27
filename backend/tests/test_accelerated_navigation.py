@@ -21,3 +21,13 @@ def test_order_route_across_turns_and_modalities(ws):
         assert expected in result["reply"]
     say(ws, "Je m'appelle Élise.")
     assert "« zuno »" not in say(ws, "Et deux places avant ?")["reply"]
+
+
+def test_rank_after_teaching_compound_subject(ws):
+    assert say(ws, "Les caps de brume : funa, lito, zaé, salo.")["personal_learning"]
+    assert "« zaé »" in say(ws, "Et en position 3 ?")["reply"]
+    assert (
+        "« funa »"
+        in say(ws, "Quel cap de brume vient avant celui qui précède zaé ?")["reply"]
+    )
+    assert "« lito »" in say(ws, "Quel cap de brume vient après le premier ?")["reply"]

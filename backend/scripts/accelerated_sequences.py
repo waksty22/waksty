@@ -127,7 +127,7 @@ def respond(db, owner, key, message, teach, recent, *, explicit_sequence=None, n
     step = relative_step(plain)
     if step:
         act = Act("step",index=step)
-    operation = dialogue_plan.focus_intent(plain)
+    operation = act.index if act and act.kind == 'rank_again' else dialogue_plan.focus_intent(plain)
     pronoun = (
         act
         and act.kind in {"member", "neighbor"}

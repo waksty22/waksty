@@ -311,6 +311,12 @@ def exercise(profile, sha):
             assert len(result["premises"]) == 2
             assert dialogue_plan.infer(db, "other", query)["status"] == "unknown"
             extra["conditional_inference"] = result
+            if Path("backend/learning/sequence_questions.py").exists():
+                question = "Quelle balise vient juste avant celle qui précède jivo ?"
+                route = dialogue_plan.infer(db, owner, question)
+                assert route["positions"] == [2,1,0] and route["member"] == "vala"
+                assert dialogue_plan.infer(db,"other",question)["status"] == "unknown"
+                extra["reverse_navigation"] = route
     print(
         json.dumps(
             {

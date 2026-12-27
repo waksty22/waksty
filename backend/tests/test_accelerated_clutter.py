@@ -292,3 +292,12 @@ def test_marker_grid_extreme_projection_stays_bounded():
     result = marker_grid(x, y, rgb)
     assert len(result) == 2 * CELLS**2
     assert all(0 <= value <= 255 for value in result)
+
+
+def test_marker_grid_rejects_degenerate_direction():
+    from learning.visual_alignment import marker_grid
+    coordinates = np.zeros(900)
+    rgb = np.tile([220, 30, 30], (900, 1))
+    rgb[:180] = [30, 30, 220]
+    with np.errstate(divide="raise", invalid="raise"):
+        assert marker_grid(coordinates, coordinates, rgb) == []

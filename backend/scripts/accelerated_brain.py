@@ -15,7 +15,7 @@ from learning.object_learning import init_object_learning_tables
 
 from accelerated_teaching_memory import initialize_teaching_memory, learn_once, recall_taught, recent_taught
 from accelerated_visual_recipe import (
-    visual_references, UnusableSilhouette, recall_visual, recall_views, separated_views, perceive, distinct_views, spoken_object_label, teach_visual_in_transaction,
+    visual_inventory, visual_references, UnusableSilhouette, recall_visual, recall_views, separated_views, perceive, distinct_views, spoken_object_label, teach_visual_in_transaction,
 )
 from accelerated_confirmed_teaching import teach_in_transaction
 from accelerated_recipe_environment import build_environment
@@ -562,24 +562,32 @@ def _own_name(db):
 
 
 def _past_presentation(db, text):
-    # A name recalled from a lesson is not a recognition of the current frame.
-    when = re.fullmatch(r"(?:tu te souviens de |te souviens-tu de |rappelle-moi )?ce que je t'ai montré (hier|aujourd'hui|avant-hier)",text)
-    if not when:
+    # Recall active supervised references, regardless of lesson channel. Never
+    # infer an object in the current scene from a conversation receipt.
+    query = re.fullmatch(
+        r"(?:(?:tu te souviens de |te souviens-tu de |rappelle-moi |tu te rappelles )?ce que je t'ai montré"
+        r"|quels objets (?:t'ai-je montrés?|je t'ai montrés?)|qu'est-ce que je t'ai montré)"
+        r"(?: (hier|aujourd'hui|avant-hier))?", text)
+    count = re.fullmatch(
+        r"combien de (?:vues|perspectives) (?:de |du |d')(.+?) (?:as-tu (?:retenues|gardées|mémorisées)|te reste-t-il)",text)
+    if not (query or count):
         return None
-    day = {"hier":"-1 day","aujourd'hui":"0 days","avant-hier":"-2 days"}[when[1]]
-    rows=db.execute("""SELECT c.content,v.diagnostic FROM recipe_visual_receipts v
-        JOIN recipe_turns t ON v.request_id=t.request_id JOIN conversations c ON t.first_id=c.id
-        WHERE c.user_id=? AND t.learned=1 AND date(c.created_at)=date('now',?)
-        ORDER BY t.last_id DESC LIMIT 20""",(OWNER,day))
-    labels=[]
-    for row in rows:
-        if json.loads(row["diagnostic"]).get("views_learned"):
-            label=_confirmed_label(row["content"])
-            if label and label not in labels:
-                labels.append(label)
-    if not labels:
-        return f"Je ne retrouve pas de leçon visuelle pour {when[1]} (UTC).",False
-    return f"Dans les leçons visuelles de ce jour (UTC), tu as nommé {', '.join(labels)}.",False
+    if count:
+        label = count[1].removeprefix("la ").removeprefix("l'").replace(" ", "-")
+        rows = visual_inventory(db, label=label)
+        if not rows:
+            return "Je ne retrouve pas de vue active sous ce nom.",False
+        n = rows[0][1]
+        return f"Pour « {label} », je conserve {n} " + ("vue." if n == 1 else "vues."),False
+    when = query[1]
+    day = {"hier":"-1 day","aujourd'hui":"0 days","avant-hier":"-2 days"}.get(when)
+    rows = visual_inventory(db, day=day)
+    scope = f" pour {when} (UTC)" if when else ""
+    if not rows:
+        return f"Je ne retrouve pas de leçon visuelle active{scope}.",False
+    names = ", ".join(row[0] for row in rows[:20])
+    suffix = " (20 noms les plus récents)" if len(rows)>20 else ""
+    return f"Dans les leçons visuelles{scope}, tu as nommé {names}{suffix}.",False
 
 
 def _recent_source(db, text):

@@ -222,3 +222,14 @@ def recall_scene(workspace, views, rgba, width, height):
         if match["candidate"] and not match["conflict"]:
             scene["fragment_candidate"] = match["candidate"]
     return scene
+
+
+def visual_inventory(db, *, day=None, label=None):
+    """Count only live views, including manual lessons without a chat turn."""
+    return db.execute(
+        "SELECT a.word, COUNT(DISTINCT s.observation_id) " + _REFERENCE_LINK + """
+        AND length(trim(a.evidence)) > 0 AND (? IS NULL OR a.word=?)
+        AND (? IS NULL OR date(s.created_at)=date('now',?))
+        GROUP BY a.word ORDER BY MAX(s.created_at) DESC, a.word LIMIT 21""",
+        (OWNER, SOURCE, label, label, day, day),
+    ).fetchall()
